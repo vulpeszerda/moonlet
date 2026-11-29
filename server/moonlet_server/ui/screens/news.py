@@ -554,13 +554,13 @@ def _session(ctx: UiContext, target: str) -> int | None:
 
 def article_data(ctx: UiContext) -> dict:
     """기사 상세 화면 값(앱이 액션 article로 받는다): 도메인 · 한국어 제목 · 원제(해외만) · 원문 주소 · 출처 · 요약 · 추천 질문 2~3개 ·
-    노바(대화를 열 수 있나 — 노바 대화 길이 그리핀 권한이라 지금은 집주인만, 설계 1절) · 대상 · 이어 갈 대화 번호 ·
+    노바(대화를 열 수 있나 — 가족도 자기 기사 토론을 연다, LEADER-1177·UX-353. 링크 기사만 없음) · 대상 · 이어 갈 대화 번호 ·
     원문 자리에 끼울 번역 짝(segments, 렌더러 40). 노바 대화 속 링크(u)는 이슈가 없어 id·노바가 없다."""
     link = _link(ctx)
     a = link or _article(ctx)
     foreign = _foreign(a["title"] if link else a["original_title"])
     original = a["original_title"] if not link and foreign and a["original_title"] != a["title"] else None
-    nova = bool(ctx.user.is_owner) and not link
+    nova = not link
     target = None if link else nova_packs.article_target(a["issue_id"], ctx.user.id)
     ko = _translated_path(ctx, a) if foreign else None
     out = {

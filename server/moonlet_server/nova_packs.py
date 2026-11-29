@@ -15,6 +15,9 @@ NOVA = "nova"  # ccengine runner.NOVA와 같은 값
 NOVA_READ_TOOLS = tuple(f"mcp__moonlet_nova__{t}" for t in ("find_sessions", "read_session", "session_status", "list_schedules"))
 # 엔진 tf 창구 도구(ccengine/profile.TF_TOOLS와 같다 — test_nova가 맞댄다)
 TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "answer", "cancel"))
+# 가족(집주인 아닌 사람) 대화의 tf 도구(집주인 결정 LEADER-1177, UX-353): 보내기와 이 대화에서 보낸 티켓 읽기만.
+# 답하기(answer)는 집주인 몫의 결정이고, inbox는 집주인 앞 결정 목록 전체, cancel도 집주인만 둔다
+GUEST_TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show"))
 # 엔진 브리핑 구성 쓰기 도구(ccengine/news_mcp.TOOLS와 같다 — test_nova가 맞댄다). 엔진은 대상 정확히 `news`에만 허락한다
 NEWS_TOOLS = ("mcp__moonlet_news__update_config",)
 MODEL = "claude-sonnet-5"  # 노바 기본 모델(Leader 결정, LEADER-889) — 대화에서 고르지 않았을 때
@@ -32,12 +35,13 @@ class NovaPack:
     prompt: str  # CLI 기본 시스템 프롬프트 뒤에 붙일 글
     own_tools: tuple[str, ...]  # 이 팩만의 도구(엔진이 nova 소속에만 허락하는 이름)
     greeting: str  # 새 대화 빈 화면 안내 아래 줄
+    tf_tools: tuple[str, ...] = TF_TOOLS  # 가족 대화면 GUEST_TF_TOOLS(nova.resolve가 바꾼다)
 
     @property
     def tools(self) -> tuple[str, ...]:
         """보이고 허용하는 도구 = 팩 도구 + tf 창구(LEADER-1176 "모든 노바는 moonlet tf에 티켓 보낼 수 있어야" — 새 팩도 빠지지 않게
         팩마다 적지 않고 여기서 늘 붙인다. 확인 규칙은 엔진이 tf 도구를 실은 턴에 붙이는 tf_rules.md 그대로)."""
-        return self.own_tools + TF_TOOLS
+        return self.own_tools + self.tf_tools
 
 
 # 팩 프롬프트에 넣는 tf 한 줄 — 쓰는 법·확인 규칙 전문은 엔진이 tf 도구를 실은 턴에 붙인다(ccengine/tf_rules.md)
@@ -207,17 +211,34 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS, "장 상황·뉴스를 묻거나 주문 초안을 맡겨요"),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 tf 줄(UX-251) — tf 도구를 실은 팩(지금은 모든 팩, UX-352)
+GUEST_NOTE = "tf에 보내기 전엔 먼저 물어봐요"  # 가족 대화의 tf 줄(UX-353) — 답하기가 없어 없는 일을 안내하지 않는다
+
+# 가족에게 여는 노바 팩(LEADER-1177, UX-353): 기사 토론 하나 — 처음부터 사람별 대화(`news.article:<기사>:u<사람>`)다.
+# 주식(집주인 토스 계좌)·그리핀·브리핑 홈(구성 쓰기)·계산기는 집주인만
+GUEST_PACKS = frozenset({ARTICLE})
+GUEST_MENU = "기사 토론"  # 가족이 보낸 tf 티켓의 경유·스레드 노트에 남기는 메뉴 이름
+GUEST_PROMPT = """이 대화의 사람은 집주인이 아니다. tf 도구 설명의 '집주인'은 이 대화의 사람으로 읽어라.
+초안을 보여 주고 이 사람이 확인한 말을 owner_said에 넣는다. 결정 요청에는 답하지 못한다 — 결정은 집주인이 Moonlet tf 메뉴에서 정한다고 알려라."""
 
 
 def greeting(p: NovaPack) -> str:
     """새 대화 빈 화면 안내 아래 줄(UX-352): 팩 안내 → (주식 팩이면) 지문 확인 안내(UX-334) → (tf 도구가 있으면) tf 확인 안내.
-    팩 고유 안내가 먼저, 모든 팩에 같은 tf 줄은 늘 맨 끝 — 팩이 늘어도 tf 줄 자리가 같다."""
+    팩 고유 안내가 먼저, 모든 팩에 같은 tf 줄은 늘 맨 끝 — 팩이 늘어도 tf 줄 자리가 같다.
+    tf 줄은 실은 tf 도구대로: 답하기가 있으면 NOTE, 보내기만 있으면(가족 대화, UX-353) GUEST_NOTE."""
     lines = [p.greeting]
     if p.menu.split(":", 1)[0] == STOCK:
         lines.append(STOCK_NOTE)
-    if any(t in TF_TOOLS for t in p.tools):
-        lines.append(NOTE)
+    tf = [t for t in p.tools if t in TF_TOOLS]
+    if tf:
+        lines.append(NOTE if "mcp__moonlet_tf__answer" in tf else GUEST_NOTE)
     return "\n".join(lines)
+
+
+def guest_target(target: str | None, user_id: int) -> bool:
+    """가족에게 여는 대상인가: 기사 토론(GUEST_PACKS)이고 대상의 `u<사람>`이 그 사람 본인."""
+    p = pack(target)
+    found = parse_article(target)
+    return p is not None and p.menu in GUEST_PACKS and found is not None and found[1] == user_id
 
 
 def pack(menu: str | None) -> NovaPack | None:

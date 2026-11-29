@@ -299,7 +299,7 @@ def test_article_nova_pack_carries_the_article_and_is_owner_and_person_only(env)
     # 다른 사람 대상 · 꼴이 틀린 대상 · 없는 기사는 거절
     for bad in (nova_packs.article_target(world, uid + 1), "news.article:x:u1", f"news.article:{world}", nova_packs.article_target(999999, uid)):
         assert client.get("/api/cc/new", params={"scope": "nova", "target": bad}, headers=owner).status_code == 400, bad
-    # 가족(집주인 아님)은 노바 대화를 못 연다 — 노바 대화 길이 그리핀 권한(설계 1절)
+    # 가족(집주인 아님)은 남의(집주인) 기사 대화를 못 연다 — 자기 대상만(LEADER-1177, test_nova_guest)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
     family = login(client, FAMILY)
     assert client.get("/api/cc/new", params=p, headers=family).status_code == 403

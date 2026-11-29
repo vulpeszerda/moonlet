@@ -570,7 +570,11 @@ class Engine:
         real = cwd.resolve()
         if any(real == r.resolve() or r.resolve() in real.parents for r in self.cfg.forbidden_roots):
             raise EngineError("bad_harness", "배포 클론 아래에서는 돌 수 없어요", 400)
-        return {"prompt": str(h.get("prompt") or ""), "model": h.get("model") or None, "cwd": str(real), "tools": tools}
+        out = {"prompt": str(h.get("prompt") or ""), "model": h.get("model") or None, "cwd": str(real), "tools": tools}
+        if scope == profile.NOVA and isinstance(sender := h.get("sender"), dict):  # 가족 대화의 사람(LEADER-1177, tflink가 쓴다)
+            out["sender"] = {"id": int(sender["id"]), "name": " ".join(str(sender["name"]).split())[:60],
+                             "menu": " ".join(str(sender["menu"]).split())[:30]}
+        return out
 
     def command_result(self, key: str, digest: str) -> dict | None:
         """요청 ID의 명령이 연 세션 요약(again: True) — 기록이 없으면 None(아직 안 한 명령, #590).

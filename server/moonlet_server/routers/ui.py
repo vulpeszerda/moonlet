@@ -15,7 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, 
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StringConstraints
 
-from .. import cc, chat_routes
+from .. import cc, chat_routes, nova_guest
 from ..catalog import FEATURES_BY_KEY, OWNER_FEATURES_BY_KEY, TF_FEATURE
 from ..deps import CurrentUser, SessionDep
 from ..releases import PLATFORMS
@@ -73,16 +73,21 @@ def _context(body: ScreenRequest, user, session, request: Request, version: int)
     platform, code, device = parse_client_header(request.headers.get("X-Moonlet-Client"))
     release = request.headers.get("X-Moonlet-Release")
     return _new_context(body.route, dict(body.params), user, session, request.app, version, platform, code,
-                        release if release in PLATFORMS else None, device)
+                        release if release in PLATFORMS else None, device, defer_guest=True)
+
+
+# 메뉴 권한이 없어도 [_admit]이 들일 수 있는 메뉴: 그리핀 대화 길 위의 가족 기사 토론 노바 대화(LEADER-1177, nova_guest)
+GUEST_FEATURE = "admin.cc"
 
 
 def _new_context(route: str, params: dict[str, str], user, session, app, version: int,
                  platform: str | None = None, code: int | None = None, release: str | None = None,
-                 device: str | None = None) -> UiContext:
+                 device: str | None = None, defer_guest: bool = False) -> UiContext:
+    """defer_guest: 그리핀 메뉴 권한이 없는 사람도 ctx를 만들어 준다 — 부른 쪽이 args까지 채운 뒤 반드시 [_admit]을 부른다."""
     feature = SDUI_FEATURES.get(route.split("/", 1)[0])
     if feature is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 화면입니다")
-    if feature.key not in granted_keys(user):
+    if feature.key not in granted_keys(user) and not (defer_guest and feature.key == GUEST_FEATURE):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다")
     return UiContext(
         user=user, session=session, route=route, params=params, client_version=version, app=app,
@@ -90,12 +95,24 @@ def _new_context(route: str, params: dict[str, str], user, session, app, version
     )
 
 
+def _admit(ctx: UiContext, action: str | None) -> None:
+    """메뉴 권한이 없는 사람(가족)의 그리핀 대화 길 요청: 자기 기사 토론 노바 대화의 정해진 화면·액션만(nova_guest.admit_sdui).
+    권한이 있는 사람은 그대로. 거절은 다른 메뉴처럼 403."""
+    if ctx.feature in granted_keys(ctx.user):
+        return
+    try:
+        nova_guest.admit_sdui(ctx, action)
+    except UiError:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "권한이 없습니다") from None
+
+
 def render_for(app, user, session, route: str, params: dict[str, str], version: int, platform: str | None = None) -> dict[str, Any]:
     """그리핀 화면 보기(screen.py, LEADER-1029): 앱이 보고한 route·params의 화면을 그 사람 권한으로 다시 만든다.
     앱이 받은 것과 같은 꼴(낮추기까지, 지문·same 없이 통째). 알림 지우기·이용 기록은 하지 않는다 — 사람이 연 것이 아니다."""
     body = ScreenRequest(route=route, params=params)
     body.route, body.params = links.resolve(chat_routes.incoming(body.route), body.params, app.state.settings.cc_tf_node)
-    ctx = _new_context(body.route, dict(body.params), user, session, app, version, platform)
+    ctx = _new_context(body.route, dict(body.params), user, session, app, version, platform, defer_guest=True)
+    _admit(ctx, None)
     out = _render(ctx)
     if _scoped(ctx):
         out = chat_routes.retarget(out, version)
@@ -165,6 +182,7 @@ def get_screen(
     request.state.usage = ("screen", body.route, None)
     started = time.perf_counter()
     ctx = _context(body, user, session, request, version)
+    _admit(ctx, None)
     out = _render(ctx)
     if _scoped(ctx):
         out = chat_routes.retarget(out, version)
@@ -213,6 +231,7 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
         raise HTTPException(status.HTTP_404_NOT_FOUND, "없는 동작입니다")
     ctx.form = body.form
     ctx.args = body.args
+    await run_in_threadpool(_admit, ctx, body.action)  # 가족 들이기는 args의 s까지 본다(엔진을 부를 수 있어 스레드에서)
     try:
         result = await run_in_threadpool(fn, ctx)
     except UiError as e:
@@ -231,7 +250,9 @@ async def run_action(body: ActionRequest, user: CurrentUser, session: SessionDep
     # 액션은 스레드에서 돌아 웹소켓으로 바로 못 보낸다. 미뤄 둔 일(ctx.after)을 여기서 한다.
     for job in ctx.after:
         await job()
-    if ctx.invalidated:
+    if await nova_guest.announce(request.app, ctx):  # 가족 대화 요청: 그 사람 기기에만(집주인 기기로 가지 않게, LEADER-1177)
+        pass
+    elif ctx.invalidated:
         await audience.announce(request.app, ctx.invalidated, ctx.feature)  # 그 주제의 권한이 있는 사람에게만(issue #831)
         cc.touch(request.app, ctx.invalidated)  # 그리핀 목록이 바뀌었으면 새 앱 저장소에 cc 이벤트로(DV-922 2단계)
     if _scoped(ctx):

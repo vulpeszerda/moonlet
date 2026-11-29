@@ -52,6 +52,13 @@ class RepoIn(BaseModel):
     name: str = Field(default="", max_length=60)
 
 
+class SenderIn(BaseModel):
+    """가족 대화(기사 토론 노바, LEADER-1177)의 사람 — 서버가 싣는다. tf 티켓 경유·스레드 노트에 남기고, tf 도구·깨우기 글을 가족용으로."""
+    id: int = Field(ge=1)
+    name: str = Field(min_length=1, max_length=60)
+    menu: str = Field(min_length=1, max_length=30)
+
+
 class HarnessIn(BaseModel):
     """griffin 밖 소속 세션의 읽기 전용 하네스(#571 3단계, docs/chat-core.md "하네스 계약"). 서버 플러그인이 턴마다 다시 만들어 싣는다.
     엔진은 이 값으로 argv를 만들되 권한은 늘 읽기 전용으로 고정한다(runner.READ_TOOLS 밖 도구는 거절)."""
@@ -60,6 +67,7 @@ class HarnessIn(BaseModel):
     cwd: str = Field(min_length=1, max_length=1000)
     # 개수는 크기 막이일 뿐 — 실을 수 있는 도구는 소속·대상마다 profile.limit이 정한다. 주식 노바 = 팩 10 + tf 5(DV-3745, test_nova가 모든 팩을 맞댄다)
     tools: list[str] = Field(default_factory=list, max_length=40)
+    sender: SenderIn | None = None  # 집주인 대화면 없음
 
 
 class SessionIn(BaseModel):

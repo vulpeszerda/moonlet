@@ -656,9 +656,11 @@ class Store:
         return _row(self._q("SELECT * FROM cc_tf_links WHERE id=?", (cur.lastrowid,)).fetchone())
 
     def tf_links(self, sid: int | None = None) -> list[dict]:
-        """연결마다 세션 상태를 붙인다 — 같은 뿌리가 여러 세션에 있으면 서버가 가장 최근의 열린 세션을 고른다(4.4)."""
-        sql = ("SELECT l.*, s.status AS session_status, s.updated_at AS session_updated_at FROM cc_tf_links l "
-               "JOIN cc_sessions s ON s.id = l.session_id")
+        """연결마다 세션 상태를 붙인다 — 같은 뿌리가 여러 세션에 있으면 서버가 가장 최근의 열린 세션을 고른다(4.4).
+        세션 소속·대상(session_scope·session_target)도 — 서버가 가족 대화로 넘긴 결정을 집주인 푸시에서 빼지 않게(LEADER-1177)."""
+        sql = ("SELECT l.*, s.status AS session_status, s.updated_at AS session_updated_at, "
+               f"COALESCE(sc.scope, '{GRIFFIN}') AS session_scope, COALESCE(sc.target, '') AS session_target FROM cc_tf_links l "
+               "JOIN cc_sessions s ON s.id = l.session_id LEFT JOIN cc_session_scopes sc ON sc.session_id = l.session_id")
         if sid is None:
             return [dict(r) for r in self._q(sql + " ORDER BY l.id").fetchall()]
         return [dict(r) for r in self._q(sql + " WHERE l.session_id=? ORDER BY l.id", (sid,)).fetchall()]

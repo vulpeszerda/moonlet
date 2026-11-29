@@ -28,7 +28,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import cc, cc_view, chat_plugins, chat_routes, nova, tf_chat
+from .. import cc, cc_view, chat_plugins, chat_routes, nova, nova_guest, tf_chat
 from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
 from ..ui import audience, delta
@@ -105,6 +105,16 @@ def _owner(user: User) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "집주인만 쓸 수 있습니다")
 
 
+def _guest(ctx, sid: int | None = None, target: str | None = None) -> None:
+    """가족이면 그 대화(sid·target)가 자기 기사 토론 노바 대화일 때만 들인다(nova_guest.admit, LEADER-1177).
+    아니면 "없는 대화" — 가족은 지금처럼 403, 집주인(남의 기사 토론 세션)은 400."""
+    try:
+        nova_guest.admit(ctx, sid=sid, target=target)
+    except UiError as e:
+        code = status.HTTP_400_BAD_REQUEST if ctx.user.is_owner else status.HTTP_403_FORBIDDEN
+        raise HTTPException(code, str(e)) from None
+
+
 def _renderer(request: Request) -> int:
     """앱 렌더러 번호(X-Moonlet-UI). 이 길에 헤더를 싣지 않는 옛 앱은 1 — 옛 경로 이름을 받는다(LEADER-936)."""
     try:
@@ -134,9 +144,12 @@ def _names(out: Any, request: Request, scoped: bool) -> Any:
 
 
 async def _announce(request: Request, ctx) -> None:
-    """화면·동작이 바꾼 주제(읽음 표시·세션 목록 등)를 웹소켓으로 알린다 — SDUI 라우터와 같이(routers/ui.py)."""
+    """화면·동작이 바꾼 주제(읽음 표시·세션 목록 등)를 웹소켓으로 알린다 — SDUI 라우터와 같이(routers/ui.py).
+    가족 요청이면 그 사람 기기에만(nova_guest.announce — 가족 대화 주제가 집주인 기기로 가지 않게)."""
     for job in ctx.after:
         await job()
+    if await nova_guest.announce(request.app, ctx):
+        return
     if ctx.invalidated:
         await audience.announce(request.app, ctx.invalidated, ctx.feature)  # 그 주제의 권한이 있는 사람에게만(issue #831)
         cc.touch(request.app, ctx.invalidated)
@@ -151,10 +164,13 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
     HOME_RECENT_VERSION 이상이면 '답을 기다려요' 대신 최근 대화 탭 줄을 준다(LEADER-776),
     HOME_REPO_SHEET_VERSION 이상이면 최근 대화 [+ 새 대화]·레포 줄 [⋮]을 주고 [⋮] 시트의 '레포 관리'를 뺀다(LEADER-791).
     scope·target은 그리핀 메뉴 밖에서 연 목록의 소속(#571) — tf_module이면 그 모듈의 대화 목록·보관함(tf_chat), 모르는 소속은 거절.
-    옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 목록 그대로)."""
-    _owner(user)
+    옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 목록 그대로). 가족은 자기 기사 토론 노바 목록만(LEADER-1177)."""
+    if scope != nova.SCOPE:
+        _owner(user)
     params = {"r": str(r)} if r is not None else {"b": b} if b else {}
     ctx = cc_view.list_context(user, session, request.app, params, archive)
+    if scope == nova.SCOPE:
+        _guest(ctx, target=target or "")
     request.state.usage = ("screen", ctx.route, "native")
     try:
         if scope in SCOPED:
@@ -177,10 +193,13 @@ async def new_session(user: CurrentUser, session: SessionDep, request: Request, 
     """그리핀 알파의 새 세션 화면 데이터(DV-804, cc_view.new_view). 동작은 SDUI 액션(route admin.cc/new)을 그대로 쓴다.
     v는 앱이 아는 모양 — NEW_REPO_LINE_VERSION 이상이면 레포 칩 대신 레포 줄(시트로 고르기, LEADER-791).
     scope·target: tf_module이면 그 모듈과의 새 대화(tf_chat.new — 보내기는 POST /api/cc/sessions에 소속을 실어).
-    옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 화면 그대로)."""
-    _owner(user)
+    옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 화면 그대로). 가족은 자기 기사 토론 노바 새 대화만(LEADER-1177)."""
+    if scope != nova.SCOPE:
+        _owner(user)
     params = {k: str(v) for k, v in (("r", r), ("b", b), ("m", m), ("p", p), ("tf", tf), ("title", title)) if v is not None}
     ctx = cc_view.new_context(user, session, request.app, params)
+    if scope == nova.SCOPE:
+        _guest(ctx, target=target or "")
     request.state.usage = ("screen", cc_view.NEW_ROUTE, "native")
     try:
         if scope in SCOPED:
@@ -284,9 +303,13 @@ class StartRequest(BaseModel):
 @router.post("/sessions")
 async def start_session(body: StartRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
     """세션 열기(DV-924, cc_view.start_session): 앱이 고른 값을 몸통에 싣는다. 같은 cid면 같은 세션(again). → {session: {id}, again?}
-    거절 상태는 cc_view.CommandError(#590): 400 몸통 · 409 같은 cid에 다른 내용 · 503 엔진에 못 닿음(같은 cid로 다시 보내도 됨)."""
-    _owner(user)
+    거절 상태는 cc_view.CommandError(#590): 400 몸통 · 409 같은 cid에 다른 내용 · 503 엔진에 못 닿음(같은 cid로 다시 보내도 됨).
+    가족은 자기 기사 토론 노바 대화만 연다(LEADER-1177)."""
+    if body.scope != nova.SCOPE:
+        _owner(user)
     ctx = cc_view.new_context(user, session, request.app, {})
+    if body.scope == nova.SCOPE:
+        _guest(ctx, target=body.target or "")
     request.state.usage = ("action", cc_view.NEW_ROUTE, "start")
     try:
         start = SCOPED[body.scope].start if body.scope in SCOPED else cc_view.start_session
@@ -299,8 +322,8 @@ async def start_session(body: StartRequest, user: CurrentUser, session: SessionD
 
 @router.get("/commands/{cid}")
 async def command(cid: str, user: CurrentUser, session: SessionDep, request: Request) -> dict:
-    """세션 열기 결과를 cid로 보기(#590) → {state: "done", session: {id}}. 404면 그 cid로 연 것이 없다(다시 보내도 겹치지 않는다)."""
-    _owner(user)
+    """세션 열기 결과를 cid로 보기(#590) → {state: "done", session: {id}}. 404면 그 cid로 연 것이 없다(다시 보내도 겹치지 않는다).
+    요청 번호는 사람마다 따로다 — 가족은 자기가 연 기사 토론 대화만(cc_view.command_data가 다시 본다)."""
     ctx = cc_view.new_context(user, session, request.app, {})
     try:
         return await run_in_threadpool(cc_view.command_data, ctx, cid)
@@ -312,17 +335,27 @@ async def command(cid: str, user: CurrentUser, session: SessionDep, request: Req
 async def small_page(user: CurrentUser, session: SessionDep, request: Request, route: str) -> dict:
     """그리핀 알파의 작은 화면 데이터(DV-804, cc_view.PAGES — 제목 바꾸기·세션 보관·레포 관리·세션 메뉴).
     route 밖의 쿼리는 그 화면의 params다. 모르는 route는 404 — 앱은 SDUI로 그린다. 동작은 그 route의 SDUI 액션을 그대로 쓴다."""
-    _owner(user)
     route = chat_routes.incoming(route)  # 새 이름(chat/rename 등)도 같은 화면(LEADER-936)
     if route not in cc_view.PAGES:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "네이티브로 그리지 않는 화면이에요")
     params = {k: v for k, v in request.query_params.items() if k != "route"}
     ctx = cc_view.page_context(user, session, request.app, route, params)
+    _guest_page(user, ctx)
     request.state.usage = ("screen", route, "native")
     try:
         return _names(await run_in_threadpool(cc_view.page_view, ctx), request, _scoped_page(ctx))
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
+def _guest_page(user: User, ctx) -> None:
+    """작은 화면: 집주인은 모두. 가족은 nova_guest.PAGES(제목 바꾸기·메뉴·보관)를 자기 대화(params s)로만."""
+    if user.is_owner:
+        return
+    s = ctx.params.get("s", "")
+    if ctx.route not in nova_guest.PAGES or not s.isdigit():
+        _owner(user)
+    _guest(ctx, sid=int(s))
 
 
 class PageForm(BaseModel):
@@ -335,12 +368,12 @@ class PageForm(BaseModel):
 @router.post("/page")
 async def small_page_form(body: PageForm, user: CurrentUser, session: SessionDep, request: Request) -> dict:
     """작은 화면을 지금 칸 값(form)으로 다시 그린 데이터(DV-804 — 예약 폼의 칩을 고를 때, SDUI 액션 preview와 같다). 읽기만 한다."""
-    _owner(user)
     route = chat_routes.incoming(body.route)
     if route not in cc_view.PAGES:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "네이티브로 그리지 않는 화면이에요")
     ctx = cc_view.page_context(user, session, request.app, route, body.params)
     ctx.form, ctx.args = body.form, body.args
+    _guest_page(user, ctx)
     request.state.usage = ("screen", route, "native")
     try:
         return _names(await run_in_threadpool(cc_view.page_view, ctx), request, _scoped_page(ctx))
@@ -353,11 +386,12 @@ async def session_view(sid: int, user: CurrentUser, session: SessionDep, request
                        since: int | None = None, have: Annotated[str, Query(max_length=HAVE_CHARS)] = "") -> dict:
     """대화 화면 데이터. 엔진·tf를 부르므로 스레드에서 만든다(웹소켓 루프를 막지 않게).
     since(앞서 받은 데이터의 seq)를 주면 대화 줄은 바뀐 것만 싣는다(DV-782) — 주지 않는 앱은 지금처럼 전체.
-    have(앱이 가진 줄의 지문 h를 쉼표로)를 함께 주면 지금 턴 줄도 같은 것은 same(LEADER-880) — 안 주는 옛 앱은 지금처럼."""
-    _owner(user)
+    have(앱이 가진 줄의 지문 h를 쉼표로)를 함께 주면 지금 턴 줄도 같은 것은 same(LEADER-880) — 안 주는 옛 앱은 지금처럼.
+    가족은 자기 기사 토론 노바 대화만 — 그리핀 세션·남의 대화 번호는 "없는 대화"(LEADER-1177)."""
     # 이용 기록은 SDUI 대화 화면과 같은 route, detail "native" — 옛 SDUI 화면을 언제 걷을지 이 기록으로 본다
     request.state.usage = ("screen", cc_view.ROUTE, "native")
     ctx = cc_view.context(user, session, request.app, sid, {"pages": str(pages)})
+    _guest(ctx, sid=sid)
     try:
         out = await run_in_threadpool(cc_view.view, ctx, sid, pages, since, frozenset(filter(None, have.split(","))))
     except cc.EngineError as e:
@@ -370,11 +404,14 @@ async def session_view(sid: int, user: CurrentUser, session: SessionDep, request
 
 @router.post("/sessions/{sid}/op/{name}")
 async def session_op(sid: int, name: str, body: OpRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
-    """대화 화면 동작 하나(cc_view.run_op) — SDUI 액션과 같은 함수·같은 검사. 거절은 400과 사용자에게 보일 이유."""
-    _owner(user)
+    """대화 화면 동작 하나(cc_view.run_op) — SDUI 액션과 같은 함수·같은 검사. 거절은 400과 사용자에게 보일 이유.
+    가족은 nova_guest.OPS(보내기·멈추기·모델·보관·제목 등 — tf 답하기·파일은 빼고)를 자기 기사 토론 대화에만."""
+    if not user.is_owner and name not in nova_guest.OPS:
+        _owner(user)
     known = name in cc_view.OPS or name in cc_view.OWN_OPS
     request.state.usage = ("action", cc_view.ROUTE, name if known else None)
     ctx = cc_view.context(user, session, request.app, sid, args=body.args)
+    _guest(ctx, sid=sid)
     try:
         out = await run_in_threadpool(cc_view.run_op, ctx, name)
     except UiError as e:

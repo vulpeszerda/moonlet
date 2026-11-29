@@ -82,6 +82,13 @@ def _owner_only(ctx: UiContext) -> None:
         raise UiError("집주인만 쓸 수 있습니다")
 
 
+def _member_only(ctx: UiContext) -> None:
+    """집주인, 또는 입구(nova_guest.admit)가 자기 기사 토론 대화로 들인 가족(LEADER-1177). 가족에게 연 핸들러만 쓴다 —
+    그 안의 그리핀 갈래(scope가 nova가 아닌 것)는 다시 _owner_only."""
+    if not ctx.user.is_owner and not ctx.nova_guest:
+        raise UiError("집주인만 쓸 수 있습니다")
+
+
 def _engine(ctx: UiContext):
     return ctx.app.state.cc
 
@@ -322,9 +329,10 @@ def inbox_rows(open_: list[dict]) -> list[dict]:
 
 @ui_screen("admin.cc")
 def repos_home(ctx: UiContext) -> dict:
-    _owner_only(ctx)
+    _member_only(ctx)
     if ctx.params.get("scope") == "nova":  # 노바 [⋮] '이전 대화'(nova_packs.menu)를 SDUI로 연 앱 — 그 메뉴 노바 대화만(LEADER-1056)
         return nova_list(ctx)
+    _owner_only(ctx)
     try:
         items = _engine(ctx).repos()
         open_ = _engine(ctx).sessions("open", ARCHIVE_LIMIT)
@@ -615,9 +623,10 @@ def repo_sessions(ctx: UiContext) -> dict:
 
 @ui_screen("admin.cc/archive")
 def archive(ctx: UiContext) -> dict:
-    _owner_only(ctx)
+    _member_only(ctx)
     if ctx.params.get("scope") == "nova":  # 노바 이전 대화의 [보관함] — 그 메뉴 노바 대화만(LEADER-1056)
         return nova_list(ctx, archive=True)
+    _owner_only(ctx)
     rid, b = _rid(ctx), ctx.params.get("b")
     try:
         closed = [s for s in _engine(ctx).sessions("closed", list_limit(ctx), repo_id=rid if not b else None, backend=b)
@@ -688,7 +697,9 @@ def _listed(ctx: UiContext) -> list[dict]:
 def search_sessions(ctx: UiContext):
     """세션 목록 찾기(DV-577): 대화 내용(집주인 글 + 답)에 낱말이 있는 세션 → 명령 search_hits {q, hits: {search_key: 맞은 글 조각}}.
     제목·레포·브랜치·모델로 맞는 것은 앱이 filter로 이미 거른다. 앱이 입력을 멈출 때마다 부른다."""
-    _owner_only(ctx)
+    _member_only(ctx)
+    if ctx.params.get("scope") != "nova":
+        _owner_only(ctx)
     q = str(ctx.arg("q") or "")[:200]
     ids = [s["id"] for s in _listed(ctx)] if q.strip() else []
     return [{"type": "search_hits", "q": q, "hits": _call(_engine(ctx).search, q, ids) if ids else {}}]
@@ -704,7 +715,7 @@ def _summary(ctx: UiContext, sid: int) -> dict:
 @ui_screen("admin.cc/menu")
 def session_menu(ctx: UiContext) -> dict:
     """세션 항목 메뉴(렌더러 11 이하 목록의 ⋮): 대화 링크 복사 · 보관하기 / 다시 시작."""
-    _owner_only(ctx)
+    _member_only(ctx)
     try:
         s = _summary(ctx, _sid(ctx))
     except EngineOff:
@@ -715,7 +726,7 @@ def session_menu(ctx: UiContext) -> dict:
 @ui_screen("admin.cc/rename")
 def rename_screen(ctx: UiContext) -> dict:
     """[⋮] '제목 바꾸기'(LEADER-581). 세션 워커는 같은 엔진 rename을 스킬 moonlet-rename으로 부른다."""
-    _owner_only(ctx)
+    _member_only(ctx)
     sid = _sid(ctx)
     try:
         s = _summary(ctx, sid)
@@ -734,7 +745,7 @@ def rename_screen(ctx: UiContext) -> dict:
 
 @ui_action("admin.cc/rename", "rename")
 def rename(ctx: UiContext):
-    _owner_only(ctx)
+    _member_only(ctx)
     sid = _sid(ctx)
     _call(_engine(ctx).rename, sid, ctx.text("title"))
     ctx.invalidate(TOPIC, session_topic(sid))
@@ -744,7 +755,7 @@ def rename(ctx: UiContext):
 @ui_screen("admin.cc/close")
 def close_screen(ctx: UiContext) -> dict:
     """worktree가 있는 세션 보관: 남기기 / 지우기. 커밋 안 한 변경이 있거나 확인을 못 하면 지우기를 막는다."""
-    _owner_only(ctx)
+    _member_only(ctx)
     sid = _sid(ctx)
     try:
         s = _summary(ctx, sid)
@@ -799,7 +810,7 @@ def _archive(ctx: UiContext, worktree: str = "keep") -> dict:
 @ui_action("admin.cc", "archive")  # 노바 이전 대화(scope nova) 줄의 밀어 보관·[⋮] 보관
 @ui_action("admin.cc/repo", "archive")  # 렌더러 12 목록의 [⋮] 바텀시트 — 목록에 그대로 남는다
 def archive_in_list(ctx: UiContext):
-    _owner_only(ctx)
+    _member_only(ctx)
     return [_archive(ctx)]
 
 
@@ -807,13 +818,13 @@ def archive_in_list(ctx: UiContext):
 @ui_action("admin.cc/menu", "archive")
 def archive_quick(ctx: UiContext):
     """worktree 없는 세션: 확인 한 번 뒤 보관하고 목록으로. 네이티브 앱은 세션 보관 화면의 고른 것도 여기로 싣는다(args worktree, DV-957)."""
-    _owner_only(ctx)
+    _member_only(ctx)
     return [back(), _archive(ctx, "remove" if ctx.arg("worktree") == "remove" else "keep")]
 
 
 @ui_action("admin.cc/close", "archive")
 def archive_choose(ctx: UiContext):
-    _owner_only(ctx)
+    _member_only(ctx)
     worktree = "remove" if ctx.arg("worktree") == "remove" else "keep"
     if ctx.params.get("from") == "list":  # 목록 바텀시트에서 왔다 → 목록으로
         return [back(), _archive(ctx, worktree)]
@@ -827,7 +838,7 @@ def archive_choose(ctx: UiContext):
 @ui_action("admin.cc/menu", "reopen")
 def reopen(ctx: UiContext):
     """다시 시작: 보관함에서 꺼낸다. 다음 메시지가 같은 Claude Code 세션을 --resume한다(엔진)."""
-    _owner_only(ctx)
+    _member_only(ctx)
     sid = _sid(ctx)
     _call(_engine(ctx).reopen, sid)
     ctx.invalidate(TOPIC, session_topic(sid))
@@ -997,9 +1008,10 @@ def new_chat(ctx: UiContext, b: dict) -> dict:
 
 @ui_screen("admin.cc/new")
 def new_session(ctx: UiContext) -> dict:
-    _owner_only(ctx)
+    _member_only(ctx)
     if ctx.params.get("scope") == "nova":  # 앱 바 [노바](브리핑·계산기)를 SDUI로 연 앱 — 레포 고르기가 아니라 노바 새 대화(LEADER-1051)
         return nova_new(ctx)
+    _owner_only(ctx)
     try:
         items = _engine(ctx).repos()
         backends = _backends(ctx)
@@ -1114,10 +1126,11 @@ def new_tools(ctx: UiContext, repo: dict, d: dict, in_repo: list[dict]) -> list[
 def set_draft(ctx: UiContext):
     """새 대화 칩에서 고른 것: 에이전트(chips backend) · model · effort · wt. 에이전트를 바꾸면 모델·노력·worktree는 처음으로.
     노바 새 대화(scope nova)는 레포가 없어 노바 draft로(LEADER-934)."""
-    _owner_only(ctx)
+    _member_only(ctx)
     if ctx.params.get("scope") == "nova":
         from ... import nova  # 노바는 이 화면 모듈을 import한다 — 부를 때만
         return nova.set_draft(ctx)
+    _owner_only(ctx)
     rid = _rid(ctx)
     if rid is None:
         return [reload()]
@@ -1148,12 +1161,13 @@ def switch_repo(ctx: UiContext):
 
 @ui_action("admin.cc/new", "start")
 def start(ctx: UiContext):
-    _owner_only(ctx)
+    _member_only(ctx)
     msg = ctx.text("text")
     if ctx.arg("scope") == "nova":  # SDUI 노바 새 대화(nova_new): 앱 화면과 같은 길로 연다(팩·권한·draft는 nova.start)
         from ... import nova
         s = nova.start(ctx, {"target": ctx.arg("target"), "text": msg})["session"]
         return [back(), navigate("admin.cc/session", s=s["id"])]
+    _owner_only(ctx)
     backend = str(ctx.arg("b") or ctx.text("backend") or "claude")
     extra = {} if backend == "claude" else {"backend": backend}
     if ctx.arg("m"):  # 레포 없는 backend(openrouter): 레포 대신 모델
@@ -2529,7 +2543,7 @@ def pick_model(ctx: UiContext):
 
 @ui_screen("admin.cc/session")
 def session_screen(ctx: UiContext) -> dict:
-    _owner_only(ctx)
+    _member_only(ctx)
     sid = _sid(ctx)
     topics = [session_topic(sid)]
     try:
@@ -2550,6 +2564,8 @@ def session_screen(ctx: UiContext) -> dict:
     except EngineError as e:
         raise UiError(e.detail) from None
     s, live, asks = info["session"], info.get("live"), info.get("asks") or []
+    from ... import nova_guest
+    nova_guest.not_others(ctx, s)  # 남의 기사 토론 대화는 집주인에게도 "없는 대화"(LEADER-1177)
     if offline:  # 지금 턴·질문은 엔진에 닿아야 알 수 있다 — 보인 것은 두되 멈춘 표시로, 연결되면 엔진 값으로 다시 그린다
         live, asks = offline_live(live), []
     # 대화를 열었다 = 집주인이 봤다 → 목록의 안 읽음 점을 지운다(LEADER-581). 바뀐 때만 목록을 다시 그린다
@@ -2694,13 +2710,19 @@ def session_screen(ctx: UiContext) -> dict:
 
 @ui_action("admin.cc/session", "send")
 def send(ctx: UiContext):
-    _owner_only(ctx)
+    _member_only(ctx)
     msg, sid = ctx.text("msg"), _sid(ctx)
     files, cid = _file_ids(ctx), ctx.text("cid")
     if not msg and not files:
         raise UiError("메시지를 적어 주세요")
     extra = {"cid": cid} if cid else {}  # cid: 네이티브 앱만(LEADER-775)
     s = _call(_engine(ctx).session, sid)["session"]
+    if s.get("scope") != "nova":  # 가족은 자기 노바 대화에만 보낸다(LEADER-1177)
+        _owner_only(ctx)
+    elif files and not ctx.user.is_owner:
+        raise UiError("이 대화는 파일을 받지 않아요")
+    from ... import nova_guest
+    nova_guest.not_others(ctx, s)  # 남의 기사 토론 대화엔 집주인도 글을 넣지 않는다 — 확인 말(owner_said)이 그 사람 것이게
     if (s.get("scope") or "griffin") != "griffin":  # 소속 세션(#571 3단계): 플러그인이 이번 턴의 하네스·맥락을 싣는다
         from ... import nova, tf_chat  # 이 화면 모듈을 쓴다(순환을 피해 여기서)
         chats = {tf_chat.SCOPE: tf_chat, nova.SCOPE: nova}
@@ -2771,7 +2793,7 @@ def tf_summarize(ctx: UiContext):
 
 @ui_action("admin.cc/session", "stop")
 def stop(ctx: UiContext):
-    _owner_only(ctx)
+    _member_only(ctx)
     _call(_engine(ctx).stop, _sid(ctx))
     return [toast("중지했어요"), reload()]
 
@@ -2780,7 +2802,7 @@ def stop(ctx: UiContext):
 def send_now(ctx: UiContext):
     """대기 말풍선 [지금 보내기](LEADER-656): 도는 Claude Code에 바로 넣는다 — 지금 답을 멈추지 않고 그 사이에 집어 들게.
     바로 넣을 길이 없는 엔진은 지금 답을 멈추고 이어 보낸다(#595). 확인 팝업은 없다."""
-    _owner_only(ctx)
+    _member_only(ctx)
     _call(_engine(ctx).send_now, _sid(ctx))
     return None
 
@@ -2789,7 +2811,7 @@ def send_now(ctx: UiContext):
 def cancel_waiting(ctx: UiContext):
     """대기 말풍선 [취소](LEADER-700): 그 글 하나를 엔진 대기열에서 빼고(턴이 끝나도 안 간다) 입력창으로 되돌린다.
     입력창에 쓰던 글은 지우지 않고 그 뒤에 줄을 바꿔 붙인다. 고르던 첨부도 그대로 둔다(다시 그리면 폼이 처음 값으로 돌아가서)."""
-    _owner_only(ctx)
+    _member_only(ctx)
     try:
         wid = int(ctx.arg("id"))
     except (TypeError, ValueError):
@@ -2809,7 +2831,7 @@ def cancel_waiting(ctx: UiContext):
 @ui_action("admin.cc/session", "regen")
 def regenerate(ctx: UiContext):
     """마지막 답 [다시 받기](LEADER-641): 같은 질문을 그 앞 답에서 갈라 낸 대화로 다시 보낸다. 옛 답은 새 답으로 바뀌어 보인다."""
-    _owner_only(ctx)
+    _member_only(ctx)
     _call(_engine(ctx).regenerate, _sid(ctx))
     return None  # 같은 화면을 다시 그린다 — 옛 답이 빠지고 '생각 중'
 
@@ -2842,7 +2864,7 @@ def answer(ctx: UiContext):
 @ui_action("admin.cc/options", "options")
 @ui_action("admin.cc/session", "options")  # 렌더러 12 모델 바텀시트 — 고른 값은 args로 온다
 def set_options(ctx: UiContext):
-    _owner_only(ctx)
+    _member_only(ctx)
     sid = _sid(ctx)
     if ctx.route == "admin.cc/session":
         fields = {k: str(ctx.arg(k)) for k in ("model", "effort") if ctx.arg(k) is not None}
