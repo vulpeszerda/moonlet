@@ -146,6 +146,14 @@ def test_server_nova_backends_match_the_engine_profile():
     assert nova_packs.BACKENDS == profile.PROFILES["nova"].backends and nova_packs.BACKEND == nova_packs.BACKENDS[0]
 
 
+def test_every_pack_harness_fits_the_engine_api():
+    """DV-3745: 모든 팩의 하네스(팩 도구 + tf 다섯)가 엔진 API 입력 검사(HarnessIn)를 통과한다 —
+    주식 팩이 15개가 되어 tools 최대 10에 걸려 운영에서 대화가 안 열렸다(422)."""
+    from moonlet_server.ccengine.api import HarnessIn
+    for p in nova_packs.PACKS.values():
+        HarnessIn(prompt=p.prompt, model=nova_packs.MODEL, cwd="/tmp", tools=list(p.tools))
+
+
 def test_family_member_cannot_open_or_list_nova(env):
     """그리핀을 볼 수 없는 사람은 노바도 못 연다 — 버튼(그리핀 홈)도, 목록·새 대화·보내기(도구 결과)도 없다."""
     client, _ = env
