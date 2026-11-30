@@ -8,7 +8,7 @@ from moonlet_server.bootstrap import seed
 from moonlet_server.config import Settings
 from moonlet_server.db import Database
 from moonlet_server.models import UsageEvent, User
-from moonlet_server.usage_rollup import KST, Period, UsageRollup, usage_dir
+from moonlet_server.usage_rollup import KST, Period, UsageRollup, shape_lines, usage_dir
 
 DAY = date(2026, 10, 30)
 
@@ -112,6 +112,38 @@ def _stay(day: date, sec: int, target: str, ms: int, device: str = "d1") -> dict
 
 def _act(day: date, sec: int, target: str, detail: str, status: int = 200) -> dict:
     return dict(at=at(day, 10) + timedelta(seconds=sec), name="action", target=target, detail=detail, user_id=1, status=status, ms=10)
+
+
+def test_transit_screen_is_not_a_bounce_or_flow():
+    """결정에 이어 답하기(LEADER-1192, UX-357): 답하면 서버가 "뒤로 → 다음 결정 열기"를 함께 보내 tf 목록이 0.1~0.6초 그려진다.
+    이 경유 화면(TRANSIT_STAY 미만)은 tf → tf/ticket → tf 오가기가 아니고, 거쳐 간 새 대화 화면은 못 끝낸 흐름도 아니다."""
+    def ev(sec: float, target: str, ms: int) -> UsageEvent:
+        return UsageEvent(**_stay(DAY, 0, target, ms) | {"at": at(DAY, 10) + timedelta(seconds=sec)})
+    # 목록 → 결정 셋을 차례로(각 5초 안 답함, 사이마다 목록이 0.3초) → 목록
+    rows = [ev(10, "tf", 10_000), ev(15, "tf/ticket", 5_000), ev(15.3, "tf", 300), ev(20.3, "tf/ticket", 5_000),
+            ev(20.8, "tf", 500), ev(25.8, "tf/ticket", 5_000), ev(60, "tf", 34_000)]
+    # 새 대화 화면을 0.2초만 거쳐 감(끝 동작 없음) + 진짜로 열고 그냥 떠남 한 번
+    rows += [ev(100, "admin.cc/new", 200), ev(200, "admin.cc/new", 5_000)]
+    p = Period(rows, {})
+    assert p.bounces() == {}
+    assert p.unfinished() == {"admin.cc/new": (1, 1)}
+    # 1초 이상 머문 목록은 그대로 오가기로 센다
+    real = [ev(10, "tf", 10_000), ev(13, "tf/ticket", 3_000), ev(14.5, "tf", 1_500)]
+    assert Period(real, {}).bounces() == {"tf → tf/ticket → tf": 1}
+
+
+def test_menu_hidden_on_current_app_is_not_unused():
+    """'Claude'(admin.claude)는 'AI 사용량'이 대신해 지금 앱 메뉴 목록에 없다(UP-262) — 0회여도 '안 쓰는 기능'이 아니다(LEADER-1193)."""
+    def ev(day: date, target: str) -> UsageEvent:
+        return UsageEvent(**_stay(day, 0, target, 30_000))
+    cur = Period([ev(DAY, "tf")], {})
+    # 28일 안에 썼다 지난 7일 0회 · 28일 동안 0회 — 두 갈래 모두
+    for month_rows in ([ev(DAY, "tf"), ev(DAY - timedelta(days=20), "admin.claude"), ev(DAY - timedelta(days=20), "news")],
+                       [ev(DAY, "tf")]):
+        unused = [s for s in shape_lines(cur, Period([], {}), Period(month_rows, {})) if s.startswith("- 안 쓰는 기능")]
+        assert unused and not any("admin.claude" in s for s in unused), unused
+    assert any("메뉴 news(" in s for s in shape_lines(cur, Period([], {}), Period(
+        [ev(DAY, "tf"), ev(DAY - timedelta(days=20), "news")], {})))  # 보이는 메뉴는 그대로 센다
 
 
 def test_latest_has_usage_shape_section(env):

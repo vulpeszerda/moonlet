@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import math
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from sqlalchemy import delete, func, select
 
 from .catalog import ALL_FEATURES
 from .models import UsageEvent, User
+from .views import hidden_keys
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +53,9 @@ REPEAT_GAP = timedelta(seconds=30)
 REPEAT_MIN = 3
 BOUNCE_STAY = timedelta(seconds=10)
 BOUNCE_LINK = timedelta(seconds=3)  # 앞 화면을 떠난 때와 다음 화면을 연 때가 이 안이면 잇달아 연 것(screen-leaves와 같은 3초)
+# 이보다 짧게 머문 화면은 거쳐 간 화면(경유)이라 쓰는 모양에서 뺀다 — 결정에 답하면 서버가 "뒤로 → 다음 결정 열기"를 함께 보내
+# 다음 결정을 받는 0.1~0.6초 동안 tf 목록이 그려져 tf → tf/ticket → tf 오가기로 잘못 세졌다(UX-357, LEADER-1192)
+TRANSIT_STAY = timedelta(seconds=1)
 SHAPE_MIN = 2  # 반복·오가기는 이만큼은 돼야 싣는다(한 번은 우연)
 
 SERVER_TARGETS = {"screen": "POST /api/ui/screen", "action": "POST /api/ui/action"}
@@ -107,10 +112,11 @@ class Period:
 
     def _stays_by_device(self) -> dict[str | None, list[tuple[datetime, datetime, str, int | None]]]:
         """기기마다 앱이 화면을 떠날 때 남긴 줄(`screen_time`)을 연 차례로: (연 시각, 떠난 시각, 화면, 사람).
-        쓰는 모양(흐름·오가기)은 이것만 본다 — 서버 `screen` 줄은 실시간 갱신·두 칸 화면의 목록 다시 받기로도 남아 화면을 오간 차례가 아니다."""
+        쓰는 모양(흐름·오가기)은 이것만 본다 — 서버 `screen` 줄은 실시간 갱신·두 칸 화면의 목록 다시 받기로도 남아 화면을 오간 차례가 아니다.
+        TRANSIT_STAY보다 짧게 머문 줄(거쳐 간 화면)은 빼고 앞뒤를 이어 붙인다."""
         out: dict[str | None, list] = defaultdict(list)
         for r in self.rows:
-            if r.name == "screen_time" and r.target:
+            if r.name == "screen_time" and r.target and (r.ms or 0) >= TRANSIT_STAY.total_seconds() * 1000:
                 out[r.device_id].append((r.at - timedelta(milliseconds=r.ms or 0), r.at, r.target, r.user_id))
         for v in out.values():
             v.sort()
@@ -287,8 +293,10 @@ def shape_lines(cur: Period, prev: Period, month: Period) -> list[str]:
     for k, n in month_visits.items():
         menus28[k.split("/", 1)[0]] += n
     # 버튼(동작) 단위는 세지 않는다 — 앱이 그리는 화면으로 옮긴 버튼은 서버 `action` 줄을 안 남겨, 옮긴 것이 '안 씀'으로 보인다(DV-1631)
-    dropped = [(menus28[f.key], f"메뉴 {f.key}({f.title})") for f in ALL_FEATURES if menus28[f.key] and not _menu_used(f.key, visits)]
-    never = [f.key for f in ALL_FEATURES if not menus28[f.key]]
+    # 지금 앱 메뉴 목록에 안 보이는 메뉴(예: 'AI 사용량'이 대신하는 'Claude', UP-262)는 열 길이 없어 0회가 신호가 아니다(LEADER-1193)
+    shown = [f for f in ALL_FEATURES if f.key not in hidden_keys(sys.maxsize)]
+    dropped = [(menus28[f.key], f"메뉴 {f.key}({f.title})") for f in shown if menus28[f.key] and not _menu_used(f.key, visits)]
+    never = [f.key for f in shown if not menus28[f.key]]
     room = SHAPE_TOP - bool(never)
     lines = [f"- 안 쓰는 기능: {what} — 지난 7일 0회, 지난 28일 {n}회" for n, what in sorted(dropped, key=lambda d: (-d[0], d[1]))[:room]]
     if never:

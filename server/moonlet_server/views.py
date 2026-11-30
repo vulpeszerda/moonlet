@@ -38,14 +38,20 @@ def granted_keys(user: User) -> set[str]:
 def shown_keys(user: User, ui_version: int) -> set[str]:
     """메뉴 목록에 그릴 키(/api/me·'전체'). 권한은 granted_keys 그대로다 — 'Claude'(admin.claude)는 'AI 사용량' 안 화면을 아는
     앱(렌더러 USAGE_RENDERER)에서만 목록에서 빠진다(UP-262). 옛 앱에는 남겨 맥 Claude 로그인 길이 사라지지 않게 한다."""
-    keys = granted_keys(user)
+    return granted_keys(user) - hidden_keys(ui_version)
+
+
+def hidden_keys(ui_version: int) -> set[str]:
+    """권한이 있어도 이 렌더러 앱의 메뉴 목록에 안 그리는 키. 이용 요약도 지금 앱(가장 높은 렌더러)에서 빠지는 메뉴를
+    '안 쓰는 기능'으로 세지 않으려고 같은 기준을 쓴다(LEADER-1193)."""
+    out = set()
     if ui_version >= USAGE_RENDERER:
-        keys.discard("admin.claude")
+        out.add("admin.claude")
     if ui_version < FILES_RENDERER:
-        keys.discard("files")  # 네이티브 '파일' 화면이 없는 옛 앱(AR-51)
+        out.add("files")  # 네이티브 '파일' 화면이 없는 옛 앱(AR-51)
     if ui_version < LIBRARY_RENDERER:
-        keys.discard("library")  # 네이티브 '서재' 화면이 없는 옛 앱(UX-304)
-    return keys
+        out.add("library")  # 네이티브 '서재' 화면이 없는 옛 앱(UX-304)
+    return out
 
 
 def me_out(user: User, ui_version: int = 0) -> MeOut:
