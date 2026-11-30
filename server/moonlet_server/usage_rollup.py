@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import math
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from sqlalchemy import delete, func, select
 
 from .catalog import ALL_FEATURES
 from .models import UsageEvent, User
+from .views import hidden_keys
 
 log = logging.getLogger(__name__)
 
@@ -291,8 +293,10 @@ def shape_lines(cur: Period, prev: Period, month: Period) -> list[str]:
     for k, n in month_visits.items():
         menus28[k.split("/", 1)[0]] += n
     # 버튼(동작) 단위는 세지 않는다 — 앱이 그리는 화면으로 옮긴 버튼은 서버 `action` 줄을 안 남겨, 옮긴 것이 '안 씀'으로 보인다(DV-1631)
-    dropped = [(menus28[f.key], f"메뉴 {f.key}({f.title})") for f in ALL_FEATURES if menus28[f.key] and not _menu_used(f.key, visits)]
-    never = [f.key for f in ALL_FEATURES if not menus28[f.key]]
+    # 지금 앱 메뉴 목록에 안 보이는 메뉴(예: 'AI 사용량'이 대신하는 'Claude', UP-262)는 열 길이 없어 0회가 신호가 아니다(LEADER-1193)
+    shown = [f for f in ALL_FEATURES if f.key not in hidden_keys(sys.maxsize)]
+    dropped = [(menus28[f.key], f"메뉴 {f.key}({f.title})") for f in shown if menus28[f.key] and not _menu_used(f.key, visits)]
+    never = [f.key for f in shown if not menus28[f.key]]
     room = SHAPE_TOP - bool(never)
     lines = [f"- 안 쓰는 기능: {what} — 지난 7일 0회, 지난 28일 {n}회" for n, what in sorted(dropped, key=lambda d: (-d[0], d[1]))[:room]]
     if never:

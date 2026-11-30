@@ -8,7 +8,7 @@ from moonlet_server.bootstrap import seed
 from moonlet_server.config import Settings
 from moonlet_server.db import Database
 from moonlet_server.models import UsageEvent, User
-from moonlet_server.usage_rollup import KST, Period, UsageRollup, usage_dir
+from moonlet_server.usage_rollup import KST, Period, UsageRollup, shape_lines, usage_dir
 
 DAY = date(2026, 10, 30)
 
@@ -130,6 +130,20 @@ def test_transit_screen_is_not_a_bounce_or_flow():
     # 1초 이상 머문 목록은 그대로 오가기로 센다
     real = [ev(10, "tf", 10_000), ev(13, "tf/ticket", 3_000), ev(14.5, "tf", 1_500)]
     assert Period(real, {}).bounces() == {"tf → tf/ticket → tf": 1}
+
+
+def test_menu_hidden_on_current_app_is_not_unused():
+    """'Claude'(admin.claude)는 'AI 사용량'이 대신해 지금 앱 메뉴 목록에 없다(UP-262) — 0회여도 '안 쓰는 기능'이 아니다(LEADER-1193)."""
+    def ev(day: date, target: str) -> UsageEvent:
+        return UsageEvent(**_stay(day, 0, target, 30_000))
+    cur = Period([ev(DAY, "tf")], {})
+    # 28일 안에 썼다 지난 7일 0회 · 28일 동안 0회 — 두 갈래 모두
+    for month_rows in ([ev(DAY, "tf"), ev(DAY - timedelta(days=20), "admin.claude"), ev(DAY - timedelta(days=20), "news")],
+                       [ev(DAY, "tf")]):
+        unused = [s for s in shape_lines(cur, Period([], {}), Period(month_rows, {})) if s.startswith("- 안 쓰는 기능")]
+        assert unused and not any("admin.claude" in s for s in unused), unused
+    assert any("메뉴 news(" in s for s in shape_lines(cur, Period([], {}), Period(
+        [ev(DAY, "tf"), ev(DAY - timedelta(days=20), "news")], {})))  # 보이는 메뉴는 그대로 센다
 
 
 def test_latest_has_usage_shape_section(env):
