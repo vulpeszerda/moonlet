@@ -51,6 +51,9 @@ REPEAT_GAP = timedelta(seconds=30)
 REPEAT_MIN = 3
 BOUNCE_STAY = timedelta(seconds=10)
 BOUNCE_LINK = timedelta(seconds=3)  # 앞 화면을 떠난 때와 다음 화면을 연 때가 이 안이면 잇달아 연 것(screen-leaves와 같은 3초)
+# 이보다 짧게 머문 화면은 거쳐 간 화면(경유)이라 쓰는 모양에서 뺀다 — 결정에 답하면 서버가 "뒤로 → 다음 결정 열기"를 함께 보내
+# 다음 결정을 받는 0.1~0.6초 동안 tf 목록이 그려져 tf → tf/ticket → tf 오가기로 잘못 세졌다(UX-357, LEADER-1192)
+TRANSIT_STAY = timedelta(seconds=1)
 SHAPE_MIN = 2  # 반복·오가기는 이만큼은 돼야 싣는다(한 번은 우연)
 
 SERVER_TARGETS = {"screen": "POST /api/ui/screen", "action": "POST /api/ui/action"}
@@ -107,10 +110,11 @@ class Period:
 
     def _stays_by_device(self) -> dict[str | None, list[tuple[datetime, datetime, str, int | None]]]:
         """기기마다 앱이 화면을 떠날 때 남긴 줄(`screen_time`)을 연 차례로: (연 시각, 떠난 시각, 화면, 사람).
-        쓰는 모양(흐름·오가기)은 이것만 본다 — 서버 `screen` 줄은 실시간 갱신·두 칸 화면의 목록 다시 받기로도 남아 화면을 오간 차례가 아니다."""
+        쓰는 모양(흐름·오가기)은 이것만 본다 — 서버 `screen` 줄은 실시간 갱신·두 칸 화면의 목록 다시 받기로도 남아 화면을 오간 차례가 아니다.
+        TRANSIT_STAY보다 짧게 머문 줄(거쳐 간 화면)은 빼고 앞뒤를 이어 붙인다."""
         out: dict[str | None, list] = defaultdict(list)
         for r in self.rows:
-            if r.name == "screen_time" and r.target:
+            if r.name == "screen_time" and r.target and (r.ms or 0) >= TRANSIT_STAY.total_seconds() * 1000:
                 out[r.device_id].append((r.at - timedelta(milliseconds=r.ms or 0), r.at, r.target, r.user_id))
         for v in out.values():
             v.sort()
