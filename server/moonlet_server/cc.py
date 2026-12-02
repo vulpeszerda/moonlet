@@ -46,12 +46,6 @@ def scope_topic(scope: str) -> str:
     return f"{CHAT_TOPIC}:scope:{scope}"
 
 
-def scope_topics(scope: str) -> tuple[str, str]:
-    """알릴 때는 새 이름과 옛 이름(`admin.cc:scope:<소속>`)을 함께 — 이 서버가 뜨기 전에 받아 둔 화면도 갱신되게.
-    그 화면은 한 번 다시 받으면 새 이름을 들고 있으니, 옛 이름은 이 배포 다음 서버 배포 때 걷어도 된다."""
-    return scope_topic(scope), f"{TOPIC}:scope:{scope}"
-
-
 # 앱 그리핀 저장소(GriffinData)가 드는 열린 세션 요약(DV-922 2단계). 목록 줄 글은 앱이 이 값으로 만든다(Kotlin GriffinRows —
 # cc_view.session_item·recent_item·ui.repo_counts와 같은 글). GET /api/cc/state와 웹소켓 cc 이벤트가 같은 꼴로 싣는다.
 SUMMARY_KEYS = ("id", "title", "repo_id", "repo_name", "backend", "status", "unread", "failed", "asks", "updated_at",
@@ -449,7 +443,7 @@ class CcWatcher:
             if msg.get("scope"):  # griffin 밖 소속(#571): 그 대화·그 소속 목록만 갱신 — 그리핀 목록·홈·뱃지·그리핀 알림에는 넣지 않는다
                 with contextlib.suppress(TypeError, ValueError):
                     self.scoped.add(int(msg.get("session")))
-                self.pending.update({session_topic(msg.get("session")), *scope_topics(msg["scope"])})
+                self.pending.update({session_topic(msg.get("session")), scope_topic(msg["scope"])})
                 return
             self.pending.update({TOPIC, session_topic(msg.get("session"))})
             if self.push is not None and (payload := notice_payload(msg)):
@@ -549,7 +543,7 @@ class CcWatcher:
     def _guest_topics(self, topics: set[str], owners: set[int]) -> dict[int, set[str]]:
         """가족 대화(기사 토론 노바, LEADER-1177)의 주제를 topics에서 떼어 그 사람 몫으로 → {사람: 주제}. topics는 집주인 몫만 남는다.
         세션 주제(`admin.cc:s:<번호>`)마다 그 대화의 사람을 엔진에서 한 번 보고 기억한다(대상은 바뀌지 않는다).
-        가족 대화가 있으면 노바 목록 주제(scope_topics)도 그 사람에게 — 목록 화면이 다시 받는다. 집주인에게도 그대로 둔다(글 없는 갱신 신호)."""
+        가족 대화가 있으면 노바 목록 주제(scope_topic)도 그 사람에게 — 목록 화면이 다시 받는다. 집주인에게도 그대로 둔다(글 없는 갱신 신호)."""
         from . import nova_guest  # 이 모듈을 import한다 — 부를 때만
         prefix = session_topic("")
         out: dict[int, set[str]] = {}
@@ -565,7 +559,7 @@ class CcWatcher:
                 self.people[sid] = nova_guest.person(s, owners)
             if (uid := self.people[sid]) is not None:
                 topics.discard(t)
-                out.setdefault(uid, set()).update({t, *scope_topics(nova_guest.SCOPE)})
+                out.setdefault(uid, set()).update({t, scope_topic(nova_guest.SCOPE)})
         return out
 
 

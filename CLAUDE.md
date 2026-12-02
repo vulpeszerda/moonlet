@@ -226,7 +226,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   (`ChatRoutes.kt` `CHAT_ROUTE_ALIASES`, 렌더러 31 — 레포·예약 화면은 그리핀 것이라 새 이름 없음). 딥링크는 `moonlet://griffin/<번호>` 그대로.
   서버(`chat_routes.py`, LEADER-936 2단계)는 두 이름을 다 받고(등록된 이름 `admin.cc/…`로 풀어 같은 권한·같은 이용 기록 이름), 노바·tf 모듈 대화가
   내보내는 경로는 요청 `X-Moonlet-UI`가 31 이상일 때만 `chat/…`로 바꾼다(앱은 이 헤더를 모든 요청에 싣는다). 그리핀은 `admin.cc/…` 그대로.
-  소속 목록 주제는 `chat:scope:<소속>`(알릴 때는 옛 `admin.cc:scope:<소속>`도). 엔진 이름 `cc`는 그대로 — 이유는 `docs/chat-core.md` "이름".
+  소속 목록 주제는 `chat:scope:<소속>`. 엔진 이름 `cc`는 그대로 — 이유는 `docs/chat-core.md` "이름".
 - backend(AR-34 — 한 턴을 누가 도나: claude·openrouter, 엔진 `backends/`)는 엔진 `GET /v1/backends` 표에 있는 것만 화면에 보인다.
   레포 없는 openrouter는 레포 목록 맨 위 한 줄 → `admin.cc/repo?b=openrouter` 대화 목록 → `admin.cc/new?b=` 새 대화(모델 줄) →
   `admin.cc/models`(기본·최근 5개·찾기, 세션이면 PATCH). 답마다 모델 이름, 턴 끝 입력·출력 토큰·$, 부제·옵션에 세션 비용,

@@ -152,6 +152,6 @@ def test_watcher_keeps_module_chat_events_out_of_griffin():
     """소속 세션 이벤트(엔진이 scope를 싣는다)는 그 대화·그 소속 목록만 갱신하고, 그리핀 목록 주제·그리핀 알림에는 넣지 않는다."""
     w = cc.CcWatcher(Settings(_env_file=None), db=None, hub=None, push=_FakePush())
     w.handle({"type": "event", "seq": 1, "session": 31, "kind": "turn_end", "scope": "tf_module", "data": {"status": "ok", "result": "답"}})
-    assert w.pending == {cc.session_topic(31), *cc.scope_topics("tf_module")} and w.notices == {}
+    assert w.pending == {cc.session_topic(31), "chat:scope:tf_module"} and w.notices == {}
     w.handle({"type": "event", "seq": 2, "session": 3, "kind": "turn_end", "data": {"status": "ok", "result": "답"}})
     assert cc.TOPIC in w.pending and list(w.notices) == ["cc:3"]
