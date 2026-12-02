@@ -284,6 +284,10 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   find_stock · market_status · quote · orderbook · holdings · orders(읽기, 주식 화면과 같은 `stock/service.py` 함수, 칸을 골라 담아 키·토큰·계좌 번호 없음) + draft_order.
   **draft_order는 초안만**: `Orders.draft(made_on="nova")` → 홈 "확인을 기다리는 주문" 줄("노바가 적음")·답의 `stock/confirm` 링크. 나가는 것은 앱 확인 화면의 지문 단추뿐이고,
   노바 쪽 어디에도 `confirm()`·발송·취소 길이 없다(`tests/test_stock_nova.py`가 글자·동작으로 맞댄다). 맥락(장·보유·기다리는 초안·종목 시세)은 보낼 때만 붙인다(`nova._prompted`).
+- **롤플레이 팩**(LEADER-1210, AR-63 P2, UX-366): 대상 `rp:<그리핀 세션 번호>` — 롤플레이마다 전용 노바 대화, 집주인만. 입구는 롤플레이 세션 앱 바 [노바]:
+  서버가 레포 git config `ikran.nova = rp`인 레포의 열린 그리핀 세션 화면 데이터에만 `nova: "rp:<번호>"`를 싣고(`cc_view.nova_of`), 앱은 그 값이 있을 때만 [⋮] 왼쪽에 `NovaButton`을 그린다.
+  엔진 MCP `moonlet_rp`(`ccengine/rp_mcp.py` → 훅 `/v1/hook/rp` `rpdesk.py`): read_play · write_file · use_scene — 그 세션 레포 `plays/<번호>/`의 play.md·scenes/·prompts/만.
+  쓰기는 owner_said(그 노바 대화의 집주인 말 원문)가 있어야 돌고, 고친 파일만 커밋한다. 상황극 대화에는 아무것도 넣지 않는다(다음 턴 `rp turn`이 싣는다).
 - **집주인 공통 층**(LEADER-949): 노바는 격리라 `~/.claude/CLAUDE.md`를 안 읽는다. 그래서 집주인 지침(말투 등)은 레포 밖 `<worker>/common.md`
   (운영 `~/srv/moonlet/data/cc/worker/common.md`)에 두고, 엔진이 패키지 `common.md` 바로 뒤에 그리핀·노바·tf 모듈 대화 모든 백엔드에 붙인다(`profile.context`).
   없거나 비면 건너뛰고, 매 턴 새로 읽는다. 내용은 레포에 커밋하지 않는다 — 층 순서·위치는 `docs/chat-core.md` "에이전트 프로필".

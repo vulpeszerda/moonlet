@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import VERSION, calcdesk, newsconf, stockdesk
+from . import VERSION, calcdesk, newsconf, rpdesk, stockdesk
 from . import files as filestore
 from .backends import BACKENDS
 from .backends import view as backends_view
@@ -615,6 +615,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def hook_stock(request: Request, body: TfHookIn):
         """주식 도구(stock_mcp.py → stockdesk.py → 서버 로컬 창구 /stock/*, LEADER-1141) — 노바 주식 대화만. 주문을 보내는 op는 없다."""
         return await stockdesk.call(eng(request), body.session, body.turn, body.op, body.args)
+
+    @app.post("/v1/hook/rp")
+    async def hook_rp(request: Request, body: TfHookIn):
+        """롤플레이 도구(rp_mcp.py → rpdesk.py, LEADER-1210) — 노바 롤플레이 대화(`rp:<세션 번호>`)만, 그 세션 plays/<번호>/ 안만."""
+        return await rpdesk.call(eng(request), body.session, body.turn, body.op, body.args)
 
     # ── 그리핀 스킬 (훅 토큰, DV-436) ──
     @app.post("/v1/hook/file")

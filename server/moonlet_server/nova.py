@@ -20,7 +20,7 @@ from typing import Any
 from . import cc_view as view
 from . import nova_packs
 from .cc import EngineError, EngineOff, scope_topic, session_summary
-from .chat_plugins import Harness
+from .chat_plugins import Harness, scope_of
 from .ui.registry import UiContext, UiError
 from .ui.screens import cc as ui
 
@@ -67,9 +67,56 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if _stock_code(target) is False:
             raise UiError("노바가 없는 메뉴예요")
         return replace(p, menu=str(target))
+    if p.menu == nova_packs.RP:
+        # 롤플레이(LEADER-1210, UX-366): 집주인만(그리핀과 같다). 대상은 `rp:<롤플레이 레포의 열린 그리핀 세션 번호>`만.
+        # 앱 바 아래 줄(label)은 `롤플레이 · <그 세션 제목>` — 이전 대화 목록·새 대화도 같은 줄
+        ui._owner_only(ctx)
+        n = _rp_number(target)
+        if n is None:
+            raise UiError("노바가 없는 메뉴예요")
+        return replace(p, menu=str(target), label=nova_packs.rp_place(n, rp_session(ctx, n)))
     if p.menu == view.LIST_ROUTE:
         ui._owner_only(ctx)
     return p
+
+
+def _rp_number(target: str | None) -> int | None:
+    """`rp:<번호>` → 번호, 꼴이 틀리면 None(엔진 profile.rp_allowed와 같은 꼴)."""
+    n = str(target or "").removeprefix(f"{nova_packs.RP}:")
+    ok = str(target or "").startswith(f"{nova_packs.RP}:") and n.isdigit() and n.isascii()
+    return int(n) if ok else None
+
+
+def rp_session(ctx: UiContext, n: int) -> str | None:
+    """롤플레이 세션 n의 제목. 롤플레이 레포의 열린 그리핀 세션이 아니면 UiError. 엔진이 꺼져 있으면 제목 없이(None) —
+    보내기는 엔진 훅(rpdesk)이 다시 본다."""
+    try:
+        s = ui._engine(ctx).session(n)["session"]
+    except EngineOff:
+        return None
+    except EngineError:
+        raise UiError("없는 롤플레이예요") from None
+    if view.nova_of(s) != f"{nova_packs.RP}:{n}":
+        raise UiError("롤플레이 세션이 아니에요")
+    return s.get("title")
+
+
+_RP_TITLES: dict[int, tuple[float, str | None]] = {}  # 롤플레이 세션 번호 → (읽은 때, 제목) — 노바 대화 화면마다 엔진을 또 부르지 않게
+
+
+def placed(ctx: UiContext, s: dict) -> dict:
+    """노바 롤플레이 대화(`rp:<번호>`)면 앱 바 아래 줄 글(nova_place)을 붙인 세션 — 다른 세션은 그대로(UX-366).
+    세션이 보관됐거나 엔진에 못 닿으면 `롤플레이 #<번호>`."""
+    if scope_of(s) != SCOPE or (n := _rp_number(s.get("target") or s.get("scope_target"))) is None:
+        return s
+    hit = _RP_TITLES.get(n)
+    if hit is None or time.time() - hit[0] > 60:
+        try:
+            title = (ui._engine(ctx).session(n)["session"] or {}).get("title")
+        except (EngineOff, EngineError):
+            title = None
+        hit = _RP_TITLES[n] = (time.time(), title)
+    return {**s, "nova_place": nova_packs.rp_place(n, hit[1])}
 
 
 def _stock_code(target: str | None) -> str | None | bool:
@@ -254,7 +301,7 @@ def new(ctx: UiContext, target: str | None) -> dict:
     return {
         "v": view.VIEW_VERSION,
         "title": nova_packs.TITLE,
-        "subtitle": nova_packs.place({"target": p.menu}),
+        "subtitle": p.label,  # = nova_packs.place(대상) — 롤플레이는 resolve가 `롤플레이 · <세션 제목>`으로 채운다
         "glyph": "nova",
         "agents": view._choices((b["name"], b["label"]) for b in rows) if len(rows) > 1 else [],
         "agent": d["b"],

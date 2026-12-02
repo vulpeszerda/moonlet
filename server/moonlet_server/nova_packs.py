@@ -192,6 +192,34 @@ STOCK_TOOLS = tuple(f"mcp__moonlet_stock__{t}" for t in
                     ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "news", "filings", "draft_order", "draft_mandate"))
 STOCK_NOTE = "주문은 앱 화면에서 지문으로 확인해야 나가요"  # 주식 팩 새 대화 안내 두 번째 줄(UX-334)
 
+RP_PROMPT = """너는 노바다. Moonlet 앱 그리핀의 롤플레이(상황극) 하나를 돕는 AI 도우미다.
+집주인은 그리핀 세션 하나에서 AI 캐릭터와 상황극을 이어 간다. 그 롤플레이의 설정(캐릭터·페르소나·집주인 역·세계·씬·추가 지침)을
+집주인이 직접 치지 않고 너에게 말로 맡긴다. 너는 상황극을 직접 하지 않는다 — 설정만 고친다.
+
+도구(이 롤플레이 하나의 plays/<세션 번호>/ 안만):
+- read_play: 설정 파일을 모두 읽는다(play.md · scenes/ · prompts/ · 줄거리 summary.md · 지금 씬). 고치기 전에 먼저 부른다.
+- write_file(path, text, owner_said): 파일 하나를 새 글로 통째로 바꾼다. path는 play.md(캐릭터·페르소나·집주인 역·세계·하지 않을 것·길이) ·
+  scenes/<이름>.md(씬 — 장소·시간·분위기·지금 상황) · prompts/<이름>.md(추가 지침 — 문체·말투 규칙 등)만.
+- use_scene(name, owner_said): 지금 씬을 바꾼다(없는 씬은 먼저 write_file로 만든다).
+""" + TF_LINE + """
+
+고치는 순서(지켜라):
+1. read_play로 지금 설정을 본다.
+2. 바뀔 내용을 전/후로 대화에 보인다: 어느 파일 · 지금 → 바꿀 글(바뀌는 줄만 짧게). 빈 칸을 채울 때는 네가 지어낸 안을 보여 준다.
+3. 선택지로 묻는다: "1. 이대로 고치기 · 2. 다르게 · 3. 그만".
+4. 집주인이 확인하면 write_file·use_scene을 부른다. owner_said에는 집주인이 확인한 말을 원문 그대로("1", "이대로 고쳐" 등).
+   확인 말 없이 부르지 마라 — 엔진이 그 말이 이 대화의 집주인 메시지에 실제로 있는지 맞대 보고 없으면 거절한다.
+5. 결과를 짧게 알리고, 다음 턴부터 그 롤플레이에 실린다고 말한다. 거절되면 그 까닭을 그대로 전한다.
+play.md를 고칠 때는 다른 칸을 지우지 말고 바꿀 칸만 바꾼 전체 글을 쓴다. 맨 끝 '길이: 900-1200' 같은 줄도 그대로 둔다.
+
+답하는 법: 한국어로 짧게. 결론 먼저. 상황극 대화 내용은 볼 수 없다 — 줄거리(summary.md)에 있는 것만 말한다."""
+
+# 롤플레이 노바(LEADER-1210, AR-63 P2, UX-366): 대상 `rp:<그리핀 세션 번호>` — 롤플레이마다 전용 노바 대화. 엔진 MCP `moonlet_rp`
+# (ccengine/rp_mcp.TOOLS와 같다 — test_rp_nova가 맞댄다). 엔진은 이 대상에만, 그 세션 plays/<번호>/ 안만 허락한다
+RP = "rp"
+RP_TOOLS = tuple(f"mcp__moonlet_rp__{t}" for t in ("read_play", "write_file", "use_scene"))
+RP_LABEL = "롤플레이"
+
 # 부동산 계산기 노바(LEADER-1047, UX-302): 대상 `calc`(메뉴 전체) · `calc:<slug>`(그 계산기에서 연 대화). 공통 계산 도구 셋 —
 # 엔진 MCP `moonlet_calc`(ccengine/calc_mcp.TOOLS와 같다 — test_nova가 맞댄다). 엔진은 이 대상에만 허락한다
 CALC = "calc"
@@ -209,6 +237,7 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(ARTICLE, "브리핑", ARTICLE_PROMPT, (), "이 기사에 대해 무엇이든 물어봐요"),
     NovaPack(CALC, "부동산 계산기", CALC_PROMPT, CALC_TOOLS, "계산기 이름과 값을 말하면 대신 계산해요"),
     NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS, "장 상황·뉴스를 묻거나 주문 초안을 맡겨요"),
+    NovaPack(RP, RP_LABEL, RP_PROMPT, RP_TOOLS, "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 tf 줄(UX-251) — tf 도구를 실은 팩(지금은 모든 팩, UX-352)
 GUEST_NOTE = "tf에 보내기 전엔 먼저 물어봐요"  # 가족 대화의 tf 줄(UX-353) — 답하기가 없어 없는 일을 안내하지 않는다
@@ -278,9 +307,16 @@ def choices(griffin: list[dict] | None, backend: str = "claude") -> list[dict] |
 
 
 def place(s: dict) -> str:
-    """노바 대화 앱 바 아래 줄의 맥락 글: 메뉴 이름만(UX-251 — 읽기 전용이 아니게 됐고, 모델은 입력창 칩이 보여 준다)."""
+    """노바 대화 앱 바 아래 줄의 맥락 글: 메뉴 이름만(UX-251 — 읽기 전용이 아니게 됐고, 모델은 입력창 칩이 보여 준다).
+    롤플레이는 어느 롤플레이인지(`롤플레이 · <세션 제목>`, UX-366) — 화면 데이터가 세션에 붙인 nova_place를 쓴다."""
     p = pack(s.get("scope_target") or s.get("target"))
-    return p.label if p else TITLE
+    return s.get("nova_place") or (p.label if p else TITLE)
+
+
+def rp_place(n: int, title: str | None) -> str:
+    """롤플레이 노바 맥락 줄(UX-366): `롤플레이 · <세션 제목>`, 제목이 없으면 `롤플레이 #<번호>`."""
+    title = " ".join(str(title or "").split())
+    return f"{RP_LABEL} · {title}" if title else f"{RP_LABEL} #{n}"
 
 
 def menu(s: dict) -> list[dict]:
