@@ -193,6 +193,7 @@ class KimiBackend(GrokBackend):
     name, label, pick, agent = "kimi", "Kimi Code", "repo", True
     options = ("model",)  # 모델 칩 — 고를 수 있는 것은 kimi 설정의 모델 별칭(model_list)
     who = ("Kimi Code가", "Kimi Code를", "Kimi Code는")
+    repo_config = False  # 레포 ikran.grok* 는 grok 옵션(DV-5461)
     skills_dir = ".kimi-code/skills"
     config_head = JSON_HEAD
     extra_env = {"KIMI_CODE_TRUST_WORKSPACE": "1"}  # 작업 폴더의 엔진 MCP 설정을 읽게

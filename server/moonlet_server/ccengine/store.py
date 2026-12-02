@@ -440,6 +440,7 @@ class Store:
         r = self._q("SELECT json_extract(e.data, '$.model') AS model FROM cc_events e JOIN cc_sessions s ON s.id = e.session_id "
                     "LEFT JOIN cc_session_backends b ON b.session_id = s.id WHERE e.kind IN ('turn_start', 'model') "
                     "AND COALESCE(b.backend, 'claude')=? AND COALESCE(json_extract(e.data, '$.asked'), s.model, '')='' "
+                    "AND json_extract(e.data, '$.repo') IS NULL "  # 레포 설정으로 고른 모델은 "기본"이 아니다(DV-5461)
                     "AND json_extract(e.data, '$.model') IS NOT NULL ORDER BY e.seq DESC LIMIT 1", (backend,)).fetchone()
         return r["model"] if r else None
 
@@ -449,6 +450,7 @@ class Store:
                     "LEFT JOIN cc_session_backends b ON b.session_id = e.session_id WHERE e.kind='effort' "
                     "AND COALESCE(b.backend, 'claude')=? AND COALESCE(json_extract(e.data, '$.asked'), '')='' "
                     "AND COALESCE(json_extract(e.data, '$.model'), '')='' "  # 기본 모델의 기본 노력(모델마다 다르다, LEADER-708)
+                    "AND json_extract(e.data, '$.repo') IS NULL "  # 레포 설정으로 고른 모델·노력은 뺀다(DV-5461)
                     "AND json_extract(e.data, '$.level') IS NOT NULL ORDER BY e.seq DESC LIMIT 1", (backend,)).fetchone()
         return r["level"] if r else None
 

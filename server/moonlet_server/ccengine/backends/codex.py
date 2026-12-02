@@ -183,6 +183,7 @@ class CodexBackend(GrokBackend):
     name, label, pick, agent = "codex", "Codex", "repo", True
     options = ("model", "effort")  # 그리핀 모델 칩(DV-608) — 고를 수 있는 것은 Codex CLI 모델 목록(model_list)
     who = ("Codex가", "Codex를", "Codex는")
+    repo_config = False  # 레포 ikran.grok* 는 grok 옵션(DV-5461)
 
     def model_list(self, engine) -> list[dict]:  # OpenRouter의 async catalog와 이름을 나눈다
         return load_models(engine.cfg.codex_models)
