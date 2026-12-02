@@ -133,17 +133,24 @@ internal const val GRIFFIN_REPO_ROUTE = "admin.cc/repo"
 /** 알파의 보관함 route(r·b로 거름, 없으면 모두 — DV-804). */
 internal const val CHAT_ARCHIVE_ROUTE = "admin.cc/archive"
 
-/** 그리핀 메뉴 밖에서 연 목록·새 대화의 소속(#571, docs/chat-core.md "세션 소속") — 예 scope=tf_module, target=moonlet:/DV. 없으면 그리핀. */
-internal val SCOPE_PARAMS = setOf("scope", "target")
+/**
+ * 그리핀 메뉴 밖에서 연 목록·새 대화의 소속(#571, docs/chat-core.md "세션 소속") — 예 scope=tf_module, target=moonlet:/DV. 없으면 그리핀.
+ * list=roleplay는 롤플레이 메뉴의 목록·보관함·새 롤플레이(UX 명세 DV-5532) — 소속처럼 서버에 그대로 싣고 서버 목록을 그린다.
+ */
+internal val SCOPE_PARAMS = setOf("scope", "target", "list")
+
+/** 롤플레이 메뉴 키·첫 화면 route(서버 catalog "roleplay") — 그 첫 화면은 롤플레이 목록이다. */
+internal const val ROLEPLAY_MENU = "roleplay"
 
 /**
  * 이 route를 알파가 네이티브 목록으로 그리면 목록 데이터를 물을 params(보관함은 archive=1을 더한다), 아니면 null.
- * 레포 목록 · 세션 목록(r 또는 b) · 보관함. 소속([SCOPE_PARAMS])은 그대로 실어 서버에 묻는다.
+ * 레포 목록 · 세션 목록(r 또는 b) · 보관함 · 롤플레이 목록. 소속([SCOPE_PARAMS])은 그대로 실어 서버에 묻는다.
  */
 internal fun chatListParams(route: String, params: Map<String, String>): Map<String, String>? {
     val where = params.filterKeys { it == "r" || it == "b" }
     val scope = params.filterKeys { it in SCOPE_PARAMS }
     return when (chatRoute(route)) {
+        ROLEPLAY_MENU -> mapOf("list" to ROLEPLAY_MENU)
         CHAT_LIST_ROUTE -> scope
         GRIFFIN_REPO_ROUTE -> where.takeIf { it.isNotEmpty() }?.plus(scope)
         CHAT_ARCHIVE_ROUTE -> where + scope + ("archive" to "1")
