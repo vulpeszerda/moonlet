@@ -528,8 +528,18 @@ def _held_row(x: dict[str, Any], share: str | None = None) -> Node:
     return list_item(str(x.get("name") or x.get("symbol")), supporting=f"{t.count(x.get('quantity'))} · 평균 {t.number(x.get('averagePurchasePrice'), cur)}{weight}",
                      trailing=column(text(t.money(amount, cur), style="body_large", font_weight="semibold", color="text", align="end"),
                                      text(t.with_percent(pnl.get("amount"), pnl.get("rate"), cur), style="body_medium", color=t.tint(pnl.get("amount")),
-                                          align="end"), spacing="none", align="end"),
+                                          align="end"), _today_line(x), spacing="none", align="end"),
                      action=navigate(ITEM, symbol=x.get("symbol") or ""))
+
+
+def _today_line(x: dict[str, Any]) -> Node | None:
+    """보유 줄 오른쪽 셋째 줄 '오늘 ▲ +1.6%'(#963). 이미 받은 dailyProfitLoss만 쓴다 — rate를 못 읽으면 줄을 넣지 않는다."""
+    daily = as_dict(x.get("dailyProfitLoss"))
+    rate, pct = dec(daily.get("rate")), t.percent(daily.get("rate"))
+    if rate is None or not pct:
+        return None
+    arrow = "▲ " if rate > 0 else "▼ " if rate < 0 else ""
+    return text(f"오늘 {arrow}{pct}", style="body_small", color=t.tint(daily.get("amount")), align="end")
 
 
 @ui_screen(HOME)

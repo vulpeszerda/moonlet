@@ -23,11 +23,13 @@ NOW = int(datetime(2026, 11, 25, 5, 31, tzinfo=UTC).timestamp() * 1000)  # 한�
 PHONE = "phone-0001"
 
 
-def holding(symbol, name, country, qty, avg, last, amount, pnl, rate):
+def holding(symbol, name, country, qty, avg, last, amount, pnl, rate, daily=("0", "0")):
+    """daily = 오늘 손익 (금액, 등락률). None이면 dailyProfitLoss를 빼서 '값 없음'을 흉내 낸다(#963)."""
     cur = "KRW" if country == "KR" else "USD"
     return {"symbol": symbol, "name": name, "marketCountry": country, "currency": cur, "quantity": qty, "averagePurchasePrice": avg, "lastPrice": last,
             "marketValue": {"purchaseAmount": "0", "amount": amount, "amountAfterCost": amount},
-            "profitLoss": {"amount": pnl, "amountAfterCost": pnl, "rate": rate, "rateAfterCost": rate}, "dailyProfitLoss": {"amount": "0", "rate": "0"}}
+            "profitLoss": {"amount": pnl, "amountAfterCost": pnl, "rate": rate, "rateAfterCost": rate}} | (
+        {} if daily is None else {"dailyProfitLoss": {"amount": daily[0], "rate": daily[1]}})
 
 
 def overview(items, krw=("0", "0", "0", "0"), usd=(None, None, None, None)):
@@ -38,10 +40,10 @@ def overview(items, krw=("0", "0", "0", "0"), usd=(None, None, None, None)):
             "dailyProfitLoss": {"amount": p(3), "rate": "0.5"}, "items": items}
 
 
-HOLDINGS = overview([
-    holding("000001", "가나전자", "KR", "12", "71200", "78500", "942000", "87600", "0.1025"),
-    holding("000002", "다라바이오", "KR", "5", "120000", "112400", "562000", "-38000", "-0.0633"),
-    holding("000004", "마바금융", "KR", "30", "41000", "41850", "1255500", "25500", "0.0207"),
+HOLDINGS = overview([  # 오늘 등락(#963): 오름 · 내림 · 값 없음 · 나머지는 0
+    holding("000001", "가나전자", "KR", "12", "71200", "78500", "942000", "87600", "0.1025", ("14400", "0.0156")),
+    holding("000002", "다라바이오", "KR", "5", "120000", "112400", "562000", "-38000", "-0.0633", ("-7500", "-0.0132")),
+    holding("000004", "마바금융", "KR", "30", "41000", "41850", "1255500", "25500", "0.0207", None),
     holding("ALFA", "알파", "US", "3", "182.4", "190.1", "570.3", "23.1", "0.0422"),
     holding("BETA", "베타", "US", "0.3527", "410", "402.1", "141.82", "-2.79", "-0.0193"),
 ], ("2684400", "2759500", "75100", "12300"), ("691.81", "712.12", "20.31", "-1.42"))
