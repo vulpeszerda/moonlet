@@ -232,7 +232,7 @@ def test_watcher_and_busy_count_treat_nova_like_other_scoped_chats():
     seen = []
 
     class Eng:
-        def sessions(self, status=None, limit=50, backend=None, scope=None):
+        def sessions(self, status=None, limit=50, backend=None, scope=None, menu=None):
             seen.append(scope)
             return [{"id": 42}] if (scope, status) == ("nova", "running") else []
 

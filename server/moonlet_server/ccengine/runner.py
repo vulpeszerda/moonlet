@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import bang, cron, profile, regen, worker, workspace
+from . import bang, cron, menus, profile, regen, worker, workspace
 from . import files as filestore
 from . import screen as screenlink
 from .backends import BACKENDS, Backend
@@ -225,6 +225,7 @@ class Engine:
         # griffin 밖 소속 세션의 하네스(#571 3단계) — 서버가 메시지마다 다시 싣는다(메모리만, 엔진을 다시 켜면 다음 메시지가 채운다)
         self.harnesses: dict[int, dict] = {}
         self._scopes: dict[int, str] = {}  # 세션 → 소속(이벤트 줄에 싣는다. 소속은 만든 뒤 바뀌지 않는다)
+        self._menus: dict[int, str] = {}  # 세션 → 보일 메뉴(menus.py — 레포는 만든 뒤 바뀌지 않는다)
         self.tasks: dict[int, asyncio.Task] = {}
         self.turns: dict[int, Turn] = {}
         self.waiters: dict[int, asyncio.Future] = {}
@@ -320,10 +321,32 @@ class Engine:
             self._scopes[sid] = s["scope"] if s else GRIFFIN
         return self._scopes[sid]
 
+    def menu_of(self, sid: int) -> str:
+        """세션이 보일 메뉴(menus.py). 처음 한 번만 본다 — 레포 git 설정을 그 레포 폴더에서 한 번 읽는다(60초 기억)."""
+        if sid not in self._menus:
+            s = self.store.session(sid)
+            repo = self.store.repo(s["repo_id"]) if s else None
+            rp = frozenset({s["repo_id"]}) if repo and menus.is_rp_path(repo["path"]) else frozenset()
+            self._menus[sid] = menus.menu_of(s, rp) if s else menus.GRIFFIN_MENU
+        return self._menus[sid]
+
+    def menu_filter(self, menu: str, scope: str | None) -> dict:
+        """목록 API의 menu 값 → store.sessions 거르기 인자. griffin 소속 목록에서만 거른다(노바·tf 모듈 대화는 제 소속으로 따로)."""
+        if menu not in menus.MENUS:
+            raise EngineError("bad_menu", f"menu는 {'·'.join(menus.MENUS)} 중 하나예요", 400)
+        if menu == menus.ALL or scope != GRIFFIN:
+            return {}
+        rp = menus.rp_repos(self.store)
+        return {"repos_in": rp} if menu == menus.ROLEPLAY else {"repos_out": rp}
+
     def event_line(self, ev: dict) -> dict:
-        """구독자에게 보낼 이벤트 줄. griffin 밖 소속이면 scope를 싣는다 — 서버가 그리핀 알림·목록 갱신에서 뺀다(#571 3단계)."""
-        scope = self.scope_of(ev["session"])
-        return {"type": "event", **ev, **({"scope": scope} if scope != GRIFFIN else {})}
+        """구독자에게 보낼 이벤트 줄. griffin 밖 소속이면 scope를 싣는다 — 서버가 그리핀 알림·목록 갱신에서 뺀다(#571 3단계).
+        롤플레이 세션이면 menu를 싣는다 — 서버가 그리핀 대신 롤플레이 목록 갱신·알림으로 보낸다(AR-64)."""
+        sid = ev["session"]
+        scope = self.scope_of(sid)
+        menu = self.menu_of(sid) if scope == GRIFFIN else menus.GRIFFIN_MENU
+        return {"type": "event", **ev, **({"scope": scope} if scope != GRIFFIN else {}),
+                **({"menu": menu} if menu == menus.ROLEPLAY else {})}
 
     def scoped(self, s: dict) -> bool:
         """griffin 밖 소속 세션(서버 플러그인의 읽기 전용 하네스로 돈다)."""
@@ -426,7 +449,13 @@ class Engine:
         쿼리 몇 개로 한 번에 읽고(#574 3단계), 도는 턴·대기열 같은 메모리 상태는 여기서 붙인다(루프에서).
         facts: worker에서 미리 읽은 summary_facts(목록 API — DB 읽기는 루프 밖에서, 4단계)."""
         facts = self.summary_facts(rows) if facts is None else facts
-        return [self._summary(s, facts[s["id"]]) for s in rows]
+        out = [self._summary(s, facts[s["id"]]) for s in rows]
+        for x, s in zip(out, rows):  # 롤플레이 메뉴 세션(AR-64) — 서버가 그리핀 칸·글을 롤플레이 것으로 바꾼다. 레포 경로는 facts에 이미 있다
+            rp = frozenset({s["repo_id"]}) if menus.is_rp_path(facts[s["id"]]["repo_path"]) else frozenset()
+            self._menus[s["id"]] = menu = menus.menu_of(s, rp)
+            if menu == menus.ROLEPLAY:
+                x["menu"] = menus.ROLEPLAY
+        return out
 
     def summary_facts(self, rows: list[dict]) -> dict[int, dict]:
         """요약에 쓸 DB 값만(실행 상태는 안 읽는다) — worker 스레드에서 불러도 된다."""
@@ -1822,11 +1851,15 @@ class Engine:
         if op == "list":
             keep = ("id", "repo_name", "title", "status", "workspace", "branch", "last_line", "updated_at")
             self.hook_call(sid, turn_id, "sessions_list", {})
-            out = {"ok": True, "sessions": [{k: x[k] for k in keep} for x in self.summaries(self.store.sessions(None, 30))]}
+            rows = self.store.sessions(None, 30, **self.menu_filter(menus.GRIFFIN_MENU, GRIFFIN))  # 롤플레이 글은 개발 세션 목록에 섞지 않는다(AR-64)
+            out = {"ok": True, "sessions": [{k: x[k] for k in keep} for x in self.summaries(rows)]}
             self._peer_notice(sid, turn_id, ("list",), "다른 세션 목록을 봤어요", {})
             return out
         if op == "read":
             s = self._session(int(peer or 0))
+            # 롤플레이 대화는 롤플레이 세션만 읽는다 — rp turn이 자기 직전 턴을 읽는 길은 둔다(AR-64 3.4, AR-63 판단 2)
+            if s["id"] != sid and self.menu_of(s["id"]) == menus.ROLEPLAY and self.menu_of(sid) != menus.ROLEPLAY:
+                raise EngineError("forbidden", "롤플레이 대화는 다른 세션에서 읽을 수 없어요", 403)
             self.hook_call(sid, turn_id, "sessions_read", {"session": s["id"], **({"answer": answer} if answer is not None else {})})
             title = (s["title"] or "")[:40]
             if answer is not None:

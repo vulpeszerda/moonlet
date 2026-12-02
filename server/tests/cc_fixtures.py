@@ -401,6 +401,28 @@ TF_CHAT_EVENTS = [  # 세션 32: 읽기 도구 줄 · 답 · 턴 끝(엔진 이�
                             "- 명세가 오면 /UX가 새 티켓으로 다시 보내요.\n- 그 전에는 제가 짐작해서 만들지 않아요."}, 32),
     _ev(8, "turn_end", {"status": "ok", "duration_ms": 9000, "context_tokens": 30000, "context_window": 200000}, 32),
 ]
+# 롤플레이 메뉴(UX 명세 DV-5532): 롤플레이 레포(엔진이 git 설정으로 가려냄 — 가짜는 rp 칸) · 그 레포의 grok 세션(엔진 요약의 menu)
+RP_REPO = {"id": 61, "name": "roleplay", "path": "/Users/stella/workspace/roleplay", "created_at": NOW - 86400 * 2, "rp": True}
+
+
+def _rp(sid, title, status, ago, **kw):
+    return {**_s(sid, title, status, "", ago, **kw), "repo_id": 61, "repo_name": "roleplay", "repo_path": RP_REPO["path"],
+            "backend": "grok", "model": "grok-4.7", "menu": "roleplay"}
+
+
+RP_PLAY = _rp(350, "비 오는 포장마차에서 우연히 다시 만난 첫사랑", "idle", 60)
+RP_CHATS = [RP_PLAY, _rp(351, "우주 정거장의 마지막 요리사", "running", 5), _rp(352, "새벽 세 시의 편의점", "idle", 86400, unread=True),
+            _rp(353, "보관한 상황극", "closed", 86400 * 9)]
+RP_EVENTS = [  # 세션 350: rp turn을 부르는 셸 줄 · 캐릭터 답(대사·지문) · 턴 끝 — 엔진 이벤트 꼴 그대로
+    _ev(1, "user", {"text": "우산을 접으며 포장마차 천막 안으로 들어간다. \"여기… 자리 있어요?\""}, 350),
+    _ev(2, "turn_start", {"model": "grok-4.7", "claude_session_id": "g350"}, 350),
+    _ev(3, "tool", {"id": "p1", "name": "Bash", "summary": "python3 tools/rp.py turn --session 350"}, 350),
+    _ev(4, "tool_result", {"id": "p1", "ok": True, "summary": "장면: 비 오는 포장마차"}, 350),
+    _ev(5, "text", {"text": "*국자를 든 손이 멈춘다. 김이 오르는 어묵 국물 너머로 익숙한 얼굴이 보인다.*\n\n"
+                            "\"…서연이? 너 맞지?\"\n\n*그가 어색하게 웃으며 옆 의자의 빗물을 소매로 훔친다.*\n\n"
+                            "\"앉아. 십 년 만인데, 우산 하나는 여전히 작은 걸로 들고 다니네.\""}, 350),
+    _ev(6, "turn_end", {"status": "ok", "duration_ms": 240000}, 350),
+]
 # 노바 대화(LEADER-889, UX-232): 세션 41 — 그리핀 팩 읽기 도구(MCP moonlet_nova) 줄 · 글 흐름 안의 세션 링크가 든 답
 NOVA_EVENTS = [
     _ev(1, "user", {"text": "버튼 색 얘기했던 세션 찾아줘"}, 41),
@@ -477,9 +499,10 @@ class FakeEngine:
         if self.off:
             raise EngineOff("꺼짐")
 
-    def repos(self, git=False):
-        self._go("repos")
-        return self.repos_
+    def repos(self, git=False, menu=None):
+        """menu: 엔진처럼 기본은 롤플레이 레포(줄의 rp)를 빼고, roleplay면 그것만(AR-64)."""
+        self._go("repos", *([menu] if menu else []))
+        return [r for r in self.repos_ if bool(r.get("rp")) == (menu == "roleplay")]
 
     def add_repo(self, path, name):
         self._go("add_repo", path, name)
@@ -495,12 +518,14 @@ class FakeEngine:
     # 소속 세션(#571 3단계) — 기본은 없다. 시험이 tf_module 세션을 넣는다(엔진처럼 목록 기본은 griffin만)
     scoped_: list = []
 
-    def sessions(self, status=None, limit=50, repo_id=None, backend=None, scope=None, target=None):
-        self._go("sessions", status, *([scope] if scope else []))
+    def sessions(self, status=None, limit=50, repo_id=None, backend=None, scope=None, target=None, menu=None):
+        """menu: 엔진처럼 griffin 소속 목록의 기본은 롤플레이 세션(요약의 menu)을 빼고, roleplay면 그것만(AR-64)."""
+        self._go("sessions", status, *([scope] if scope else []), *([menu] if menu else []))
         rows = [s for s in [*SESSIONS, CHAT_SESSION, *self.scoped_] if status is None or (s["status"] == "closed") == (status == "closed")]
         rows = [s for s in rows if (repo_id is None or s["repo_id"] == repo_id)
                 and (backend is None or (s.get("backend") or "claude") == backend)
-                and (s.get("scope") or "griffin") == (scope or "griffin") and (target is None or s.get("target") == target)]
+                and (s.get("scope") or "griffin") == (scope or "griffin") and (target is None or s.get("target") == target)
+                and ((scope or "griffin") != "griffin" or (s.get("menu") == "roleplay") == (menu == "roleplay"))]
         return rows[:limit]
 
     def backends(self):
@@ -647,6 +672,8 @@ class FakeEngine:
             return TF_CHAT_EVENTS[-limit:]
         if sid == 41:
             return NOVA_EVENTS[-limit:]
+        if sid == RP_PLAY["id"]:
+            return RP_EVENTS[-limit:]
         if sid == 26:
             return ASK_DONE_EVENTS[-limit:]
         if sid == 5:

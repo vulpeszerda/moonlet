@@ -27,6 +27,7 @@ from moonlet_server.ui.compat import downgrade
 from moonlet_server.ui.registry import SCREENS
 from moonlet_server.ui.screens import cc as cc_screen
 
+import cc_fixtures as cc_fx
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
 from news_fixtures import fill_history, fill_news
 from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, SIX, fill_stock
@@ -215,6 +216,7 @@ SNAPSHOTS = [
     ("checklist-add", "checklist/add", {}),
     # 부동산 계산기(LEADER-1031, UX-297 · 결정 LEADER-1032): 목록 · 계산 화면(문서 예시 값을 넣고 계산한 뒤 ←) · 결과(공통 표 /
     # 여러 표 — 상환표는 접힘, 펼친 모습은 <이름>-open). 결과는 API 실제 응답(calc_fixtures, API를 부르지 않음)
+    ("roleplay-empty", "roleplay", {}),  # 롤플레이 메뉴 첫 화면 SDUI 판(옛 앱) — 빈 목록 안내(UX 명세 DV-5532). 줄이 있는 앱 화면은 아래 natives
     ("calc", "calc", {}),
     ("calc-form-acquisition", "calc/form", {"slug": "acquisition"}),
     ("calc-form-holding", "calc/form", {"slug": "holding"}),
@@ -856,6 +858,15 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         natives["new/tf-module-chat-new"] = client.get("/api/cc/new", params=tfp, headers=owner | ui).json()
         natives["tf-module-chat"] = client.get("/api/cc/sessions/32", headers=owner | ui).json()
         natives["tf-module-chat-running"] = client.get("/api/cc/sessions/31", headers=owner | ui).json()
+        # 롤플레이 메뉴(UX 명세 DV-5532 8절): 목록 · 보관함 · 새 롤플레이 · 대화(롤플레이 글) — 그리핀 화면을 빌린 앱 화면
+        client.app.state.cc.scoped_ = list(cc_fx.RP_CHATS)
+        client.app.state.cc.repos_.append(cc_fx.RP_REPO)
+        rpp = {"list": "roleplay"}
+        natives["list/roleplay-list"] = client.get("/api/cc/list", params=rpp | {"v": cc_view.HOME_REPO_SHEET_VERSION}, headers=owner | ui).json()
+        natives["list/roleplay-archive"] = client.get("/api/cc/list", params=rpp | {"archive": 1}, headers=owner | ui).json()
+        natives["new/roleplay-new"] = client.get("/api/cc/new", params=rpp, headers=owner | ui).json()
+        natives["roleplay-chat"] = client.get(f"/api/cc/sessions/{cc_fx.RP_PLAY['id']}", headers=owner | ui).json()
+        client.app.state.cc.repos_.remove(cc_fx.RP_REPO)
         client.app.state.cc.scoped_ = []
     # admin-cc-queued에서 둘째 대기 글 [취소](LEADER-700): 남은 둘은 그대로, 거둔 글은 쓰던 글 뒤에 줄을 바꿔 입력창으로
     r = client.post("/api/ui/action", headers=owner | ui, json={"route": "admin.cc/session", "params": {"s": "5"},

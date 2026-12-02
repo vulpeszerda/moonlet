@@ -349,7 +349,9 @@ class Turns:
 
     def __call__(self, **k):
         self.asked.append(k)
-        return [{"id": i} for i in range(self.busy.get(k["backend"], 0))] if k["status"] == "running" and k["scope"] == "griffin" else []
+        # 엔진처럼 griffin 목록 기본(menu 없음)만 세션을 준다 — 롤플레이 목록(menu=roleplay, AR-64)은 test_roleplay_menu가 본다
+        return [{"id": i} for i in range(self.busy.get(k["backend"], 0))] \
+            if k["status"] == "running" and k["scope"] == "griffin" and not k.get("menu") else []
 
 
 def version_line(card_node, key) -> tuple[list, list]:

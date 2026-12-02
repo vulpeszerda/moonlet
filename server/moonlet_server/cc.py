@@ -46,6 +46,12 @@ def scope_topic(scope: str) -> str:
     return f"{CHAT_TOPIC}:scope:{scope}"
 
 
+# 롤플레이 메뉴(AR-64, UX 명세 DV-5532): 엔진이 롤플레이 레포 세션의 요약·이벤트 줄에 menu를 싣는다.
+# 그 세션의 이벤트는 그리핀 목록 주제(admin.cc)·그리핀 알림 대신 이 목록 주제·롤플레이 알림으로 간다.
+ROLEPLAY_MENU = "roleplay"
+ROLEPLAY_TOPIC = f"{CHAT_TOPIC}:list:{ROLEPLAY_MENU}"
+
+
 # 앱 그리핀 저장소(GriffinData)가 드는 열린 세션 요약(DV-922 2단계). 목록 줄 글은 앱이 이 값으로 만든다(Kotlin GriffinRows —
 # cc_view.session_item·recent_item·ui.repo_counts와 같은 글). GET /api/cc/state와 웹소켓 cc 이벤트가 같은 꼴로 싣는다.
 SUMMARY_KEYS = ("id", "title", "repo_id", "repo_name", "backend", "status", "unread", "failed", "asks", "updated_at",
@@ -107,9 +113,11 @@ class EngineClient:
     def health(self) -> dict:
         return self._req("GET", "/v1/health")
 
-    def repos(self, git: bool = False) -> list[dict]:
-        """git=True면 레포마다 git 칸(git 맨 위 폴더인가)도 — 엔진이 레포마다 git을 띄우니 그 칸을 보이는 레포 관리 화면만(#684)."""
-        return self._req("GET", "/v1/repos", params={"git": "true"} if git else None)
+    def repos(self, git: bool = False, menu: str | None = None) -> list[dict]:
+        """git=True면 레포마다 git 칸(git 맨 위 폴더인가)도 — 엔진이 레포마다 git을 띄우니 그 칸을 보이는 레포 관리 화면만(#684).
+        menu: 없으면 엔진 기본(griffin — 롤플레이 레포를 뺌), roleplay면 롤플레이 레포만(AR-64)."""
+        params = {k: v for k, v in (("git", "true" if git else None), ("menu", menu)) if v}
+        return self._req("GET", "/v1/repos", params=params or None)
 
     def add_repo(self, path: str, name: str) -> dict:
         return self._req("POST", "/v1/repos", {"path": path, "name": name})
@@ -118,16 +126,17 @@ class EngineClient:
         self._req("DELETE", f"/v1/repos/{repo_id}")
 
     def sessions(self, status: str | None = None, limit: int = 50, repo_id: int | None = None, backend: str | None = None,
-                 scope: str | None = None, target: str | None = None) -> list[dict]:
+                 scope: str | None = None, target: str | None = None, menu: str | None = None) -> list[dict]:
         """최근 것부터 limit개. 엔진은 한 번에 ENGINE_MAX개까지만 주므로 offset으로 나눠 받는다(AR-41 A — 200개 너머).
         repo_id·backend로 엔진이 거른다. 이 인자를 모르는 옛 엔진은 무시하고 처음부터 주니, 겹친 id가 오면 거기서 멈춘다.
-        scope·target: 그 소속·대상의 세션(#571). 없으면 엔진 기본 griffin."""
+        scope·target: 그 소속·대상의 세션(#571). 없으면 엔진 기본 griffin.
+        menu: 없으면 엔진 기본(griffin 메뉴 — 롤플레이 세션을 뺌), roleplay면 롤플레이 세션만(AR-64)."""
         out: list[dict] = []
         seen: set[int] = set()
         while len(out) < limit:
             ask = min(ENGINE_MAX, limit - len(out))
             params = {"status": status, "limit": ask, "offset": len(out), "repo_id": repo_id, "backend": backend,
-                      "scope": scope, "target": target}
+                      "scope": scope, "target": target, "menu": menu}
             chunk = self._req("GET", "/v1/sessions", params={k: v for k, v in params.items() if v})
             fresh = [s for s in chunk if s["id"] not in seen]
             seen.update(s["id"] for s in fresh)
@@ -326,9 +335,30 @@ ASK_WORDS = {"permission": "도구를 써도 될지 물어요", "choice": "골�
 TF_WORDS = {"report": "보고", "decision": "결정 요청", "done": "지시가 끝났어요"}
 
 
+def roleplay_notice(ev: dict) -> dict[str, str] | None:
+    """롤플레이 세션의 턴 끝·질문 알림(UX 명세 5절): 앞머리 "롤플레이:", 누르면 롤플레이 메뉴 스택의 그 대화."""
+    kind, d, sid = ev.get("kind"), ev.get("data") or {}, ev.get("session")
+    if kind == "turn_end":
+        if d.get("notify") is False:
+            return None
+        failed = d.get("status") == "error"
+        title = "롤플레이: 답을 못 받았어요" if failed else "롤플레이: 답이 끝났어요"
+        body = str((d.get("error") if failed else None) or d.get("result") or "")
+    elif kind == "ask":
+        title = f"롤플레이: {ASK_WORDS.get(d.get('kind'), '답을 기다려요')}"
+        body = str(d.get("question") or d.get("title") or " ".join(x for x in (d.get("tool"), d.get("summary")) if x) or "")
+    else:
+        return None
+    body = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")[:120]
+    return {"type": "notice", "title": title, "body": body, "menu": ROLEPLAY_MENU, "route": f"{TOPIC}/session",
+            "params": json.dumps({"s": sid}), "tag": f"cc:{sid}"}
+
+
 def notice_payload(ev: dict) -> dict[str, str] | None:
     """엔진 이벤트 → 집주인에게 보낼 type=notice 푸시(FCM data, 값은 모두 문자열). 턴 끝·질문만, 그 밖은 None.
-    누르면 그 세션 화면이 열린다. 같은 세션 알림은 tag로 서로 덮는다."""
+    누르면 그 세션 화면이 열린다. 같은 세션 알림은 tag로 서로 덮는다. 롤플레이 세션(menu)은 roleplay_notice."""
+    if ev.get("menu") == ROLEPLAY_MENU:
+        return roleplay_notice(ev)
     kind, d, sid = ev.get("kind"), ev.get("data") or {}, ev.get("session")
     tag = f"cc:{sid}"
     if kind == "notice" and isinstance(d.get("push"), dict):  # 세션이 moonlet-notify로 보낸 알림(DV-697) — 알림마다 따로 뜬다
@@ -445,7 +475,9 @@ class CcWatcher:
                     self.scoped.add(int(msg.get("session")))
                 self.pending.update({session_topic(msg.get("session")), scope_topic(msg["scope"])})
                 return
-            self.pending.update({TOPIC, session_topic(msg.get("session"))})
+            # 롤플레이 세션(AR-64): 롤플레이 목록만 갱신 — 그리핀 목록·홈 뱃지 주제(admin.cc)에는 넣지 않는다. 알림은 롤플레이 글로
+            list_topic = ROLEPLAY_TOPIC if msg.get("menu") == ROLEPLAY_MENU else TOPIC
+            self.pending.update({list_topic, session_topic(msg.get("session"))})
             if self.push is not None and (payload := notice_payload(msg)):
                 turn = msg.get("turn")
                 if msg.get("kind") == "notice":

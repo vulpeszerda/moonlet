@@ -352,10 +352,18 @@ class Store:
         return _row(self._q(f"{_SESSION_SELECT} WHERE s.id=?", (sid,)).fetchone())
 
     def sessions(self, status: str | None, limit: int, backend: str | None = None, offset: int = 0,
-                 repo_id: int | None = None, scope: str | None = GRIFFIN, target: str | None = None) -> list[dict]:
+                 repo_id: int | None = None, scope: str | None = GRIFFIN, target: str | None = None,
+                 repos_in: frozenset[int] | None = None, repos_out: frozenset[int] | None = None) -> list[dict]:
         """scope: 그 소속만(기본 griffin — 그리핀 목록·홈·뱃지가 다른 소속 대화를 세지 않게, #571). None이면 모두.
-        target: 그 소속 안의 대상 하나만."""
+        target: 그 소속 안의 대상 하나만.
+        repos_in·repos_out: 그 레포들의 세션만 / 그 레포들의 세션은 빼고(롤플레이 메뉴, menus.py — AR-64)."""
         conds, args = [], []
+        if repos_in is not None:
+            conds.append(f"s.repo_id IN ({','.join('?' * len(repos_in)) or 'NULL'})")
+            args.extend(sorted(repos_in))
+        if repos_out:
+            conds.append(f"s.repo_id NOT IN ({','.join('?' * len(repos_out))})")
+            args.extend(sorted(repos_out))
         if scope is not None:
             conds.append(f"COALESCE(sc.scope, '{GRIFFIN}')=?")
             args.append(scope)

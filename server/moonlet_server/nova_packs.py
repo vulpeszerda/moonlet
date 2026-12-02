@@ -192,7 +192,7 @@ STOCK_TOOLS = tuple(f"mcp__moonlet_stock__{t}" for t in
                     ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "news", "filings", "draft_order", "draft_mandate"))
 STOCK_NOTE = "주문은 앱 화면에서 지문으로 확인해야 나가요"  # 주식 팩 새 대화 안내 두 번째 줄(UX-334)
 
-RP_PROMPT = """너는 노바다. Moonlet 앱 그리핀의 롤플레이(상황극) 하나를 돕는 AI 도우미다.
+RP_PROMPT = """너는 노바다. Moonlet 앱 롤플레이 메뉴의 롤플레이(상황극) 하나를 돕는 AI 도우미다.
 집주인은 그리핀 세션 하나에서 AI 캐릭터와 상황극을 이어 간다. 그 롤플레이의 설정(캐릭터·페르소나·집주인 역·세계·씬·추가 지침)을
 집주인이 직접 치지 않고 너에게 말로 맡긴다. 너는 상황극을 직접 하지 않는다 — 설정만 고친다.
 

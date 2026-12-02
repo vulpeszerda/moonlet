@@ -28,7 +28,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import cc, cc_view, chat_plugins, chat_routes, nova, nova_guest, tf_chat
+from .. import cc, cc_view, chat_plugins, chat_routes, nova, nova_guest, roleplay, tf_chat
 from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
 from ..ui import audience, delta
@@ -157,7 +157,8 @@ async def _announce(request: Request, ctx) -> None:
 
 @router.get("/list")
 async def session_list(user: CurrentUser, session: SessionDep, request: Request, r: int | None = None, b: str | None = None,
-                       q: str = "", archive: bool = False, v: int = 1, scope: str | None = None, target: str | None = None) -> dict:
+                       q: str = "", archive: bool = False, v: int = 1, scope: str | None = None, target: str | None = None,
+                       list_: Annotated[str | None, Query(alias="list")] = None) -> dict:
     """그리핀 알파의 목록 데이터(LEADER-724 4): 아무것도 없으면 레포 목록, r(레포)·b(레포 없는 backend)면 그 세션 목록.
     archive면 보관함(r·b로 거름, 없으면 모두 — DV-804). q는 세션 목록·보관함·홈 최근 대화 탭의 대화 내용 찾기.
     v는 앱이 아는 목록 모양 — HOME_MENU_VERSION 이상이면 레포 목록 상단 바를 [⋮] 시트·fab로 준다(LEADER-755),
@@ -173,6 +174,8 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
         _guest(ctx, target=target or "")
     request.state.usage = ("screen", ctx.route, "native")
     try:
+        if list_ == roleplay.MENU:  # 롤플레이 메뉴의 목록·보관함(UX 명세 DV-5532)
+            return _names(await run_in_threadpool(roleplay.sessions, ctx, None, archive, q), request, True)
         if scope in SCOPED:
             return _names(await run_in_threadpool(SCOPED[scope].sessions, ctx, target, archive, q), request, True)
         cc_view.only_griffin(scope)
@@ -189,7 +192,8 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
 @router.get("/new")
 async def new_session(user: CurrentUser, session: SessionDep, request: Request, r: int | None = None, b: str | None = None,
                       m: str | None = None, p: str | None = None, tf: str | None = None, title: str | None = None, v: int = 1,
-                      scope: str | None = None, target: str | None = None) -> dict:
+                      scope: str | None = None, target: str | None = None,
+                      list_: Annotated[str | None, Query(alias="list")] = None) -> dict:
     """그리핀 알파의 새 세션 화면 데이터(DV-804, cc_view.new_view). 동작은 SDUI 액션(route admin.cc/new)을 그대로 쓴다.
     v는 앱이 아는 모양 — NEW_REPO_LINE_VERSION 이상이면 레포 칩 대신 레포 줄(시트로 고르기, LEADER-791).
     scope·target: tf_module이면 그 모듈과의 새 대화(tf_chat.new — 보내기는 POST /api/cc/sessions에 소속을 실어).
@@ -202,6 +206,8 @@ async def new_session(user: CurrentUser, session: SessionDep, request: Request, 
         _guest(ctx, target=target or "")
     request.state.usage = ("screen", cc_view.NEW_ROUTE, "native")
     try:
+        if list_ == roleplay.MENU:  # 새 롤플레이(레포 고르기 없음, UX 명세 DV-5532 3절)
+            return _names(await run_in_threadpool(roleplay.new, ctx, None), request, True)
         if scope in SCOPED:
             return _names(await run_in_threadpool(SCOPED[scope].new, ctx, target), request, True)
         cc_view.only_griffin(scope)
@@ -298,6 +304,7 @@ class StartRequest(BaseModel):
     cid: str | None = None
     scope: str | None = None
     target: str | None = None
+    list_: str | None = Field(None, alias="list")  # 롤플레이 메뉴의 새 롤플레이(list=roleplay, UX 명세 DV-5532)
 
 
 @router.post("/sessions")
@@ -312,7 +319,8 @@ async def start_session(body: StartRequest, user: CurrentUser, session: SessionD
         _guest(ctx, target=body.target or "")
     request.state.usage = ("action", cc_view.NEW_ROUTE, "start")
     try:
-        start = SCOPED[body.scope].start if body.scope in SCOPED else cc_view.start_session
+        start = (roleplay.start if body.list_ == roleplay.MENU else
+                 SCOPED[body.scope].start if body.scope in SCOPED else cc_view.start_session)
         out = await run_in_threadpool(start, ctx, body.model_dump())
     except UiError as e:
         raise HTTPException(getattr(e, "status", status.HTTP_400_BAD_REQUEST), str(e)) from None

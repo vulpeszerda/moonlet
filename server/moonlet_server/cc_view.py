@@ -19,7 +19,7 @@ from typing import Any
 
 from . import chat_plugins, nova_packs
 from . import tf as tfcore
-from .cc import EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
+from .cc import ROLEPLAY_MENU, EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
 from .ui import delta as fingerprint
 from .ui import links as app_links
 from .ui.compat import QUEUE_RENDERER
@@ -474,7 +474,20 @@ def slots(s: dict) -> frozenset[str]:
         drop.add("session.band")
     if not (ui.is_claude(s) or ui.is_chat(s) or ui.is_opencode(s)):  # [+] 아래 줄(작업 위치·시스템 프롬프트·엔진)이 없다
         drop.add("input.plus")
+    if is_roleplay(s):  # 롤플레이 메뉴 세션(UX 명세 DV-5532 4절) — 상황극에 쓸 일 없는 칸
+        drop |= ROLEPLAY_DROP
     return p.capabilities - drop
+
+
+# 롤플레이 대화에서 빼는 칸(UX 명세 DV-5532 4절): 브랜치(롤플레이 레포가 흐트러짐)·[+] 작업 위치·`!` 셸·tf 띠·예약·대화 링크(개발 쪽으로 옮기는 길)·
+# 맥락 글(backend·레포·worktree — 상태 글만 남는다). 모델·노력·중지·대기열·다시 받기·[⋮](제목·보관)·첨부는 그리핀 그대로.
+ROLEPLAY_DROP = frozenset({"input.branch", "input.plus", "input.bang", "session.band", "session.chips", "list.schedules",
+                           "session.link", "session.place"})
+
+
+def is_roleplay(s: dict) -> bool:
+    """롤플레이 메뉴 세션인가 — 엔진이 롤플레이 레포(ikran.nova = rp) 세션 요약에 싣는 menu(AR-64)."""
+    return s.get("menu") == ROLEPLAY_MENU
 
 
 def only_griffin(scope: str | None) -> None:

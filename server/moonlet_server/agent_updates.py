@@ -110,10 +110,12 @@ class AgentUpdates:
         return rec
 
     def turns(self, key: str) -> int:
-        """그 backend로 도는 턴 수(그리핀 대화·tf 모듈 대화·노바 대화, running+queued). 엔진이 꺼져 있으면 0. 묻지 못하면 EngineError."""
+        """그 backend로 도는 턴 수(그리핀 대화·롤플레이·tf 모듈 대화·노바 대화, running+queued). 엔진이 꺼져 있으면 0. 묻지 못하면 EngineError.
+        롤플레이(griffin 소속, 엔진 목록 기본에서 빠짐 — AR-64)도 센다: 빼면 롤플레이 턴이 도는 중에 CLI를 업데이트해 끊는다."""
+        lists = [(GRIFFIN, None), (GRIFFIN, "roleplay"), (TF_MODULE, None), (NOVA, None)]
         try:
-            return sum(len(self.engine.sessions(status=s, limit=50, backend=key, scope=scope))
-                       for s in ("running", "queued") for scope in (GRIFFIN, TF_MODULE, NOVA))
+            return sum(len(self.engine.sessions(status=s, limit=50, backend=key, scope=scope, **({"menu": menu} if menu else {})))
+                       for s in ("running", "queued") for scope, menu in lists)
         except EngineOff:
             return 0
 
