@@ -429,6 +429,8 @@ data class StartRequest(
     /** 소속(#571): 그리핀 메뉴 밖에서 연 새 대화가 싣는다(예 tf_module + 모듈 주소). 없으면 그리핀. */
     val scope: String? = null,
     val target: String? = null,
+    /** 롤플레이 메뉴의 새 롤플레이면 "roleplay"(UX 명세 DV-5532) — 서버가 롤플레이 레포·grok으로 연다. */
+    val list: String? = null,
 )
 
 @Serializable
@@ -932,11 +934,11 @@ class ChatApi(private val api: MoonletApi) : ChatRepository {
 @Serializable
 internal data class PageFormRequest(val route: String, val params: Map<String, String>, val form: JsonObject, val args: JsonObject)
 
-/** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다) + 그리핀 메뉴 밖에서 연 화면의 소속(scope·target, #571). */
-private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title", "scope", "target")
+/** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다) + 그리핀 메뉴 밖에서 연 화면의 소속(scope·target, #571 · 롤플레이 list). */
+private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title", "scope", "target", "list")
 
-/** 목록·보관함이 서버에 넘기는 params: 거르기(r·b·archive) + 소속(tf 모듈 대화 목록이면 scope=tf_module·target=모듈, #571 3단계). */
-private val LIST_PARAMS = setOf("r", "b", "archive", "scope", "target")
+/** 목록·보관함이 서버에 넘기는 params: 거르기(r·b·archive) + 소속(tf 모듈 대화 목록이면 scope=tf_module·target=모듈, #571 3단계 · 롤플레이 list=roleplay). */
+private val LIST_PARAMS = setOf("r", "b", "archive", "scope", "target", "list")
 
 private const val LIST_VERSION = "4"
 

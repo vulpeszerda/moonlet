@@ -137,6 +137,7 @@ import com.stellaforge.moonlet.ui.chat.CHAT_NEW_ROUTE
 import com.stellaforge.moonlet.ui.chat.CHAT_SESSION_ROUTE
 import com.stellaforge.moonlet.ui.chat.ChatScreens
 import com.stellaforge.moonlet.ui.chat.ComposerLayout
+import com.stellaforge.moonlet.ui.chat.ROLEPLAY_MENU
 import com.stellaforge.moonlet.ui.chat.chatRoute
 import com.stellaforge.moonlet.ui.claude.UsageScreens
 import com.stellaforge.moonlet.ui.files.FILES_MENU
@@ -918,7 +919,8 @@ internal val MENU_SCREENS: Map<String, NativeScreens> =
         LIBRARY_MENU to LibraryScreens, // 서재 — 텍스트·만화 뷰어 입구(LEADER-1054, UX-304 안 B). 폴더·미리보기는 '파일' 화면을 그대로
         NEWS_MENU to NewsScreens, // 브리핑 기사 상세(웹뷰 + 노바 시트, LEADER-987 ② · UX-273) — 피드는 SDUI
         CALC_MENU to ChatScreens, // 계산기 [노바] → 노바 새 대화·대화(LEADER-1051) — 계산기 화면(calc·calc/form·calc/result)은 SDUI
-        STOCK_MENU to ChatScreens) // 주식 [노바] → 노바 새 대화·대화(LEADER-1141, UX-334) — 주식 화면(stock·stock/…)은 SDUI 그대로
+        STOCK_MENU to ChatScreens, // 주식 [노바] → 노바 새 대화·대화(LEADER-1141, UX-334) — 주식 화면(stock·stock/…)은 SDUI 그대로
+        ROLEPLAY_MENU to ChatScreens) // 롤플레이 — 그리핀 목록·새 대화·대화 화면을 빌린다(UX 명세 DV-5532, 첫 화면 roleplay = 목록)
 
 /**
  * 서버가 앱 바 [노바](`chat/new?scope=nova`)를 다는 메뉴(서버 `ui/screens/news.py`·`calc.py`·`stock.py` `_nova_button`).

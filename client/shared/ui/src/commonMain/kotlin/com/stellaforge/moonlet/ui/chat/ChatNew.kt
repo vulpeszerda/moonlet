@@ -655,6 +655,7 @@ internal class ChatNewState(
             cid = p.key,
             scope = params["scope"],
             target = params["target"],
+            list = params["list"],
         )
     }
 
