@@ -174,6 +174,25 @@ def test_home_order_values_and_colors(svc, toss, page):
     assert "휴대폰을 등록" not in text_  # 홈에는 등록 줄이 없다(UP-319 A)
 
 
+def test_home_held_row_today_line(svc, page):
+    """보유 줄 오른쪽 셋째 줄 '오늘 ▲ +1.6%'(#963): 오름 빨강 · 내림 파랑 · 0 회색 · 값 없으면 줄 없음."""
+    p = page("stock")
+    rows = {n["headline"]: n for n in walk(p["body"]) if n.get("type") == "list_item" and n.get("action", {}).get("route") == "stock/item"}
+    lines = {name: [(c["text"], c["style"], c["color"], c["align"]) for c in row["trailing"]["children"]] for name, row in rows.items()}
+    assert lines["가나전자"][2] == ("오늘 ▲ +1.6%", "body_small", "danger", "end")
+    assert lines["다라바이오"][2] == ("오늘 ▼ −1.3%", "body_small", "info", "end")
+    assert lines["알파"][2] == ("오늘 0.0%", "body_small", "text_muted", "end")
+    assert len(lines["마바금융"]) == 2  # dailyProfitLoss가 없으면 지금 모양 그대로
+    assert [x[0] for x in lines["가나전자"][:2]] == ["942,000원", "▲ +87,600 (+10.3%)"]  # 위 두 줄은 그대로
+
+
+def test_home_held_row_today_line_unreadable_rate():
+    """rate를 못 읽으면(빈 글자·None) 셋째 줄을 넣지 않는다."""
+    for daily in ({"amount": "100", "rate": None}, {"amount": "100", "rate": "x"}, None):
+        x = holding("000001", "가나전자", "KR", "1", "1", "1", "1", "0", "0") | {"dailyProfitLoss": daily}
+        assert len(stock_ui._held_row(x)["trailing"]["children"]) == 2, daily
+
+
 def test_home_share_donut_long_names_and_small_value(svc, toss, page):
     """긴 이름(8자)도 그대로 보내고, 5천 원 아래 보유도 0이 아닌 조각으로 남는다(#941)."""
     toss.held = LONG
