@@ -2164,17 +2164,18 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
     return out
 
 
-CLI_MODELS = {"codex": "Codex CLI", "kimi": "Kimi Code CLI"}  # 엔진이 실어 준 CLI 모델 목록으로 칩을 그리는 에이전트
+CLI_MODELS = {"codex": "Codex CLI", "kimi": "Kimi Code CLI", "grok": "grok CLI"}  # 엔진이 실어 준 CLI 모델 목록으로 칩을 그리는 에이전트
 
 
 def model_choices(b: dict) -> list[dict] | None:
     """입력창 모델 칩이 고르게 할 모델(DV-608 — 에이전트마다 다르다). 한 줄: id("" = 그 CLI 기본) · 이름 · 설명 · 노력 단계.
-    Claude Code는 이 화면의 MODELS·EFFORTS, Codex는 엔진이 실어 준 Codex CLI 모델 목록(모델마다 노력 단계가 다르다).
-    None = 이 칩이 없는 에이전트(grok·bash는 고를 것이 없고, OpenCode·OpenRouter는 찾기가 있는 고르기 화면).
+    Claude Code는 이 화면의 MODELS·EFFORTS, Codex·Kimi Code·grok은 엔진이 실어 준 CLI 모델 목록(모델마다 노력 단계가 다르다 —
+    grok은 DV-5464부터).
+    None = 이 칩이 없는 에이전트(bash는 고를 것이 없고, OpenCode·OpenRouter는 찾기가 있는 고르기 화면).
     "기본" 줄은 엔진이 실어 준 실제 값(LEADER-702·705·708 — 앱에 박지 않는다): resolved = 기본이 풀린 모델 이름,
     effort_default = 그 모델이 노력을 안 줬을 때 쓰는 단계, no_effort = 그 모델에는 노력이 없다(Kimi Code 일부 모델).
     엔진이 어디서 배웠나: Claude Code는 init 줄·Stop 훅, Codex는 대화 기록 turn_context와 모델 목록, Kimi Code는 설정 파일,
-    grok은 init 줄과 대화 기록 summary.json. fixed = 고를 수 없는 줄(grok은 CLI 기본 모델만 — 보여 주기만)."""
+    grok은 init 줄과 대화 기록 summary.json. fixed = 고를 수 없는 줄(보여 주기만 — 지금 내는 에이전트는 없다)."""
     if b["name"] == "claude":
         default = claude_model_name(b.get("default_model"))
         effort = {"effort_default": b["default_effort"]} if b.get("default_effort") else {}
@@ -2192,10 +2193,6 @@ def model_choices(b: dict) -> list[dict] | None:
                  **({"resolved": resolved} if resolved else {})},
                 *[{"id": m["id"], "name": m.get("name") or m["id"], "note": m.get("note"), "efforts": ["", *(m.get("efforts") or [])],
                    "effort_default": m.get("default_effort"), "no_effort": bool(m.get("no_effort"))} for m in listed]]
-    if b["name"] == "grok":  # 모델·노력을 넘기지 않는다(AR-34 4.3) — 고를 것은 없지만 기본이 무엇인지는 보인다(LEADER-708)
-        resolved = b.get("default_model")
-        return [{"id": "", "name": "기본", "efforts": [""], "effort_default": b.get("default_effort"), "fixed": True,
-                 "note": now_note(resolved, b.get("default_effort")) or "grok CLI 기본값", **({"resolved": resolved} if resolved else {})}]
     return None
 
 

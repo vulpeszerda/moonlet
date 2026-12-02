@@ -153,6 +153,7 @@ class OpenCodeBackend(GrokBackend):
         return {"cost_usd": f["cost_usd"], "tokens": f["tokens"], "model_name": short_name(self.model(engine, s))}
 
     default_model = default_effort = None  # 모델은 엔진이 늘 골라 넘긴다(OpenRouter 기본 모델) — 배울 '기본'이 없다
+    model_list = None  # grok 모델 목록을 물려받지 않는다 — OpenRouter 카탈로그 고르기 화면을 쓴다
 
     def resolved(self, engine, cli_id: str | None, state: dict) -> dict:
         return {}

@@ -344,11 +344,13 @@ def test_schedule_edit_picks_agent_and_folds_chips(client):
     assert rows["시각"]["headline"] == "오후 6:30" and rows["모델 · 노력"]["headline"] == "기본 · GPT-6.1-Sol · 낮음"  # 에이전트를 바꿔 opus·high를 비움 — 기본이 풀린 실제 값(LEADER-708)
     models = next(n for n in walk(rows["모델 · 노력"]["action"]["body"]) if n.get("id") == "model")
     assert [o["value"] for o in models["options"]] == ["", "gpt-6.1-sol", "gpt-6-luna"]
-    # OpenCode는 모델 id 글 칸, grok은 고를 것이 없다
+    # OpenCode는 모델 id 글 칸, grok은 Codex처럼 모델·노력 칩(DV-5464)
     eff = action(client, owner, "admin.cc/schedule/edit", "preview", params={"r": "1"}, form={**form, "backend": "opencode"}).json()["effects"]
     assert any(n.get("type") == "text_field" and n["id"] == "model" for n in walk(rendered(eff)["body"]))
-    eff = action(client, owner, "admin.cc/schedule/edit", "preview", params={"r": "1"}, form={**form, "backend": "grok"}).json()["effects"]
-    assert not any(n.get("id") in ("model", "effort") for n in walk(rendered(eff)["body"]))
+    eff = action(client, owner, "admin.cc/schedule/edit", "preview", params={"r": "1"}, args={"agent": "1"},
+                 form={**form, "backend": "grok"}).json()["effects"]
+    grok = {n["id"]: [o["value"] for o in n["options"]] for n in walk(rendered(eff)["body"]) if n.get("id") in ("model", "effort")}
+    assert grok == {"model": ["", "grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"], "effort": ["", "low", "medium", "high"]}
     # 저장하면 엔진에 에이전트를 함께 보낸다
     action(client, owner, "admin.cc/schedule/edit", "save", params={"r": "1"}, form={**form, "model": "gpt-6-luna", "effort": "max"})
     add = next(c for c in fake.calls if c[0] == "add_schedule")

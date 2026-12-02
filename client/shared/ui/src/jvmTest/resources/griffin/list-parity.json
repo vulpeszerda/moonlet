@@ -122,21 +122,79 @@
        "id": "",
        "name": "기본",
        "efforts": [
-        ""
+        "",
+        "low",
+        "medium",
+        "high"
        ],
        "effort_default": "high",
-       "fixed": true,
+       "no_effort": false,
        "note": "지금 grok-4.7 · 노력 높음",
        "resolved": "grok-4.7"
+      },
+      {
+       "id": "grok-4.7",
+       "name": "grok-4.7",
+       "note": "grok CLI 기본 모델",
+       "efforts": [
+        "",
+        "low",
+        "medium",
+        "high"
+       ],
+       "effort_default": "high",
+       "no_effort": false
+      },
+      {
+       "id": "grok-4.7-build-fast",
+       "name": "grok-4.7-build-fast",
+       "note": null,
+       "efforts": [
+        "",
+        "low",
+        "medium",
+        "high"
+       ],
+       "effort_default": null,
+       "no_effort": false
+      },
+      {
+       "id": "grok-4.6",
+       "name": "grok-4.6",
+       "note": null,
+       "efforts": [
+        "",
+        "low",
+        "medium",
+        "high"
+       ],
+       "effort_default": null,
+       "no_effort": false
+      },
+      {
+       "id": "grok-4.5",
+       "name": "grok-4.5",
+       "note": null,
+       "efforts": [
+        "",
+        "low",
+        "medium",
+        "high"
+       ],
+       "effort_default": null,
+       "no_effort": false
       }
      ],
      "efforts": {
-      "": "기본"
+      "": "기본",
+      "low": "낮음",
+      "medium": "중간",
+      "high": "높음"
      },
      "effort_shown": "기본 · 높음",
-     "effort_locked": "기본 · 높음",
+     "effort_locked": null,
      "effort_base": "지금 high · 모델마다 정해진 기본값",
-     "note": "이 에이전트는 CLI 기본 모델·노력으로만 돌아요.",
+     "note": "첫 메시지부터 이 모델로 해요.",
      "op": "draft"
     }
    },
@@ -2655,21 +2713,79 @@
         "id": "",
         "name": "기본",
         "efforts": [
-         ""
+         "",
+         "low",
+         "medium",
+         "high"
         ],
         "effort_default": "high",
-        "fixed": true,
+        "no_effort": false,
         "note": "지금 grok-4.7 · 노력 높음",
         "resolved": "grok-4.7"
+       },
+       {
+        "id": "grok-4.7",
+        "name": "grok-4.7",
+        "note": "grok CLI 기본 모델",
+        "efforts": [
+         "",
+         "low",
+         "medium",
+         "high"
+        ],
+        "effort_default": "high",
+        "no_effort": false
+       },
+       {
+        "id": "grok-4.7-build-fast",
+        "name": "grok-4.7-build-fast",
+        "note": null,
+        "efforts": [
+         "",
+         "low",
+         "medium",
+         "high"
+        ],
+        "effort_default": null,
+        "no_effort": false
+       },
+       {
+        "id": "grok-4.6",
+        "name": "grok-4.6",
+        "note": null,
+        "efforts": [
+         "",
+         "low",
+         "medium",
+         "high"
+        ],
+        "effort_default": null,
+        "no_effort": false
+       },
+       {
+        "id": "grok-4.5",
+        "name": "grok-4.5",
+        "note": null,
+        "efforts": [
+         "",
+         "low",
+         "medium",
+         "high"
+        ],
+        "effort_default": null,
+        "no_effort": false
        }
       ],
       "efforts": {
-       "": "기본"
+       "": "기본",
+       "low": "낮음",
+       "medium": "중간",
+       "high": "높음"
       },
       "effort_shown": "기본 · 높음",
-      "effort_locked": "기본 · 높음",
+      "effort_locked": null,
       "effort_base": "지금 high · 모델마다 정해진 기본값",
-      "note": "이 에이전트는 CLI 기본 모델·노력으로만 돌아요.",
+      "note": "첫 메시지부터 이 모델로 해요.",
       "op": "draft"
      }
     },

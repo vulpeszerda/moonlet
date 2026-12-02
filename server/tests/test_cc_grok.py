@@ -413,10 +413,11 @@ def test_lingering_process_after_result_is_answered_then_ended(geng, grepo, monk
 
 
 def test_options_tf_and_stop(geng, grepo, tmp_path):
-    """#9: model·effort 거절 · tf 연결 대상(tf_root·훅 tf 창구 — DV-618로 열림) · 중지는 프로세스를 끝내고 turn_end를 남기지 않는다 · 글자 조각은 live로."""
-    for extra in ({"model": "grok-4"}, {"effort": "high"}):
+    """목록 밖 model·effort 거절(DV-5464) · tf 연결 대상(tf_root·훅 tf 창구 — DV-618로 열림) · 중지는 프로세스를 끝내고 turn_end를 남기지 않는다 · 글자 조각은 live로."""
+    for extra, code in (({"model": "grok-4"}, "bad_model"), ({"effort": "none"}, "bad_effort"), ({"effort": "xhigh"}, "bad_effort"),
+                        ({"model": "grok-4.6", "effort": "max"}, "bad_effort")):
         r = geng.http.post("/v1/sessions", json={"repo_id": grepo["id"], "text": "x", "backend": "grok", **extra})
-        assert r.status_code == 400 and r.json()["error"] == "bad_option"
+        assert r.status_code == 400 and r.json()["error"] == code, extra
     r = geng.http.post("/v1/sessions", json={"repo_id": grepo["id"], "text": "x", "backend": "grok", "tf_root": "LEADER-1"})
     assert r.status_code == 200
     geng.wait_idle(r.json()["session"]["id"])
@@ -427,12 +428,43 @@ def test_options_tf_and_stop(geng, grepo, tmp_path):
     out = geng.http.post("/v1/hook/tf", json={"session": sid, "turn": turn.id, "op": "inbox", "args": {}},
                          headers={"Authorization": f"Bearer {geng.engine.hook_token}"}).json()
     assert "에이전트 세션" not in str(out.get("error"))  # 창구 문을 지났다(이 시험엔 tf 노드가 없어 그 다음에 실패할 수 있다)
-    assert geng.http.patch(f"/v1/sessions/{sid}", json={"effort": "high"}).status_code == 400
+    assert geng.http.patch(f"/v1/sessions/{sid}", json={"effort": "ultra"}).status_code == 400
     geng.post(f"/v1/sessions/{sid}/stop")
     geng.wait_idle(sid, timeout=10)
     assert ends(geng, sid) == [] and geng.session(sid)["session"]["status"] == "idle"
     b = next(x for x in geng.get("/v1/backends") if x["name"] == "grok")
-    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == [] and "note" not in b
+    assert b["pick"] == "repo" and b["agent"] is True and b["options"] == ["model", "effort"] and "note" not in b
+    assert [m["id"] for m in b["models"]] == ["grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"]
+    assert all(m["efforts"] == ["low", "medium", "high"] for m in b["models"])
+    assert "models" not in next(x for x in geng.get("/v1/backends") if x["name"] == "opencode")  # grok 목록을 물려받지 않는다
+
+
+@pytest.mark.parametrize("chip,repo,want", [
+    ({}, {}, {}),  # 칩 기본 · 레포 설정 없음 → CLI 기본
+    ({}, {"ikran.grokModel": "grok-4.7", "ikran.grokEffort": "low"}, {"--model": "grok-4.7", "--reasoning-effort": "low"}),  # 레포 값
+    ({"model": "grok-4.6", "effort": "medium"}, {}, {"--model": "grok-4.6", "--reasoning-effort": "medium"}),  # 칩 값
+    ({"model": "grok-4.6", "effort": "medium"}, {"ikran.grokModel": "grok-4.7", "ikran.grokEffort": "low"},
+     {"--model": "grok-4.6", "--reasoning-effort": "medium"}),  # 칩이 앞선다 — 같은 플래그를 두 번 넘기지 않는다
+    ({"effort": "high"}, {"ikran.grokModel": "grok-4.7", "ikran.grokEffort": "low"},
+     {"--model": "grok-4.7", "--reasoning-effort": "high"}),  # 칩에 있는 칸만 레포를 덮는다
+])
+def test_chip_beats_repo_config(geng, grepo, tmp_path, chip, repo, want):
+    """모델·노력 칩(DV-5464): 세션 값을 --model·--reasoning-effort로 · 칩에 있는 칸은 레포 git config 칸을 뺀다 ·
+    이벤트 repo 칸은 실제로 레포 값을 쓴 칸에만(기본 학습이 틀리지 않게)."""
+    import subprocess
+    for k, v in repo.items():
+        subprocess.run(["git", "-C", grepo["path"], "config", k, v], check=True)
+    sid = geng.post("/v1/sessions", {"repo_id": grepo["id"], "text": "안녕", "backend": "grok", **chip})["session"]["id"]
+    geng.wait_idle(sid)
+    a = calls(tmp_path)[0]["argv"]
+    got = {f: a[a.index(f) + 1] for f in ("--model", "--reasoning-effort") if f in a}
+    assert got == want and all(a.count(f) <= 1 for f in ("--model", "--reasoning-effort"))
+    ev = geng.events(sid)
+    start = next(e["data"] for e in ev if e["kind"] == "turn_start")
+    assert start.get("repo") == ("grok-4.7" if "ikran.grokModel" in repo and "model" not in chip else None)
+    eff = next((e["data"] for e in ev if e["kind"] == "effort"), {})
+    rep = {k: repo[f"ikran.grok{k.title()}"] for k in ("model", "effort") if f"ikran.grok{k.title()}" in repo and k not in chip}
+    assert eff.get("repo") == (rep or None)
 
 
 def test_waiting_stop_still_drops_and_resumes(geng, grepo, tmp_path):
