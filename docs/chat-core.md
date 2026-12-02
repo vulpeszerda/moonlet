@@ -78,7 +78,7 @@ flowchart TB
 | 노바·tf 모듈 대화가 내보내는 경로(목록 줄·[+ 새 대화]·보관함·대화 ⋮·모델·제목 바꾸기 …) | `admin.cc`·`admin.cc/…` | `chat`·`chat/…`(위 열 개) | 요청한 앱의 렌더러가 31 이상일 때만. 30 이하·헤더 없는 앱은 옛 이름 |
 | tf 모듈 화면 ⋮ "이 모듈과 대화하기" | `admin.cc`·`admin.cc/new` | `chat`·`chat/new` | 같음 |
 | 앱 노바 버튼(`NOVA_NEW_ROUTE`) | `admin.cc/new` | `chat/new` | 이 변경이 든 앱 |
-| 소속 목록 주제 | `admin.cc:scope:<소속>` | `chat:scope:<소속>` | 화면 데이터는 새 이름만. 알릴 때는 두 이름 다(`cc.scope_topics`) |
+| 소속 목록 주제 | `admin.cc:scope:<소속>` | `chat:scope:<소속>` | 화면 데이터·알림 모두 새 이름만(`cc.scope_topic`). 옛 이름 알림은 PR #737 다음 서버 배포 뒤 걷었다(DV-5189) |
 
 - **받기**: 서버는 새 이름을 등록된 이름(`admin.cc/…`)으로 풀어 같은 화면·같은 권한으로 본다(`/api/ui/screen`·`/api/ui/action`·`/api/cc/page`).
 - **렌더러 번호**: 앱은 모든 요청에 `X-Moonlet-UI`를 싣는다(이 변경부터 — 그 전 앱은 `/api/cc/…`에 싣지 않아 옛 이름을 받는다).
@@ -88,7 +88,7 @@ flowchart TB
 - **이용 기록**: 서버 기록(`screen`·`action`)은 풀린 이름(`admin.cc/…`)으로 남아 집계가 끊기지 않는다. 앱이 보내는 기록(`screen_time`·`client_error`)의 화면 이름은
   렌더러 31 이상 앱의 노바·tf 모듈 대화에서 `chat/…`가 된다 — 둘을 함께 세려면 `chat_routes.ALIASES`로 묶는다.
 - **별칭 걷기**: 옛 경로 이름은 그리핀이 계속 쓰므로 걷지 않는다. 노바·tf 모듈 대화의 옛 이름 보내기(30 이하 앱용)는 30 이하 앱이 이용 기록에서 사라지면 걷는다.
-  옛 주제 `admin.cc:scope:<소속>` 알림은 이 배포 다음 서버 배포 때 걷어도 된다(배포 전에 받은 화면이 한 번 다시 받으면 새 이름을 든다).
+  옛 주제 `admin.cc:scope:<소속>` 알림은 걷었다(DV-5189 — PR #737 뒤 서버 배포가 여러 번 있어, 그 전에 받은 화면은 모두 새 이름을 든다).
 
 ### 이름 — 엔진은 `cc`를 그대로 둔다(Leader 결정, LEADER-936)
 

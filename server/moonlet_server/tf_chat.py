@@ -14,7 +14,7 @@ from typing import Any
 
 from . import chat_plugins, chat_routes, tf, tf_module
 from . import cc_view as view
-from .cc import EngineError, EngineOff, scope_topic, scope_topics, session_summary
+from .cc import EngineError, EngineOff, scope_topic, session_summary
 from .ui.registry import UiContext, UiError
 from .ui.screens import cc as ui
 from .ui.screens import tf as tf_ui
@@ -152,5 +152,5 @@ def start(ctx: UiContext, body: dict) -> dict:
         raise view.CommandError("세션 엔진이 꺼져 있어요", 503) from None
     except EngineError as e:
         raise view.CommandError(e.detail, 409 if e.code == "command_conflict" else 400) from None
-    ctx.invalidate(*scope_topics(SCOPE))
+    ctx.invalidate(scope_topic(SCOPE))
     return {"session": {"id": s["id"]}, **({"again": True} if s.get("again") else {})}

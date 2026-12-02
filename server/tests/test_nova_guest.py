@@ -180,7 +180,7 @@ def test_family_conversation_updates_go_to_that_person_only(env):
     to_family = next(tp for tp, who in ui if who == {t.fid})
     assert cc.session_topic(801) not in to_owner and cc.session_topic(802) in to_owner
     assert cc.session_topic(801) in to_family and cc.session_topic(802) not in to_family
-    assert set(cc.scope_topics("nova")) <= to_family
+    assert "chat:scope:nova" in to_family and "admin.cc:scope:nova" not in to_family | to_owner  # 옛 주제는 걷었다(DV-5189)
     # 가족 요청이 바꾼 주제(SDUI·REST 동작)도 그 사람 기기에만
     t.client.app.state.hub = hub
     hub.sent.clear()
