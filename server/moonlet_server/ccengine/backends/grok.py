@@ -16,6 +16,10 @@
   읽혀서 `--trust`로 띄운다(claude가 레포 `.mcp.json`을 읽는 것과 같은 수준).
   `GROK_CONFIG`로는 못 넣는다(MCP가 허용 키에 없다). MCP 도구는 `use_tool`로 불리고, 넘기기 전 claude 이름(`mcp__서버__도구`)으로 바꾼다.
 - 워커 안내는 `--rules`로.
+- 레포 단위 설정(DV-5461, 집주인 지시 LEADER-1210 — 롤플레이 레포를 `--reasoning-effort low`로): 레포의 `git config`
+  `ikran.grokModel`(→ `--model`)·`ikran.grokEffort`(→ `--reasoning-effort`)·`ikran.grokMemory=false`(→ `--no-memory`).
+  `ikran.policy`(LEADER-605)처럼 레포에만 붙어 운영 DB를 바꾸지 않는다. 없으면 지금 그대로(CLI 기본).
+  이 값으로 돈 턴의 model·effort 이벤트에는 `repo` 칸을 달아, "기본"이 풀린 실제 값을 배울 때 빼게 한다(store.default_model·default_effort).
 """
 
 import asyncio
@@ -95,6 +99,32 @@ def build_argv(grok_bin: str, prompt: str, rules: str, resume_id: str | None, mo
     if resume_id:
         argv += ["--resume", resume_id]
     return argv
+
+
+REPO_KEYS = (("ikran.grokModel", "model", "--model"), ("ikran.grokEffort", "effort", "--reasoning-effort"))
+REPO_VALUE = re.compile(r"\w[\w.:/-]{0,79}")  # `-`로 시작하는 값(다른 옵션)·공백은 받지 않는다
+
+
+async def repo_opts(path: str) -> dict:
+    """레포 git config의 grok 설정 → {"model", "effort", "memory": False} 중 있는 것(DV-5461). 틀린 값은 빼고 남긴다."""
+    from ..workspace import _git_out
+    if not path or not Path(path).is_dir():
+        return {}
+    out: dict = {}
+    for key, name, _ in REPO_KEYS:
+        v = await _git_out(path, "config", "--get", key)
+        if v and REPO_VALUE.fullmatch(v):
+            out[name] = v
+        elif v:
+            log.warning("레포 %s의 %s 값이 틀려 뺌: %r", path, key, v[:80])
+    if await _git_out(path, "config", "--get", "--type=bool", "ikran.grokMemory") == "false":
+        out["memory"] = False
+    return out
+
+
+def repo_argv(opts: dict) -> list[str]:
+    argv = [a for _, name, flag in REPO_KEYS if opts.get(name) for a in (flag, opts[name])]
+    return argv + (["--no-memory"] if opts.get("memory") is False else [])
 
 
 def resume_lost(stderr: str) -> bool:
@@ -192,6 +222,7 @@ class GrokBackend:
     skills_dir = ".grok/skills"  # 작업 폴더 안, 이 CLI가 스스로 찾는 스킬 자리
     config_head = CONFIG_HEAD  # files()의 글이 시작하는 엔진 머리말(JSON 설정이면 그 꼴의 머리말 — Kimi Code)
     extra_env: dict[str, str] = {}  # 이 CLI에만 주는 env
+    repo_config = True  # 레포 git config의 ikran.grok* 를 argv에 붙이나(DV-5461) — grok 옵션이라 Codex·Kimi Code는 끈다
 
     def files(self, engine) -> dict[str, str]:
         """작업 폴더에 둘 엔진 설정 파일(상대 경로 → 글)."""
@@ -326,6 +357,7 @@ class GrokBackend:
         from ..runner import _elapsed, build_env
         from .. import worker
         sid, cfg = turn.session_id, engine.cfg
+        opts: dict = {}  # 레포 설정 값(DV-5461) — 노바 턴에는 레포가 없다
         if engine.scoped(s):  # 노바 턴(#733): 하네스 실행 위치·격리 env·잠근 argv
             nova = self._nova(engine, turn, s)
             if nova is None:
@@ -345,6 +377,9 @@ class GrokBackend:
             })
             await asyncio.to_thread(self.prepare, engine, s)  # git 한 번(감추기) — 이벤트 루프를 막지 않게
             argv = self.argv(engine, prompt, resume_id, s)
+            if self.repo_config:
+                opts = await repo_opts((engine.store.repo(s["repo_id"]) or {}).get("path", ""))
+                argv += repo_argv(opts)
         if turn.abandoned:  # 띄우기 전에 멈춤(중지·멈추고 보내기) — 띄우면 멈출 프로세스 없이 답이 끝까지 돈다
             if not engine.closing:
                 engine.store.end_turn(turn.id, "stopped", abandoned=True)
@@ -397,6 +432,8 @@ class GrokBackend:
                     elif kind not in ("context", "compacted", "task"):
                         if kind == "turn_start":
                             engine.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
+                            if opts.get("model"):
+                                data = {**data, "repo": opts["model"]}
                         elif kind == "text":
                             got_text, turn.text = True, ""
                         elif kind == "tool":
@@ -448,9 +485,12 @@ class GrokBackend:
             with contextlib.suppress(Exception):  # 이 턴이 실제로 쓴 모델·노력 → 칩의 "기본 · <모델> · <노력>"(LEADER-708)
                 used = await asyncio.to_thread(self.resolved, engine, engine._session(sid)["claude_session_id"], state)
                 if used.get("model"):
-                    engine.emit(sid, turn.id, "model", {"model": used["model"], "asked": s["model"] or ""})
+                    engine.emit(sid, turn.id, "model", {"model": used["model"], "asked": s["model"] or "",
+                                                        **({"repo": opts["model"]} if opts.get("model") else {})})
                 if used.get("effort"):
-                    engine.emit(sid, turn.id, "effort", {"level": used["effort"], "asked": s["effort"] or "", "model": s["model"] or ""})
+                    rep = {k: opts[k] for k in ("model", "effort") if opts.get(k)}  # 레포 모델의 기본 노력도 "기본"이 아니다
+                    engine.emit(sid, turn.id, "effort", {"level": used["effort"], "asked": s["effort"] or "", "model": s["model"] or "",
+                                                         **({"repo": rep} if rep else {})})
             if result.get("status") == "ok" and not got_text and not result.get("result"):
                 engine.emit(sid, turn.id, "notice", {"text": f"{self.who[0]} 빈 답을 보냈어요"})
         engine._end(turn, result)

@@ -318,6 +318,37 @@ def test_strict_repo_starts_in_worktree(geng, grepo, tmp_path):
         f"항상 worktree(strict) 레포라 grok 세션은 worktree `{s['worktree_path']}`(브랜치 `moonlet/{sid}`)에서 시작해요"]
 
 
+def test_repo_config_adds_grok_args(geng, grepo, tmp_path):
+    """레포 git config ikran.grok*(DV-5461, LEADER-1210): 노력·모델·메모리 끄기를 매 턴(이어 하기 포함) 붙이고,
+    그 턴의 모델·노력은 "기본"으로 배우지 않는다(다른 레포 칩의 "기본 · …"이 흔들리지 않게)."""
+    import subprocess
+    for k, v in (("ikran.grokEffort", "low"), ("ikran.grokModel", "grok-4.7"), ("ikran.grokMemory", "false")):
+        subprocess.run(["git", "-C", grepo["path"], "config", k, v], check=True)
+    sid = new(geng, grepo, "안녕")
+    send(geng, sid, "이어서")
+    for c in calls(tmp_path):
+        a = c["argv"]
+        assert a[a.index("--reasoning-effort") + 1] == "low" and a[a.index("--model") + 1] == "grok-4.7" and "--no-memory" in a
+    assert calls(tmp_path)[1]["resume"]
+    ev = geng.events(sid)
+    assert [e["data"]["repo"] for e in ev if e["kind"] == "turn_start"] == ["grok-4.7", "grok-4.7"]
+    assert [e["data"]["repo"] for e in ev if e["kind"] == "effort"] == [{"model": "grok-4.7", "effort": "low"}] * 2
+    grok = next(b for b in geng.get("/v1/backends") if b["name"] == "grok")
+    assert grok.get("default_model") is None and grok.get("default_effort") is None
+
+
+def test_repo_config_absent_or_bad_keeps_argv(geng, grepo, tmp_path):
+    """설정이 없으면 지금 그대로 · `-`로 시작하거나 공백이 든 값은 옵션으로 새지 않게 뺀다 · 메모리는 false일 때만 끈다."""
+    import subprocess
+    sid = new(geng, grepo, "안녕")
+    for k, v in (("ikran.grokEffort", "--always-approve"), ("ikran.grokModel", "a b"), ("ikran.grokMemory", "true")):
+        subprocess.run(["git", "-C", grepo["path"], "config", k, v], check=True)
+    send(geng, sid, "이어서")
+    for c in calls(tmp_path):
+        assert not {"--reasoning-effort", "--model", "--no-memory"} & set(c["argv"])
+    assert gb.repo_argv({"effort": "low"}) == ["--reasoning-effort", "low"] and gb.repo_argv({}) == []
+
+
 def test_folder_runs_in_place_without_worktree(geng, tmp_path):
     """git이 아닌 폴더(LEADER-559): worktree 없이 그 폴더에서 돌고, 새 대화 첫 턴에만 폴더 안내를 붙인다."""
     folder = tmp_path / "work/notes"
