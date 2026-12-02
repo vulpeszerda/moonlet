@@ -65,6 +65,9 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     # 텍스트·만화 뷰어의 '서재'(집주인 지시 LEADER-1054, 화면 UX-304 안 B — 결정 UP-303 "둘 다"). 네이티브 화면(앱)이고
     # 파일은 '파일'과 같은 /api/files로 읽는다. 그 화면을 아는 앱(렌더러 LIBRARY_RENDERER)에만 메뉴에 보인다(views.shown_keys).
     Feature("library", "서재", "media", 23, "menu_book"),
+    # 집주인이 grok과 이야기를 이어 쓰는 롤플레이(집주인 지시 LEADER-1210 정정 — "그리핀에 넣으면 어카냐", 설계 AR-64, 화면 UX 명세 DV-5532).
+    # 집주인만(UP-367 "가. 집주인만"). 엔진 안에서는 롤플레이 레포(ikran.nova = rp)의 그리핀 세션이고, 그리핀 목록에서는 빠진다. 화면 roleplay.py.
+    Feature("roleplay", "롤플레이", "media", 24, "theater_comedy"),
     # 파일 탐색기(집주인 지시 LEADER-965, 설계 AR-51, 화면 UP-281 안 B): 맥미니·데스크톱 기기의 파일 보기·올리기·받기.
     # 네이티브 화면(앱)이고 API는 routers/files.py. 그 화면을 아는 앱(렌더러 FILES_RENDERER)에만 메뉴에 보인다(views.shown_keys).
     Feature("files", "파일", "device", 29, "folder"),

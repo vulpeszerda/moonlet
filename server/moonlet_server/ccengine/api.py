@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import VERSION, calcdesk, newsconf, rpdesk, stockdesk
+from . import VERSION, calcdesk, menus, newsconf, rpdesk, stockdesk
 from . import files as filestore
 from .backends import BACKENDS
 from .backends import view as backends_view
@@ -305,10 +305,13 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     # ── 레포 ──
     @app.get("/v1/repos")
-    def repos(request: Request, git: bool = False):
+    def repos(request: Request, git: bool = False, menu: str = menus.GRIFFIN_MENU):
         """git=true면 레포마다 git 맨 위 폴더인가(git 칸)를 붙인다 — 레포마다 git을 띄워서, 레포 관리 화면만 청한다
-        (#684: 그리핀 홈·새 세션의 /api/cc/state가 쓰지 않는 칸에 레포 수만큼 git을 띄워 느렸다)."""
-        rows = eng(request).store.repos()
+        (#684: 그리핀 홈·새 세션의 /api/cc/state가 쓰지 않는 칸에 레포 수만큼 git을 띄워 느렸다).
+        menu: 기본 griffin은 롤플레이 레포를 빼고, roleplay면 그것만, all이면 모두(menus.py, AR-64)."""
+        if menu not in menus.MENUS:
+            raise EngineError("bad_menu", f"menu는 {'·'.join(menus.MENUS)} 중 하나예요", 400)
+        rows = menus.filter_repos(eng(request).store.repos(), menu)
         return [{**r, "git": is_git_top(r["path"])} for r in rows] if git else rows
 
     @app.post("/v1/repos")
@@ -364,14 +367,18 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
 
     @app.get("/v1/sessions")
     async def sessions(request: Request, status: str | None = None, limit: int = 50, backend: str | None = None, offset: int = 0,
-                       repo_id: int | None = None, scope: str = GRIFFIN, target: str | None = None):
+                       repo_id: int | None = None, scope: str = GRIFFIN, target: str | None = None,
+                       menu: str = menus.GRIFFIN_MENU):
         """최근 것부터. offset만큼 건너뛰고 limit(200까지)개 — 200개 너머는 offset으로 이어 받는다(AR-41 A). repo_id로 그 레포만.
         scope·target: 그 소속(기본 griffin)·대상의 세션만(#571, docs/chat-core.md).
+        menu: griffin 소속 목록을 보일 메뉴로 거른다 — 기본 griffin은 롤플레이 레포 세션을 빼고, roleplay면 그것만(menus.py, AR-64).
         DB 읽기는 worker에서, 도는 턴·대기열을 붙이는 것은 루프에서(#574 4단계)."""
         e = eng(request)
 
         def read():
-            rows = e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id, scope=scope, target=target)
+            where = e.menu_filter(menu, scope)  # 레포 git 설정 읽기(60초 기억)도 worker에서
+            rows = e.store.sessions(status, max(1, min(limit, 200)), backend, max(0, offset), repo_id, scope=scope, target=target,
+                                    **where)
             return rows, e.summary_facts(rows)
         rows, facts = await asyncio.to_thread(read)
         return e.summaries(rows, facts)

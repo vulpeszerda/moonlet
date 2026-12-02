@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import menus
 from .permission_mcp import _text
 from .store import GRIFFIN, Store
 
@@ -74,7 +75,8 @@ class Reader:
         return {r["id"]: r["name"] for r in self.store.repos()}
 
     def _griffin(self, status: str | None) -> list[dict]:
-        return self.store.sessions(status, SCAN, scope=GRIFFIN)
+        """그리핀 메뉴 세션만 — 롤플레이 레포 세션은 뺀다(롤플레이 메뉴 것, AR-64)."""
+        return self.store.sessions(status, SCAN, scope=GRIFFIN, repos_out=menus.rp_repos(self.store))
 
     def _row(self, s: dict, repos: dict[int, str]) -> dict:
         return {"session": s["id"], "title": s["title"] or f"세션 {s['id']}", "repo": repos.get(s["repo_id"]),
@@ -102,7 +104,7 @@ class Reader:
         except (TypeError, ValueError):
             return {"error": "세션 번호를 주세요"}
         s = self.store.session(sid)
-        if s is None or (s["scope"] or GRIFFIN) != GRIFFIN:
+        if s is None or (s["scope"] or GRIFFIN) != GRIFFIN or s["repo_id"] in menus.rp_repos(self.store):
             return {"error": f"그리핀 세션 {sid}이 없어요"}
         limit = max(1, min(int(limit or READ_LIMIT), READ_LIMIT))
         word = str(query or "").strip().lower()

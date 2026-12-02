@@ -404,14 +404,16 @@ def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
     sid_arg: 목록 화면에서 부르면 액션 인자로 세션을 넘긴다."""
     closed = s["status"] == "closed"
     sid = {"s": s["id"]} if sid_arg else {}
-    return [
+    return [x for x in (
         icon_item("제목 바꾸기", "edit", supporting="목록에 보이는 이름을 고쳐요", action=navigate("admin.cc/rename", s=s["id"])),
+        # 롤플레이 세션(엔진 menu)은 링크 줄이 없다 — 상황극을 개발 대화·tf 티켓으로 옮기는 길이라(UX 명세 DV-5532 2절)
+        None if s.get("menu") == "roleplay" else
         icon_item("대화 링크 복사", "link", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
                   action=copy_link(s["id"])),
         icon_item("다시 시작", "unarchive", supporting="보관함에서 꺼내 이 대화를 이어 가요", action=call("reopen", **sid)) if closed else
         icon_item("보관하기", "archive", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
                   action=archive_command(s, from_list=sid_arg)),
-    ]
+    ) if x]
 
 
 # 세션 목록 상태 아이콘 4종(집주인 지시 LEADER-581): 이것 말고 다른 상태(질문 대기·내 차례·끊김·모델·컨텍스트)는 목록에 없다.
@@ -472,7 +474,10 @@ def state_icon(s: dict, version: int = SPINNER_RENDERER) -> dict:
 
 
 def session_detail(s: dict) -> str:
-    """세션 한 줄의 아래 줄: 예약·backend·worktree · 마지막 활동(OpenRouter는 이 세션 비용). 네이티브 목록(cc_view)도 쓴다."""
+    """세션 한 줄의 아래 줄: 예약·backend·worktree · 마지막 활동(OpenRouter는 이 세션 비용). 네이티브 목록(cc_view)도 쓴다.
+    롤플레이 세션(엔진 menu)은 마지막 활동만(UX 명세 DV-5532 2절)."""
+    if s.get("menu") == "roleplay":
+        return elapsed_label(s.get("updated_at"))
     if is_chat(s):
         detail = [money(s.get("cost_usd") or 0), elapsed_label(s.get("updated_at"))]
     else:
@@ -626,6 +631,9 @@ def archive(ctx: UiContext) -> dict:
     _member_only(ctx)
     if ctx.params.get("scope") == "nova":  # 노바 이전 대화의 [보관함] — 그 메뉴 노바 대화만(LEADER-1056)
         return nova_list(ctx, archive=True)
+    if ctx.params.get("list") == "roleplay":  # 롤플레이 메뉴의 [보관함] — 롤플레이 세션만(UX 명세 DV-5532)
+        from ... import roleplay
+        return roleplay.archive_screen(ctx)
     _owner_only(ctx)
     rid, b = _rid(ctx), ctx.params.get("b")
     try:
@@ -687,6 +695,9 @@ def _listed(ctx: UiContext) -> list[dict]:
     status = "closed" if ctx.route == "admin.cc/archive" else "open"
     if ctx.params.get("scope") == "nova":
         return _call(_nova_rows, ctx, status)
+    if ctx.params.get("list") == "roleplay":
+        from ... import roleplay
+        return _call(roleplay.rows_of, ctx, status, list_limit(ctx))
     return [s for s in _call(_engine(ctx).sessions, status, list_limit(ctx), repo_id=rid if not b else None, backend=b)
             if in_list(s, rid, b)]
 
@@ -1011,6 +1022,9 @@ def new_session(ctx: UiContext) -> dict:
     _member_only(ctx)
     if ctx.params.get("scope") == "nova":  # 앱 바 [노바](브리핑·계산기)를 SDUI로 연 앱 — 레포 고르기가 아니라 노바 새 대화(LEADER-1051)
         return nova_new(ctx)
+    if ctx.params.get("list") == "roleplay":  # 롤플레이 메뉴의 [+ 새 롤플레이] — 레포 고르기 없음(UX 명세 DV-5532 3절)
+        from ... import roleplay
+        return roleplay.new_screen(ctx)
     _owner_only(ctx)
     try:
         items = _engine(ctx).repos()
@@ -1130,6 +1144,9 @@ def set_draft(ctx: UiContext):
     if ctx.params.get("scope") == "nova":
         from ... import nova  # 노바는 이 화면 모듈을 import한다 — 부를 때만
         return nova.set_draft(ctx)
+    if ctx.params.get("list") == "roleplay":
+        from ... import roleplay
+        return roleplay.set_draft(ctx)
     _owner_only(ctx)
     rid = _rid(ctx)
     if rid is None:
@@ -1167,6 +1184,9 @@ def start(ctx: UiContext):
         from ... import nova
         s = nova.start(ctx, {"target": ctx.arg("target"), "text": msg})["session"]
         return [back(), navigate("admin.cc/session", s=s["id"])]
+    if ctx.arg("list") == "roleplay" or ctx.params.get("list") == "roleplay":  # SDUI 새 롤플레이(roleplay.new_screen)
+        from ... import roleplay
+        return roleplay.sdui_start(ctx)
     _owner_only(ctx)
     backend = str(ctx.arg("b") or ctx.text("backend") or "claude")
     extra = {} if backend == "claude" else {"backend": backend}
