@@ -20,6 +20,8 @@
   `ikran.grokModel`(→ `--model`)·`ikran.grokEffort`(→ `--reasoning-effort`)·`ikran.grokMemory=false`(→ `--no-memory`).
   `ikran.policy`(LEADER-605)처럼 레포에만 붙어 운영 DB를 바꾸지 않는다. 없으면 지금 그대로(CLI 기본).
   이 값으로 돈 턴의 model·effort 이벤트에는 `repo` 칸을 달아, "기본"이 풀린 실제 값을 배울 때 빼게 한다(store.default_model·default_effort).
+- 모델·노력 칩(DV-5464, LEADER-1210): 세션 model·effort를 `--model`·`--reasoning-effort`로. 칩 값이 레포 값보다 앞선다 —
+  세션에 그 칸이 있으면 레포의 같은 칸은 빼고(같은 플래그를 두 번 넘기지 않는다), `repo` 칸도 실제로 레포 값을 쓴 칸에만 단다.
 """
 
 import asyncio
@@ -90,16 +92,29 @@ def normalize(msg: dict) -> list[tuple[str, dict]]:
     return uses
 
 
-def build_argv(grok_bin: str, prompt: str, rules: str, resume_id: str | None, model: str | None = None) -> list[str]:
+def build_argv(grok_bin: str, prompt: str, rules: str, resume_id: str | None, model: str | None = None,
+               effort: str | None = None) -> list[str]:
     argv = [*shlex.split(grok_bin), f"--single={prompt}", "--output-format", "streaming-messages-json", "--always-approve", "--trust"]
     if model:
         argv += ["--model", model]
+    if effort:
+        argv += ["--reasoning-effort", effort]
     if rules:
         argv += ["--rules", rules]
     if resume_id:
         argv += ["--resume", resume_id]
     return argv
 
+
+# 모델 칩 목록(DV-5464, 집주인 지시 LEADER-1210). `grok models`(grok CLI 1.0.92)는 글로만 내고 노력을 알려 주지 않아 상수로 둔다.
+# 2026-12-02 실측(`dvops.py grok-effort`): 네 모델 모두 low·medium·high를 받아 summary.json에 그대로 남는다. `none`은 grok이 받지 않는다.
+EFFORTS = ["low", "medium", "high"]
+MODELS = [  # default_effort: 노력을 안 줬을 때 쓰는 단계 — 잰 것만(grok-4.7 · high, 2026-11-11 실측 LEADER-708)
+    {"id": "grok-4.7", "name": "grok-4.7", "note": "grok CLI 기본 모델", "default_effort": "high"},
+    {"id": "grok-4.7-build-fast", "name": "grok-4.7-build-fast", "note": None, "default_effort": None},
+    {"id": "grok-4.6", "name": "grok-4.6", "note": None, "default_effort": None},
+    {"id": "grok-4.5", "name": "grok-4.5", "note": None, "default_effort": None},
+]
 
 REPO_KEYS = (("ikran.grokModel", "model", "--model"), ("ikran.grokEffort", "effort", "--reasoning-effort"))
 REPO_VALUE = re.compile(r"\w[\w.:/-]{0,79}")  # `-`로 시작하는 값(다른 옵션)·공백은 받지 않는다
@@ -162,7 +177,7 @@ def write_owned(path: Path, text: str, head: str = CONFIG_HEAD) -> bool:
 
 class GrokBackend:
     name, label, pick, agent = "grok", "grok", "repo", True
-    options = ()
+    options = ("model", "effort")  # 그리핀 모델 칩(DV-5464) — 고를 수 있는 것은 MODELS
     joiner = "\n\n"
     who = ("grok이", "grok을", "grok은")  # 알림 글의 주어(이·을·은) — Codex backend가 이 클래스를 이어 쓴다
 
@@ -170,10 +185,17 @@ class GrokBackend:
         from .claude import ClaudeBackend
         return ClaudeBackend().message(text, paths)  # 올린 파일은 절대 경로로 알린다(grok도 파일을 읽는다)
 
+    def model_list(self, engine) -> list[dict]:  # 이어 쓰는 backend는 자기 목록으로 바꾸거나 None으로 끈다(OpenCode)
+        return [{**m, "efforts": list(EFFORTS)} for m in MODELS]
+
     def check(self, engine, fields: dict) -> dict:
+        """모델은 MODELS 안의 id만, 노력은 low·medium·high만(Codex check와 같은 꼴)."""
         from ..runner import EngineError
-        if fields.get("model"):  # 처음에는 grok CLI 기본 모델만(AR-34 4.3)
-            raise EngineError("bad_option", "grok 세션은 model을 받지 않아요", 400)
+        model, effort = fields.get("model"), fields.get("effort")
+        if model and model not in {m["id"] for m in MODELS}:
+            raise EngineError("bad_model", f"grok 모델 목록에 없는 모델이에요: {model}", 400)
+        if effort and effort not in EFFORTS:
+            raise EngineError("bad_effort", f"노력은 {'·'.join(EFFORTS)} 중 하나예요", 400)
         return fields
 
     def summary(self, engine, s: dict, f: dict) -> dict:
@@ -238,7 +260,8 @@ class GrokBackend:
         worker.hide_from_git(str(cwd), hide)
 
     def argv(self, engine, prompt: str, resume_id: str | None, s: dict | None = None) -> list[str]:
-        return build_argv(engine.cfg.grok_bin, prompt, self.rules(engine), resume_id)
+        s = s or {}
+        return build_argv(engine.cfg.grok_bin, prompt, self.rules(engine), resume_id, s.get("model"), s.get("effort"))
 
     # ── 노바 턴(griffin 밖 소속 중 이 백엔드를 고른 대화, #733) — Codex·Kimi Code·OpenCode가 바꿔 쓴다 ──
     nova_env: dict[str, str] = {}  # 노바 턴에만 더하는 env
@@ -379,6 +402,7 @@ class GrokBackend:
             argv = self.argv(engine, prompt, resume_id, s)
             if self.repo_config:
                 opts = await repo_opts((engine.store.repo(s["repo_id"]) or {}).get("path", ""))
+                opts = {k: v for k, v in opts.items() if not (k in ("model", "effort") and s.get(k))}  # 칩 값이 레포 값보다 앞선다(DV-5464)
                 argv += repo_argv(opts)
         if turn.abandoned:  # 띄우기 전에 멈춤(중지·멈추고 보내기) — 띄우면 멈출 프로세스 없이 답이 끝까지 돈다
             if not engine.closing:

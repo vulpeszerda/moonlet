@@ -456,8 +456,8 @@ def schedule_agents(ctx: UiContext) -> list[dict]:
 
 def agent_data(f: dict, agents: list[dict]) -> dict:
     """에이전트 칩과 모델·노력 고를 것(SDUI 폼·그리핀 알파 네이티브 폼이 같이 쓴다, DV-804). 고를 것은 에이전트마다 다르다
-    (새 대화 입력창 칩과 같은 목록, model_choices): Claude Code 모델·노력 · Codex 모델 목록·노력 · Kimi Code 모델 별칭 ·
-    OpenCode는 OpenRouter 모델 id 글(model_field) · grok은 고를 것이 없다(none). 칩 목록은 (값, 이름) 쌍."""
+    (새 대화 입력창 칩과 같은 목록, model_choices): Claude Code 모델·노력 · Codex·grok 모델 목록·노력 · Kimi Code 모델 별칭 ·
+    OpenCode는 OpenRouter 모델 id 글(model_field) · bash는 고를 것이 없다(none). 칩 목록은 (값, 이름) 쌍."""
     b = next((x for x in agents if x["name"] == f["backend"]), {"name": f["backend"], "label": agent_label(f["backend"]), "options": []})
     opts = b.get("options") or []
     d: dict = {"agents": [(x["name"], x["label"]) for x in agents] if len(agents) > 1 else None, "agent": b["name"],

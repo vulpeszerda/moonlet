@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 
 from moonlet_server.cc import EngineError, EngineOff
+from moonlet_server.ccengine.backends.grok import GrokBackend
 
 NOW = time.time()
 REPOS = [
@@ -268,8 +269,9 @@ BACKENDS = [
     # default_effort: 마지막 기본 턴의 훅 입력에서 배운 실제 effort 단계(LEADER-705 — 값은 2026-11-11 실측, LEADER-708)
     {"name": "claude", "label": "Claude Code", "pick": "repo", "agent": True, "options": ["model", "effort"],
      "default_model": "claude-opus-5-5[1m]", "default_effort": "medium"},
-    # grok: init 줄·대화 기록 summary.json에서 배운 기본(LEADER-708 실측)
-    {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": [], "default_model": "grok-4.7", "default_effort": "high"},
+    # grok: init 줄·대화 기록 summary.json에서 배운 기본(LEADER-708 실측) · 모델 목록은 엔진 상수(DV-5464)
+    {"name": "grok", "label": "grok", "pick": "repo", "agent": True, "options": ["model", "effort"], "default_model": "grok-4.7",
+     "default_effort": "high", "models": GrokBackend().model_list(None)},
     # Codex 모델 목록(DV-608): 엔진이 `~/.codex/models_cache.json`에서 읽어 싣는 꼴(2026-11-09 실측에서 둘만)
     # 기본: 대화 기록 turn_context에서 배운 모델 · 그 모델의 목록 기본 노력(LEADER-708 실측)
     {"name": "codex", "label": "Codex", "pick": "repo", "agent": True, "options": ["model", "effort"],

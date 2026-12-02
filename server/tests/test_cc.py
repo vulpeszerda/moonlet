@@ -895,18 +895,23 @@ def test_bash_session_screen_has_no_claude_only_controls(client):
 
 
 def test_grok_session_screen_says_auto_approve_and_has_tf(client):
-    """grok 세션(AR-34 PR-4, UP-193): 부제에 'grok · 자동 승인' · 끊은 턴의 알림이 보임 · 모델 칩 없음 · 첨부는 됨
+    """grok 세션(AR-34 PR-4, UP-193): 부제에 'grok · 자동 승인' · 끊은 턴의 알림이 보임 · 모델·노력 칩(DV-5464) · 첨부는 됨
     · tf 연결은 있다(DV-618, 집주인 지시 LEADER-614 — 모든 에이전트 세션). [tf에 맡기기] 칩은 없다(LEADER-625)."""
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     s = _screen(client, owner, "admin.cc/session", {"s": "16"}, "12").json()
     assert "grok · 자동 승인" in s["subtitle"]
     c = s["composer"]
-    # 고를 모델은 없어도 기본이 무엇인지는 칩으로(LEADER-708 — init 줄·대화 기록에서 엔진이 배운 grok-4.7 · high)
+    # 기본이면 엔진이 배운 실제 값(LEADER-708 — init 줄·대화 기록에서 배운 grok-4.7 · high)
     assert [b["label"] for b in c["tools"]] == ["grok-4.7 · 높음", "moonlet/16"] and c.get("attach") is not None
     items = _sheet_items(c["tools"][0]["action"])
-    assert [(i["headline"], i.get("supporting")) for i in items] == [("기본", "지금 grok-4.7 · 노력 높음"), ("노력", "이 에이전트에서는 못 바꿔요")]
-    assert items[0].get("action") is None and items[1]["trailing"]["text"] == "기본 · 높음"  # 고르기 없음(엔진이 model을 받지 않는다)
+    # Codex·Kimi Code와 같은 시트(DV-5464): 기본 + grok 모델 넷을 고를 수 있고, 아래 노력 행
+    # (_sheet_items는 노력 행 안 시트의 줄까지 펼친다 — 모델 다섯 · 노력 행 · 노력 넷)
+    assert [i["headline"] for i in items] == ["기본", "grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5", "노력",
+                                             "기본", "low", "medium", "high"]
+    assert items[0]["supporting"] == "지금 grok-4.7 · 노력 높음"
+    assert [i["action"]["args"] for i in items[1:5]] == [{"model": m} for m in ("grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5")]
+    assert [i["action"]["args"] for i in items[6:]] == [{"effort": e} for e in ("", "low", "medium", "high")]
     assert any("이 턴을 끊었어요" in t for t in _texts(s))
     assert [x for x in fake.calls if x[0] == "tf_links"]
     assert action(client, owner, "admin.cc/session", "tf_delegate", params={"s": "16"}).status_code == 200
@@ -1611,13 +1616,14 @@ def test_schedule_screens_with_real_engine(cfg, tmp_path):
             claude_made = next(r for r in eng.get("/v1/schedules") if r["name"] == "점검")
             edit = _screen(c, owner, "admin.cc/schedule/edit", {"id": str(claude_made["id"])}).json()
             assert (_chips(edit, "kind")["value"], _chips(edit, "every_h")["value"]) == ("hours", "2")
-            # 에이전트(LEADER-701): 칩을 grok으로 바꾸면 모델·노력이 비고(grok은 고를 것이 없다) → 저장하면 엔진 표 8에, 목록·상세에 이름
+            # 에이전트(LEADER-701): 칩을 grok으로 바꾸면 grok 모델·노력 칩(DV-5464) → 기본으로 저장하면 엔진 표 8에, 목록·상세에 이름
             edit = _screen(c, owner, "admin.cc/schedule/edit", {"id": str(sc_id)}).json()
             assert _chips(edit, "backend")["value"] == "claude" and [o["value"] for o in _chips(edit, "backend")["options"]] == \
                 ["claude", "grok", "codex", "opencode", "kimi"]  # 레포 없는 채팅(openrouter)·bash는 예약이 없다
             page = action(c, owner, "admin.cc/schedule/edit", "preview", params={"id": str(sc_id)}, args={"agent": "1"},
                           form={**form, "backend": "grok"}).json()["effects"][0]["screen"]
-            assert not any(n.get("id") in ("model", "effort") for n in walk(page)) and any("기본 모델로 돌아요" in t for t in _texts(page))
+            assert [o["value"] for o in _chips(page, "model")["options"]] == ["", "grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"]
+            assert [o["value"] for o in _chips(page, "effort")["options"]] == ["", "low", "medium", "high"]
             eff = action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)},
                          form={**form, "backend": "grok", "model": "", "effort": ""}).json()["effects"]
             assert eff[-1]["message"].startswith("‘아침 요약’을(를) 고쳤어요")
@@ -1627,8 +1633,9 @@ def test_schedule_screens_with_real_engine(cfg, tmp_path):
             assert "grok · 기본 모델" in json.dumps(_screen(c, owner, "admin.cc/schedule", {"id": str(sc_id)}).json(), ensure_ascii=False)
             r = action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)}, form={**form, "backend": "openrouter"})
             assert r.status_code == 400 and "예약은 claude·grok·codex·opencode·kimi 중 하나로" in r.json()["detail"]
-            r = action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)}, form={**form, "backend": "grok"})  # 노력 high
-            assert r.status_code == 400 and "effort를 받지 않아요" in r.json()["detail"]
+            r = action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)},
+                       form={**form, "backend": "grok", "effort": "max"})  # grok이 안 받는 노력(DV-5464)
+            assert r.status_code == 400 and "노력은 low·medium·high 중 하나예요" in r.json()["detail"]
             # 다시 Claude Code로 → 표 8 줄이 지워진다
             action(c, owner, "admin.cc/schedule/edit", "save", params={"id": str(sc_id)}, form={**form, "backend": "claude"})
             assert eng.get(f"/v1/schedules/{sc_id}")["backend"] == "claude"
