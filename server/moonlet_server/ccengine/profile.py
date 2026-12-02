@@ -28,6 +28,8 @@ from .news_mcp import SERVER_NAME as NEWS_SERVER
 from .news_mcp import TOOLS as NEWS_TOOLS
 from .nova_mcp import SERVER_NAME as NOVA_SERVER
 from .nova_mcp import TOOLS as NOVA_TOOLS
+from .rp_mcp import SERVER_NAME as RP_SERVER
+from .rp_mcp import TOOLS as RP_TOOLS
 from .stock_mcp import SERVER_NAME as STOCK_SERVER
 from .stock_mcp import TOOLS as STOCK_TOOLS
 from .ui_mcp import SERVER_NAME as UI_SERVER
@@ -52,7 +54,9 @@ NOVA_NEWS_TARGETS = frozenset({"news"})
 NOVA_CALC = "calc"
 # 주식 도구(STOCK_TOOLS, stock_mcp.py — 읽기 + 주문 초안, 보내기 없음)를 여는 노바 대상 — `stock`(홈)과 `stock:<종목 코드>`(종목 화면에서 연 대화)만(LEADER-1141)
 NOVA_STOCK = "stock"
-ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
+# 롤플레이 도구(RP_TOOLS, rp_mcp.py — 그 세션 plays/<번호>/ 설정 읽기·고치기)를 여는 노바 대상 — `rp:<세션 번호>`만(LEADER-1210, AR-63 P2)
+NOVA_RP = "rp"
+ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
@@ -106,6 +110,8 @@ class AgentProfile:
             out += CALC_TOOLS
         if stock_allowed(scope, target):
             out += STOCK_TOOLS
+        if rp_allowed(scope, target):
+            out += RP_TOOLS
         return out
 
     def servers(self) -> tuple[str, ...]:
@@ -131,8 +137,8 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # 모델·노력은 대화에서 고른다(switchable). 백엔드는 도구 제한을 실행 전에 지키는 꼴(백엔드마다 nova_argv)을 진짜 CLI로 잰 것만
     # (docs/chat-core.md 노바 백엔드 표, Moonlet #733 — 셸·쓰기·밖 읽기·다른 MCP가 실행 전에 막힘)
     # 브리핑 홈(NOVA_NEWS_TARGETS)만 구성 쓰기 `moonlet_news`(설계 AR-52 4절), 계산기 대상(calc_allowed)만 계산 `moonlet_calc`(LEADER-1047),
-    # 주식 대상(stock_allowed)만 주식 `moonlet_stock`(LEADER-1141)
-    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, CALC_SERVER, STOCK_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
+    # 주식 대상(stock_allowed)만 주식 `moonlet_stock`(LEADER-1141), 롤플레이 대상(rp_allowed)만 `moonlet_rp`(LEADER-1210)
+    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, CALC_SERVER, STOCK_SERVER, RP_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
                  backends=("claude", "codex", "grok", "kimi", "opencode")),
 )}
 
@@ -170,6 +176,14 @@ def stock_allowed(scope: str | None, target: str | None) -> bool:
         return True
     code = t.removeprefix(f"{NOVA_STOCK}:")
     return t.startswith(f"{NOVA_STOCK}:") and bool(code) and ":" not in code
+
+
+def rp_allowed(scope: str | None, target: str | None) -> bool:
+    """롤플레이 도구(`/v1/hook/rp`)를 쓸 수 있는 세션: 노바 롤플레이 대상(`rp:<세션 번호>`)만. 그리핀 세션도 안 된다.
+    그 번호가 롤플레이 레포의 열린 세션인지는 훅(rpdesk.play_of)이 부를 때마다 본다 — 여기는 꼴만."""
+    t = target or ""
+    n = t.removeprefix(f"{NOVA_RP}:")
+    return scope == NOVA and t.startswith(f"{NOVA_RP}:") and n.isdigit() and n.isascii()
 
 
 def of(scope: str | None) -> AgentProfile:

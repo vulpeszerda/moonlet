@@ -703,6 +703,11 @@ data class ChatView(
     val topics: List<String> = emptyList(),
     /** 앱 바 제목 앞 문양 이름(소속 플러그인 — 노바면 "nova", LEADER-889). 모르는 이름·없으면 그리지 않는다. */
     val glyph: String? = null,
+    /**
+     * 이 세션 전용 노바 대상(예: 롤플레이 세션 `"rp:338"`, UX-366). 있으면 앱 바 [⋮] 왼쪽에 노바 버튼을 그리고,
+     * 누르면 그 대상의 새 노바 대화를 연다. 서버가 정해 주니 다른 레포에 노바를 붙여도 앱 배포가 필요 없다. 없으면 버튼 없음.
+     */
+    val nova: String? = null,
 ) {
     /**
      * 바뀐 것만 받은 데이터를 [old]의 줄로 채운 온전한 데이터(LEADER-724 1). 순서는 받은 것 그대로 — 빠진 줄은 앱에서도 빠진다.
@@ -721,7 +726,7 @@ data class ChatView(
     /** 동작 응답의 바뀐 상태([ChatHead])로 대화 줄 밖의 칸을 바꾼 것(DV-1080). 대화 줄·띠·seq는 그대로다. */
     fun withHead(h: ChatHead): ChatView = copy(
         title = h.title, subtitle = h.subtitle, status = h.status, closed = h.closed, stoppable = h.stoppable, live = h.live, asks = h.asks,
-        waiting = h.waiting, composer = h.composer, menu = h.menu, refresh = h.refresh, glyph = h.glyph ?: glyph,
+        waiting = h.waiting, composer = h.composer, menu = h.menu, refresh = h.refresh, glyph = h.glyph ?: glyph, nova = h.nova,
     )
 }
 
@@ -743,6 +748,8 @@ data class ChatHead(
     val menu: List<SheetItem> = emptyList(),
     val refresh: Int? = null,
     val glyph: String? = null,
+    /** [ChatView.nova]와 같다 — 보관하면 서버가 빼서 버튼이 사라진다. */
+    val nova: String? = null,
 )
 
 @Serializable

@@ -113,6 +113,7 @@ import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.bleed
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.floatingShadow
+import com.stellaforge.moonlet.ui.components.NovaButton
 import com.stellaforge.moonlet.ui.components.glyphNamed
 import com.stellaforge.moonlet.ui.components.showUndo
 import com.stellaforge.moonlet.ui.griffin.listState
@@ -240,6 +241,9 @@ internal fun ChatSessionScreen(
                         modifier = Modifier.testTag("find-open")) {
                         Icon(MoonletIcons.Search, contentDescription = "대화에서 찾기")
                     }
+                    // 이 세션 전용 노바(UX-366 — 롤플레이 세션의 페르소나·씬 도우미): 서버가 대상을 줄 때만, DS 규칙대로 [⋮] 바로 왼쪽
+                    val nova = v?.nova
+                    if (v != null && !v.off && nova != null) NovaButton(nova, onOpen)
                     if (v != null && !v.off) IconButton(onClick = { sheet = ChatSheet.Menu }, modifier = Modifier.testTag("session-menu")) {
                         Icon(MoonletIcons.MoreVert, contentDescription = "세션 메뉴")
                     }

@@ -618,8 +618,9 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None, hav
             return {"v": VIEW_VERSION, "id": sid, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
         info, events, offline = seen["info"], seen["events"], True
     s, live, asks = info["session"], info.get("live"), info.get("asks") or []
-    from . import nova_guest
+    from . import nova, nova_guest
     nova_guest.not_others(ctx, s)  # 남의 기사 토론 대화는 집주인에게도 "없는 대화"(LEADER-1177)
+    s = nova.placed(ctx, s)  # 롤플레이 노바 대화: 앱 바 아래 줄 `롤플레이 · <그 세션 제목>`(UX-366)
     if offline:
         live, asks = ui.offline_live(live), []
     with contextlib.suppress(EngineOff, EngineError):
@@ -701,6 +702,39 @@ def suggestion_of(s: dict, asks: list[dict], offline: bool) -> str | None:
     return text
 
 
+NOVA_KEY = "ikran.nova"  # 레포 git config — 값이 노바 팩 이름이면 그 레포 세션 앱 바에 [노바](LEADER-1210, UX-366). 엔진 rpdesk와 같은 키
+_REPO_NOVA: dict[str, tuple[float, str]] = {}  # 레포 경로 → (읽은 때, ikran.nova 값) — 화면마다 git을 띄우지 않게
+_REPO_NOVA_TTL = 60.0
+
+
+def repo_nova(path: str | None) -> str:
+    """레포의 `git config ikran.nova` 값(없거나 못 읽으면 ""). 레포 표시라 레포 번호를 코드에 박지 않는다(UX-366)."""
+    import subprocess
+    path = str(path or "")
+    if not path:
+        return ""
+    hit = _REPO_NOVA.get(path)
+    if hit and time.time() - hit[0] < _REPO_NOVA_TTL:
+        return hit[1]
+    try:
+        r = subprocess.run(["git", "-C", path, "config", "--get", NOVA_KEY], capture_output=True, text=True, timeout=5)
+        value = r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        value = ""
+    _REPO_NOVA[path] = (time.time(), value)
+    return value
+
+
+def nova_of(s: dict) -> str | None:
+    """세션 앱 바 [노바]의 대상(UX-366): 롤플레이 레포(ikran.nova = rp)의 보관 안 된 그리핀 세션이면 `rp:<세션 번호>`.
+    노바 대화·tf 모듈 대화(그리핀 밖 소속)·다른 레포 세션은 None — 앱이 버튼을 그리지 않는다."""
+    if chat_plugins.scope_of(s) != chat_plugins.GRIFFIN or s.get("status") == "closed":
+        return None
+    if repo_nova(s.get("repo_path")) != nova_packs.RP:
+        return None
+    return f"{nova_packs.RP}:{s['id']}"
+
+
 def head_data(s: dict, live: dict | None, asks: list[dict], waiting: dict | None, offline: bool, tf_info: dict | None,
               tools: list[dict] | None) -> dict:
     """대화 화면 데이터 중 대화 줄 밖의 칸 — 상단 바(제목·부제·상태) · 지금 턴 · 질문 · 대기열 · 입력창 · [⋮] · refresh.
@@ -749,6 +783,8 @@ def head_data(s: dict, live: dict | None, asks: list[dict], waiting: dict | None
         "menu": ((plugin.menu if plugin and plugin.menu else menu_items)(s)) if "session.menu" in c else [],
         # 앱 바 제목 앞 문양(노바, UX-232) — 앱이 모르는 이름이면 그리지 않는다
         **({"glyph": plugin.glyph} if plugin and plugin.glyph else {}),
+        # 앱 바 [노바](UX-366): 이 세션 전용 노바 대상 — 있을 때만 앱이 [⋮] 왼쪽에 NovaButton을 그린다(롤플레이 세션)
+        **({"nova": nova} if (nova := nova_of(s)) else {}),
         "refresh": refresh,
     }
 
@@ -765,6 +801,8 @@ def head(ctx: UiContext, sid: int, tools: bool = False) -> dict | None:
     seen = ui._recall(ctx, sid) or {"events": []}
     seen["info"] = info
     s, live, asks = info["session"], info.get("live"), info.get("asks") or []
+    from . import nova
+    s = nova.placed(ctx, s)
     c = slots(s)
     if tools or "native_tools" not in seen:
         seen["native_tools"] = None if s["status"] == "closed" else native_tools(ctx, s, c)

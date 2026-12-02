@@ -159,6 +159,50 @@ class NovaTest {
         assertTrue(light.isNotEmpty() && (light intersect dark).size * 2 > light.size, "라이트·다크 문양 색이 같다(겹침 ${(light intersect dark).size}/${light.size})")
     }
 
+    /**
+     * 롤플레이 세션(UX-366, LEADER-1210): 서버가 `nova`(노바 대상)를 주면 앱 바가 `[←] 제목… [찾기] [노바] [⋮]` — 노바는 [⋮] 바로 왼쪽,
+     * 누르면 그 롤플레이 노바 새 대화. `nova`가 없는 그리핀 세션은 지금처럼 `[찾기] [⋮]`(그 칸은 찾기). 데이터는 서버 응답 그대로
+     * (resources/griffin/rp-session.json — 서버 test_rp_nova.test_roleplay_session_fixture_for_the_app이 쓴다).
+     */
+    @Test
+    fun roleplaySessionBarHasNovaLeftOfMenuOnlyWhenServerGivesTarget() {
+        val rp = json.decodeFromString(ChatView.serializer(), res("rp-session.json"))
+        assertEquals("rp:338", rp.nova)
+        for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            val dark = if (mode == ThemeMode.DARK) ".dark" else ""
+            for ((view, name) in listOf(rp to "rp-session", rp.copy(nova = null) to "rp-session-plain")) {
+                val opened = mutableListOf<Pair<String, Map<String, String>>>()
+                val session = ChatSession(Repo(view = view), view.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+                val bar = TopBarState()
+                Scene(PHONE_H, mode) {
+                    Column {
+                        MoonletTopBar(bar)
+                        CompositionLocalProvider(LocalTopBar provides bar) {
+                            ChatSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = {}, onOpen = { r, p -> opened += r to p },
+                                onOpenUrl = {}, onLeave = {}, live = false)
+                        }
+                    }
+                }.use { s ->
+                    s.save("$name$dark")
+                    val b = s.bitmap()
+                    val purple = { c: Color -> near(c, Color(0xFF6842FF), 0.2f) }
+                    assertTrue(barSlot(b, 0).none(purple), "$mode $name: [⋮] 칸은 그대로")
+                    s.tap(W - 4 - 48 - 24f, BAR / 2f) // [⋮] 바로 왼쪽 칸
+                    if (view.nova != null) {
+                        assertTrue(barSlot(b, 1).any(purple), "$mode: [⋮] 바로 왼쪽 칸에 노바 문양")
+                        assertTrue(barSlot(b, 2).none(purple), "$mode: 그 왼쪽은 [찾기]")
+                        assertEquals(listOf("chat/new" to mapOf("scope" to "nova", "target" to "rp:338")), opened, "$mode: 그 롤플레이 노바 새 대화")
+                        assertTrue(!session.find.open, "$mode: 노바를 눌러 찾기가 열리지 않는다")
+                    } else {
+                        assertTrue(barSlot(b, 1).none(purple), "$mode: nova 없으면 노바 버튼 없음")
+                        assertTrue(opened.isEmpty() && session.find.open, "$mode: 그 칸은 [찾기](지금과 같다)")
+                    }
+                    assertEquals(view.title, bar.title, "$mode $name: 제목(넘치면 말줄임)")
+                }
+            }
+        }
+    }
+
     @Test
     fun logoEndsKeepThreeToOneOnAppBarBackgrounds() {
         // 앱 바 바탕: 맨 위(화면 바탕 bg) · 스크롤됨(92% surface가 bg 위에) — 라이트·다크

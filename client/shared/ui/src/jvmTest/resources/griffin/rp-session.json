@@ -1,0 +1,273 @@
+{
+ "v": 1,
+ "id": 338,
+ "title": "비 오는 포장마차에서 우연히 다시 만난 첫사랑",
+ "subtitle": "내 차례 · 롤플레이",
+ "status": {
+  "label": "내 차례",
+  "tone": "human"
+ },
+ "closed": false,
+ "stoppable": false,
+ "live": null,
+ "asks": [],
+ "waiting": null,
+ "composer": {
+  "placeholder": "메시지를 적어요",
+  "hint": null,
+  "disabled": false,
+  "attach": {
+   "max": 20,
+   "chunk": 8388608
+  },
+  "tools": [
+   {
+    "type": "model",
+    "label": "Opus 5.5 (1M) · 중간",
+    "model": "",
+    "effort": "",
+    "choices": [
+     {
+      "id": "",
+      "name": "기본",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "지금 Opus 5.5 (1M) · 노력 중간",
+      "resolved": "Opus 5.5 (1M)"
+     },
+     {
+      "id": "opus",
+      "name": "opus",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "복잡한 작업과 일상 업무"
+     },
+     {
+      "id": "sonnet",
+      "name": "sonnet",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "간단한 작업에 효율적"
+     },
+     {
+      "id": "haiku",
+      "name": "haiku",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "가장 빠른 답"
+     }
+    ],
+    "efforts": {
+     "": "기본",
+     "low": "낮음",
+     "medium": "중간",
+     "high": "높음",
+     "xhigh": "매우 높음",
+     "max": "최대",
+     "ultracode": "ultracode"
+    },
+    "effort_shown": "기본 · 중간",
+    "effort_locked": null,
+    "effort_base": "지금 medium · 모델마다 정해진 기본값",
+    "note": "고르면 다음 턴부터 바뀌어요. 지금 도는 턴은 그대로예요."
+   }
+  ],
+  "plus": [
+   {
+    "icon": "account_tree",
+    "title": "작업 위치",
+    "note": "레포 폴더 지금 브랜치(strict 레포는 첫 쓰기 때 worktree로) — 입력창 브랜치 칩"
+   }
+  ],
+  "stop": false,
+  "queues": false,
+  "bang": true,
+  "suggestion": null
+ },
+ "menu": [
+  {
+   "icon": "edit",
+   "title": "제목 바꾸기",
+   "note": "목록에 보이는 이름을 고쳐요",
+   "do": {
+    "route": "admin.cc/rename",
+    "params": {
+     "s": "338"
+    }
+   }
+  },
+  {
+   "icon": "link",
+   "title": "대화 링크 복사",
+   "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+   "do": {
+    "copy": "moonlet://griffin/338",
+    "message": "대화 링크를 복사했어요"
+   }
+  },
+  {
+   "icon": "archive",
+   "title": "보관하기",
+   "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+   "do": {
+    "op": "archive",
+    "args": {},
+    "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+   }
+  }
+ ],
+ "nova": "rp:338",
+ "refresh": null,
+ "offline": false,
+ "reconnecting": null,
+ "chips": [],
+ "more": false,
+ "pages": 1,
+ "seq": 9,
+ "items": [
+  {
+   "key": "time:1",
+   "type": "time",
+   "label": "오후 1:00",
+   "h": "time"
+  },
+  {
+   "key": "ev:1",
+   "type": "user",
+   "text": "체크리스트 정렬이 이상해, 고쳐 줘",
+   "links": [],
+   "files": [],
+   "h": "21148567f50e"
+  },
+  {
+   "key": "tools:4",
+   "type": "tools",
+   "title": "실행됨 검색 def sort_items",
+   "lines": [
+    {
+     "text": "▸ Grep def sort_items",
+     "tone": "muted",
+     "url": null
+    }
+   ],
+   "h": "07b89dee727b"
+  },
+  {
+   "key": "ev:6",
+   "type": "answer",
+   "doc": [
+    {
+     "t": "p",
+     "runs": [
+      {
+       "text": "정렬 함수를 찾았어요. "
+      },
+      {
+       "text": "끝낸 항목",
+       "bold": true
+      },
+      {
+       "text": "이 위로 올라가는 게 문제예요."
+      }
+     ],
+     "gap": "none"
+    },
+    {
+     "t": "li",
+     "marker": "•",
+     "level": 0,
+     "runs": [
+      {
+       "text": "checklist.py",
+       "code": true
+      },
+      {
+       "text": " 42줄"
+      }
+     ],
+     "gap": "md"
+    },
+    {
+     "t": "li",
+     "marker": "•",
+     "level": 0,
+     "runs": [
+      {
+       "text": "시험은 "
+      },
+      {
+       "text": "test_ui.py",
+       "code": true
+      }
+     ],
+     "gap": "md"
+    }
+   ],
+   "h": "c2c68c8da357"
+  },
+  {
+   "key": "ev:7",
+   "type": "line",
+   "text": "답: worktree",
+   "tone": "muted",
+   "h": "f42e73feca69"
+  },
+  {
+   "key": "ev:8",
+   "type": "line",
+   "text": "worktree ~/srv/moonlet/worktrees/moonlet/3(브랜치 moonlet/3)로 옮겨 이어서 해요",
+   "tone": "muted",
+   "h": "07aef3daa67e"
+  },
+  {
+   "key": "tools:9",
+   "type": "tools",
+   "title": "실행 결과 · 실패 1",
+   "lines": [
+    {
+     "text": "  ✕ Exit code 1: 시험 2개 실패",
+     "tone": "danger"
+    }
+   ],
+   "h": "dedb43b08d73"
+  }
+ ],
+ "band": null,
+ "pin": "ev:1",
+ "empty": null,
+ "topics": [
+  "admin.cc:s:338"
+ ]
+}
