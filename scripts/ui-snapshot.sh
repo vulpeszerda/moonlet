@@ -51,6 +51,11 @@ echo "==> 3/3 index.html"
         name="$(basename "$f" .native.phone.png)"
         echo "<figure><img src=\"png/$(basename "$f")\" alt=\"$name\"><figcaption>$name(그리핀 네이티브)</figcaption></figure>"
     done
+    # 롤플레이 입력창 펼침(ChatSnapshotTest, PR #975 · UX-373): OOC 켜짐(커서가 지시 칸) · OOC 끔(지시 글이 남고 커서가 대사 칸) — 라이트 · 다크
+    for name in roleplay-chat.ooc-on roleplay-chat.ooc-off; do
+        [ -f "$OUT/png/$name.native.phone.png" ] || continue
+        echo "<figure><div class=\"row\"><img src=\"png/$name.native.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.native.dark.phone.png\" alt=\"$name 다크\"></div><figcaption>$name(롤플레이 입력창 펼침)</figcaption></figure>"
+    done
     # 그리핀 대화 답 안 UI 블록(ChatSnapshotTest, PR #792 · DV-1654): 폰 라이트 · 다크 · 흘러오는 중(ui_wait 자리), 답 전체(라이트 · 다크)
     name=griffin-chat-ui
     echo "<figure><div class=\"row\"><img src=\"png/$name.native.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.native.dark.phone.png\" alt=\"$name 다크\">"

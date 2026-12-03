@@ -18,7 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -58,6 +60,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
@@ -95,6 +98,7 @@ class ChatSnapshotTest {
                     File(out, "$name.snackbar.native.${suffix}phone.png").writeBytes(png(draw(toast, WIDTH, PHONE_HEIGHT, mode)))
                 }
             }
+            if (name == "roleplay-chat") drawRoleplayComposer(name, session, out)
         }
         // 목록·보관함(griffin/list/<이름>.json — 서버 GET /api/cc/list, DV-804): SDUI 그림 <이름>.phone.png 옆에
         for (file in File(dir, "griffin/list").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
@@ -210,6 +214,65 @@ class ChatSnapshotTest {
                 return scene.render((frames + 30) * FRAME_NANOS)
             }
             return scene.render(frames * FRAME_NANOS)
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * 롤플레이 입력창 펼침(PR #975 OOC 칩·지시 칸, UX-373 → LEADER-1227): 대사와 지시 글을 채운 대화에서
+     *   <이름>.ooc-on.native.{phone,dark.phone}.png — 지시 칸을 눌러 커서가 지시 칸(OOC 칩 켜짐)
+     *   <이름>.ooc-off.native.{phone,dark.phone}.png — 대사 칸을 눌러 커서가 대사 칸(칩 꺼짐, 지시 글이 남아 칸이 보임)
+     * 누를 자리는 그린 그림에서 찾는다: 맨 아래 `track` 면(지시 칸)의 가운데, 그 아래 대사 칸.
+     */
+    private fun drawRoleplayComposer(name: String, session: () -> ChatSession, out: File) {
+        val filled = {
+            session().also {
+                it.text = TextFieldValue(RP_LINE, TextRange(RP_LINE.length))
+                it.ooc = TextFieldValue(RP_OOC, TextRange(RP_OOC.length))
+                it.oocOpen = true
+            }
+        }
+        for ((suffix, mode) in listOf("" to ThemeMode.LIGHT, "dark." to ThemeMode.DARK)) {
+            for ((scene, onOoc) in listOf("ooc-on" to true, "ooc-off" to false)) {
+                var track = 0
+                val image = drawTapped(mode, {
+                    track = MoonletTheme.colors.track.toArgb()
+                    Phone { SessionScreen(remember { filled() }) }
+                }) { bmp ->
+                    val box = checkNotNull(oocBox(bmp, track)) { "지시 칸이 그려져야 해요($name $scene $mode)" }
+                    Offset(bmp.width / 2f, if (onOoc) (box.first + box.last) / 2f else box.last + RP_BELOW_OOC * DENSITY.toFloat())
+                }
+                val after = Bitmap.makeFromImage(image)
+                assertTrue(oocBox(after, track) != null, "누른 뒤에도 지시 칸이 보여야 해요($name $scene $mode)")
+                File(out, "$name.$scene.native.${suffix}phone.png").writeBytes(png(image))
+            }
+        }
+    }
+
+    /** 그림 아래쪽 절반에서 [track] 색 화소가 이어진 맨 아래 덩어리의 세로 범위(px) — 지시 칸. 글자가 끊는 틈(줄 사이)은 잇는다. */
+    private fun oocBox(bmp: Bitmap, track: Int): IntRange? {
+        val x = bmp.width / 2
+        val ys = (bmp.height / 2 until bmp.height).filter { y -> (0 until bmp.width / 4).any { bmp.getColor(x - bmp.width / 8 + it, y) == track } }
+        if (ys.isEmpty()) return null
+        var top = ys.last()
+        for (y in ys.reversed()) if (top - y <= 12 * DENSITY) top = y else break
+        return top..ys.last()
+    }
+
+    /** 폰 화면을 그리고, [where]가 그 그림에서 고른 자리(px)를 눌렀다 떼고 30프레임 더 그린다. */
+    private fun drawTapped(mode: ThemeMode, content: @Composable () -> Unit, where: (Bitmap) -> Offset): Image {
+        val scene = ImageComposeScene(WIDTH * DENSITY, PHONE_HEIGHT * DENSITY, Density(DENSITY.toFloat())) {
+            MoonletTheme(mode) { content() }
+        }
+        try {
+            for (frame in 0 until 60) scene.render(frame * FRAME_NANOS)
+            val at = where(Bitmap.makeFromImage(scene.render(60 * FRAME_NANOS)))
+            scene.sendPointerEvent(PointerEventType.Move, at)
+            scene.sendPointerEvent(PointerEventType.Press, at)
+            scene.sendPointerEvent(PointerEventType.Release, at)
+            for (frame in 61 until 91) scene.render(frame * FRAME_NANOS)
+            return scene.render(91 * FRAME_NANOS)
         } finally {
             scene.close()
         }
@@ -337,6 +400,11 @@ class ChatSnapshotTest {
 
     private companion object {
         const val CHAT_UI_ASK = "이번 주 이사 준비 정리해 줘"
+        /** 롤플레이 입력창 펼침 장면의 대사·지시 글(ComposerOocTest와 같은 글). */
+        const val RP_LINE = "\"여기… 자리 있어요?\""
+        const val RP_OOC = "다음 장면은 비가 그친 새벽으로"
+        /** 지시 칸 아래 끝에서 대사 칸까지(dp) — 대사 칸 첫 줄 안. */
+        const val RP_BELOW_OOC = 20
         /** 답 전체(템플릿 다섯 개)가 한 장에 들어가는 높이 — ChatUiTest.drawAt360(1500dp)에 상단 바·내 말·입력창을 더한 만큼. */
         const val CHAT_UI_TALL = 1900
         const val WIDTH = 360
