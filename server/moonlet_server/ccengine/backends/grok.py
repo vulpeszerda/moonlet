@@ -22,6 +22,8 @@
   이 값으로 돈 턴의 model·effort 이벤트에는 `repo` 칸을 달아, "기본"이 풀린 실제 값을 배울 때 빼게 한다(store.default_model·default_effort).
 - 모델·노력 칩(DV-5464, LEADER-1210): 세션 model·effort를 `--model`·`--reasoning-effort`로. 칩 값이 레포 값보다 앞선다 —
   세션에 그 칸이 있으면 레포의 같은 칸은 빼고(같은 플래그를 두 번 넘기지 않는다), `repo` 칸도 실제로 레포 값을 쓴 칸에만 단다.
+- 롤플레이 메뉴 세션(LEADER-1234): 답의 영어 작업 메모를 걷어 내고(`rp_clean`), grok이면 마지막 답을 빠른 모델로 문체만 다듬어
+  내보낸다(`rp_refine`, UP-373 가). 다듬는 동안 글 조각은 흘려보내지 않는다 — 다듬은 글만 화면·대화 기록에 남는다.
 """
 
 import asyncio
@@ -34,7 +36,7 @@ import shlex
 import time
 from pathlib import Path
 
-from .. import menus
+from .. import menus, rp_refine
 from ..gate import grok_cut
 from ..parser import _short, parse_line
 from ..rp_clean import strip_meta
@@ -433,6 +435,15 @@ class GrokBackend:
         state: dict = {}  # translate가 한 턴 동안 들고 있는 것
         # 롤플레이 답에 섞인 영어 작업 메모를 걷어 낸다(LEADER-1234, rp_clean) — 롤플레이 메뉴 세션만. 그리핀 대화는 영어가 정상이다
         rp = not engine.scoped(s) and engine.menu_of(sid) == menus.ROLEPLAY
+        # 롤플레이 grok 답은 다듬은 뒤 보여 준다(LEADER-1234, UP-373 가 — rp_refine): 글 조각을 흘려보내지 않고 답 글(text)을 쥐고 있다가
+        # 턴 끝(result)에 다듬어 내보낸다. 도구가 뒤따르는 글(도구 앞 안내)은 마지막 답이 아니라 그대로 바로 내보낸다.
+        # grok만 — 롤플레이에서 다른 backend(Codex·Kimi Code·OpenCode)를 골라도 다듬지 않는다(집주인은 grok 문체를 지적했다).
+        refine_on = rp and self.name == "grok"
+
+        def flush():  # 쥐고 있던 글을 그대로 내보낸다
+            held = state.pop("rp_hold", None)
+            if held is not None:
+                engine.emit(sid, turn.id, "text", held)
 
         async def read_out():
             nonlocal got_text, result, cut
@@ -449,17 +460,30 @@ class GrokBackend:
                 uses = [u for m in msgs for u in normalize(m)]
                 for kind, data in [kd for m in msgs for kd in parse_line(json.dumps(m, ensure_ascii=False))]:
                     if kind == "delta":
-                        turn.text += data["text"]
-                        engine._live(sid)
+                        if not refine_on:  # 다듬기 전 글이 화면에 흘러나왔다가 바뀌지 않게
+                            turn.text += data["text"]
+                            engine._live(sid)
                     elif kind == "subagent":
                         turn.subagents += 1
                         engine._live(sid)
                     elif kind == "turn_end":
-                        if state.get("rp_kept") is not None:  # 알림 미리보기 등에 쓰이는 답 글도 걷어 낸 글로(result는 한 줄로 접혀 온다)
+                        if refine_on and state.get("rp_hold") is not None:
+                            held = state.pop("rp_hold")
+                            new, info = await rp_refine.refine(cfg.grok_bin, held["text"], env, lambda: turn.abandoned)
+                            log.info("rp_refine: 세션 %s 턴 %s %s", sid, turn.id, info)
+                            engine.emit(sid, turn.id, "text", {**held, "text": new, "refine": info})
+                            state["rp_kept"] = new
+                            if info.get("cost_usd") is not None:  # 다듬기 비용·시간도 이 턴 몫으로 센다
+                                data = {**data, "cost_usd": (data.get("cost_usd") or 0) + info["cost_usd"]}
+                            if data.get("duration_ms") is not None:
+                                data = {**data, "duration_ms": data["duration_ms"] + info["ms"]}
+                        if state.get("rp_kept") is not None:  # 알림 미리보기 등에 쓰이는 답 글도 걷어 낸·다듬은 글로(result는 한 줄로 접혀 온다)
                             data = {**data, "result": _short(state["rp_kept"], 2000)}
                         result = data
                         asyncio.get_running_loop().create_task(self._after_result(engine, turn, proc, data))
                     elif kind not in ("context", "compacted", "task"):
+                        if refine_on:
+                            flush()  # 뒤에 무엇이 오면 쥔 글은 마지막 답이 아니다
                         if kind == "turn_start":
                             engine.store.update_session(sid, started=1, claude_session_id=data.get("claude_session_id"))
                             if opts.get("model"):
@@ -479,7 +503,10 @@ class GrokBackend:
                             turn.tool = None
                         elif kind == "todos":
                             turn.todos = data["items"]
-                        engine.emit(sid, turn.id, kind, data)
+                        if refine_on and kind == "text":
+                            state["rp_hold"] = data
+                        else:
+                            engine.emit(sid, turn.id, kind, data)
                 for name, inp in uses:  # 뒤 그물(UP-193 B): 하위 작업 안 도구도 본다
                     cut = grok_cut(name, inp, protected, str(cfg.tf_state_dir), self.who[0], workdir, repo_path)
                     if cut:
@@ -496,6 +523,8 @@ class GrokBackend:
             await engine._kill(turn)
         finally:
             watch.cancel()
+        if refine_on and not engine.closing:  # 턴 끝 줄 없이 끝남(오류·시간 초과·멈춤) — 쥔 글은 원문 그대로 남긴다
+            flush()
         code = await proc.wait()
         with contextlib.suppress(Exception):
             await asyncio.wait_for(err_task, 2)

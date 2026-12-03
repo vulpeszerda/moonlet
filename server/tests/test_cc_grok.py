@@ -353,6 +353,79 @@ def test_roleplay_answer_drops_english_notes_only_in_roleplay(geng, grepo, tmp_p
     assert "Wait" not in ends(geng, sid)[-1]["result"]
 
 
+def rp_repo(geng, tmp_path):
+    import subprocess
+    r = geng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/rp")), "name": "rp"})
+    subprocess.run(["git", "-C", r["path"], "config", "ikran.nova", "rp"], check=True)
+    return r
+
+
+def texts(geng, sid):
+    return [e["data"] for e in geng.events(sid) if e["kind"] == "text"]
+
+
+def test_roleplay_answer_refined_by_fast_model(geng, grepo, tmp_path):
+    """LEADER-1234 · UP-373 가: 롤플레이 메뉴 grok 답은 빠른 모델(grok-4.7-build-fast · low, 도구 없음)로 문체를 다듬은 글만 남는다.
+    대사는 그대로 · 턴 끝 result(알림 미리보기)도 다듬은 글 · 다듬기 비용·시간이 턴 몫에 더해진다. 그리핀 대화는 다듬지 않는다."""
+    from moonlet_server.ccengine import rp_refine
+    plain = new(geng, grepo, "#rp 보통")
+    assert texts(geng, plain)[-1]["text"] == fg_answer() and "refine" not in texts(geng, plain)[-1]
+    assert len(calls(tmp_path)) == 1
+
+    sid = new(geng, rp_repo(geng, tmp_path), "#rp 롤플레이")
+    [t] = texts(geng, sid)  # 원문 글 줄이 따로 남지 않는다 — 다듬은 글 하나
+    assert "서하는 덧붙이면서 코끝이 조금 시큰했다" in t["text"] and "덧붙인 말이" not in t["text"]
+    assert rp_refine.QUOTE.findall(t["text"]) == rp_refine.QUOTE.findall(fg_answer())
+    assert t["refine"]["ok"] and t["refine"]["cost_usd"] == 0.04 and t["refine"]["model"] == "grok-4.7-build-fast"
+    end = ends(geng, sid)[-1]
+    assert end["status"] == "ok" and "코끝이" in end["result"] and abs(end["cost_usd"] - 0.065) < 1e-9
+    a = calls(tmp_path)[-1]["argv"]
+    assert a[a.index("--model") + 1] == "grok-4.7-build-fast" and a[a.index("--reasoning-effort") + 1] == "low"
+    assert a[a.index("--tools") + 1] == "" and "--no-memory" in a and "--resume" not in a
+    assert calls(tmp_path)[-1]["cwd"] != calls(tmp_path)[-2]["cwd"]  # 레포가 아닌 빈 임시 폴더에서
+
+
+def fg_answer():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fake_grok", FAKE)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.RP_ANSWER
+
+
+@pytest.mark.parametrize("mode,why", [("fail", "코드 1"), ("quote", "대사가 바뀜"), ("chatty", "문단 수가 바뀜"), ("slow", "초 넘음")])
+def test_roleplay_refine_falls_back_to_original(geng, tmp_path, monkeypatch, mode, why):
+    """다듬기가 실패하거나·대사를 바꾸거나·설명을 덧붙이거나·너무 오래 걸리면 원문 답을 그대로 보낸다(답이 안 오는 일이 없게)."""
+    from moonlet_server.ccengine import rp_refine
+    monkeypatch.setenv("MOONLET_FAKE_REFINE", mode)
+    monkeypatch.setattr(rp_refine, "TIMEOUT", 2.0)
+    sid = new(geng, rp_repo(geng, tmp_path), "#rp 롤플레이")
+    [t] = texts(geng, sid)
+    assert t["text"] == fg_answer() and not t["refine"]["ok"] and why in t["refine"]["why"]
+    assert ends(geng, sid)[-1]["status"] == "ok"
+
+
+def test_roleplay_refine_only_last_answer(geng, tmp_path):
+    """도구 앞 안내 글은 마지막 답이 아니라 그대로 바로 내보내고, 도구 뒤 마지막 답만 다듬는다."""
+    sid = new(geng, rp_repo(geng, tmp_path), "#rp #rppre 롤플레이")
+    pre, last = texts(geng, sid)
+    assert pre["text"] == "장면 확인할게요." and "refine" not in pre
+    assert last["refine"]["ok"] and "코끝이" in last["text"]
+    assert len(calls(tmp_path)) == 2  # 답 한 번 + 다듬기 한 번
+
+
+def test_refine_reject_rules():
+    """다듬은 글을 쓰는 조건: 대사·*…* 표시·문단 수가 같고 길이가 0.7~1.4배."""
+    from moonlet_server.ccengine.rp_refine import reject
+    b = '*서하는 앉았다.*\n\n덧붙인 말이 조금 시큰했다. "밥은 먹었어?"'
+    assert reject(b, '*서하는 앉았다.*\n\n서하는 덧붙이면서 코끝이 조금 시큰했다. "밥은 먹었어?"') == ""
+    assert reject(b, '*서하는 앉았다.*\n\n서하는 덧붙이면서 코끝이 조금 시큰했다. "밥 먹었어?"') == "대사가 바뀜"
+    assert reject(b, '서하는 앉았다.\n\n서하는 덧붙이면서 코끝이 조금 시큰했다. "밥은 먹었어?"') == "*…* 표시 수가 바뀜"
+    assert reject(b, '*서하는 앉았다.* 서하는 덧붙이면서 코끝이 조금 시큰했다. "밥은 먹었어?"') == "문단 수가 바뀜"
+    assert reject(b, "") == "빈 글"
+    assert reject(b, b + "\n" + "가" * 60).startswith("길이가")
+
+
 def test_repo_config_absent_or_bad_keeps_argv(geng, grepo, tmp_path):
     """설정이 없으면 지금 그대로 · `-`로 시작하거나 공백이 든 값은 옵션으로 새지 않게 뺀다 · 메모리는 false일 때만 끈다."""
     import subprocess
