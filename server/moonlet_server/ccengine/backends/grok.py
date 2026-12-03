@@ -34,8 +34,10 @@ import shlex
 import time
 from pathlib import Path
 
+from .. import menus
 from ..gate import grok_cut
-from ..parser import parse_line
+from ..parser import _short, parse_line
+from ..rp_clean import strip_meta
 
 log = logging.getLogger(__name__)
 
@@ -429,6 +431,8 @@ class GrokBackend:
         protected = [str(p) for p in cfg.protected_dirs]
         repo_path = engine.tf.repo_path(s["id"])  # 셸 tf 그물이 겨눈 인스턴스를 가린다(LEADER-688)
         state: dict = {}  # translate가 한 턴 동안 들고 있는 것
+        # 롤플레이 답에 섞인 영어 작업 메모를 걷어 낸다(LEADER-1234, rp_clean) — 롤플레이 메뉴 세션만. 그리핀 대화는 영어가 정상이다
+        rp = not engine.scoped(s) and engine.menu_of(sid) == menus.ROLEPLAY
 
         async def read_out():
             nonlocal got_text, result, cut
@@ -451,6 +455,8 @@ class GrokBackend:
                         turn.subagents += 1
                         engine._live(sid)
                     elif kind == "turn_end":
+                        if state.get("rp_kept") is not None:  # 알림 미리보기 등에 쓰이는 답 글도 걷어 낸 글로(result는 한 줄로 접혀 온다)
+                            data = {**data, "result": _short(state["rp_kept"], 2000)}
                         result = data
                         asyncio.get_running_loop().create_task(self._after_result(engine, turn, proc, data))
                     elif kind not in ("context", "compacted", "task"):
@@ -460,6 +466,13 @@ class GrokBackend:
                                 data = {**data, "repo": opts["model"]}
                         elif kind == "text":
                             got_text, turn.text = True, ""
+                            if rp:
+                                kept, cut_n = strip_meta(data["text"])
+                                state["rp_kept"] = None  # 턴 끝 result는 마지막 글 몫이다
+                                if cut_n:
+                                    log.info("rp_clean: 세션 %s 턴 %s 영어 메모 %d자 걷어 냄", sid, turn.id, cut_n)
+                                    data = {**data, "text": kept, "meta_cut": cut_n}
+                                    state["rp_kept"] = kept
                         elif kind == "tool":
                             turn.tool = data["name"]
                         elif kind == "tool_result":

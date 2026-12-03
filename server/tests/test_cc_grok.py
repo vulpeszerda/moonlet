@@ -337,6 +337,22 @@ def test_repo_config_adds_grok_args(geng, grepo, tmp_path):
     assert grok.get("default_model") is None and grok.get("default_effort") is None
 
 
+def test_roleplay_answer_drops_english_notes_only_in_roleplay(geng, grepo, tmp_path):
+    """LEADER-1234: 롤플레이 레포(ikran.nova = rp) 세션의 grok 답에서 영어 점검 메모와 그 앞 초안을 걷어 내고 고친 판만 남긴다.
+    턴 끝 result 글도 같게. 그리핀(보통 레포) 대화의 답은 그대로 둔다 — 영어 코드·로그가 정상이다."""
+    import subprocess
+    plain = new(geng, grepo, "#meta 보통")
+    raw = [e["data"] for e in geng.events(plain) if e["kind"] == "text"][-1]
+    assert "Wait I used" in raw["text"] and "meta_cut" not in raw
+    rp_repo = geng.post("/v1/repos", {"path": str(git_repo(tmp_path / "work/rp")), "name": "rp"})
+    subprocess.run(["git", "-C", rp_repo["path"], "config", "ikran.nova", "rp"], check=True)
+    sid = new(geng, rp_repo, "#meta 롤플레이")
+    t = [e["data"] for e in geng.events(sid) if e["kind"] == "text"][-1]
+    assert "Wait" not in t["text"] and "Full text" not in t["text"] and "chars" not in t["text"]
+    assert t["text"].endswith("마지막 판.") and t["text"].count("창가에") == 12 and t["meta_cut"] > 0
+    assert "Wait" not in ends(geng, sid)[-1]["result"]
+
+
 def test_repo_config_absent_or_bad_keeps_argv(geng, grepo, tmp_path):
     """설정이 없으면 지금 그대로 · `-`로 시작하거나 공백이 든 값은 옵션으로 새지 않게 뺀다 · 메모리는 false일 때만 끈다."""
     import subprocess
