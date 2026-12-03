@@ -3,7 +3,8 @@
 
 실제 CLI처럼 프롬프트를 `--single=`로 받고 streaming-messages-json(claude stream-json과 같은 모양) 줄을 낸다.
 부를 때마다 argv·env·cwd·stdin이 닫혔는지를 `MOONLET_FAKE_GROK_LOG`(JSON 줄)에 남긴다. 시나리오는 프롬프트의 낱말로 고른다:
-  #tools #secret #tfshell #tfwrite #lost #flaky #crash #slow
+  #tools #secret #tfshell #tfwrite #lost #flaky #crash #slow #rp #rppre
+  `--tools ""`로 불리면 롤플레이 문체 다듬기 호출(rp_refine) — env MOONLET_FAKE_REFINE로 결과를 고른다.
   #mcp <서버__도구> <JSON 인자> — 진짜 grok처럼 cwd의 `.grok/config.toml`에서 그 MCP 서버를 띄워(`${이름}`은 제 env로 채움)
                                  `use_tool`로 부르고, 결과 글을 "mcp: …"로 답한다(DV-618).
 """
@@ -54,6 +55,28 @@ def result(t):
     return {"type": "result", "subtype": "success", "is_error": False, "result": t, "duration_ms": 10}
 
 
+RP_ANSWER = ('*서하는 식탁 앞에 앉아 숟가락을 내려놓았다.*\n\n덧붙인 말이 조금 시큰했다. "밥은 먹었어? 국 데워 줄게."\n\n'
+             '마지막 말이 또 미안 쪽에 붙어 버렸다. "괜찮아, 천천히 먹어."')
+
+
+def refine(original: str, mode: str) -> int:
+    """다듬기 호출 흉내 — env MOONLET_FAKE_REFINE: ok(추상명사 주어를 사람 주어로) · quote(대사도 바꿈) · slow · fail · chatty(설명을 덧붙임)."""
+    if mode == "fail":
+        sys.stderr.write("error: 다듬기 실패\n")
+        return 1
+    if mode == "slow":
+        time.sleep(30)
+    out = original.replace("덧붙인 말이 조금 시큰했다", "서하는 덧붙이면서 코끝이 조금 시큰했다").replace(
+        "마지막 말이 또 미안 쪽에 붙어 버렸다", "서하는 마지막 말을 또 미안 쪽에 붙여 버렸다").replace("비를", "빗줄기를")
+    if mode == "quote":
+        out = out.replace("국 데워 줄게", "국 데워 줄까")
+    if mode == "chatty":
+        out = "다듬은 글입니다:\n\n" + out
+    emit(text(out))
+    emit({**result(out), "total_cost_usd": 0.04, "duration_ms": 20000})
+    return 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
     prompt = next((a.split("=", 1)[1] for a in argv if a.startswith("--single=")), None)
@@ -65,6 +88,8 @@ def main() -> int:
     if prompt is None:
         sys.stderr.write("error: --single 없음\n")
         return 2
+    if "--tools" in argv and argv[argv.index("--tools") + 1] == "":  # 롤플레이 문체 다듬기 호출(rp_refine, LEADER-1234)
+        return refine(prompt.split("[원문]\n", 1)[1], os.environ.get("MOONLET_FAKE_REFINE", "ok"))
     if resume and "#lost" in prompt:
         sys.stderr.write("Error: Failed to restore session from remote: request failed: 404 Not Found\n")
         return 1
@@ -115,8 +140,16 @@ def main() -> int:
         draft = "*서하는 창가에 서서 비를 오래 바라보았다.* " * 12
         answer = (f"{draft}\n\nWait I used banned words. Let me check the list again.\n\nFull text:\n\n"
                   f"{draft}마지막 판.\n\nThat's about 900 chars. Good enough.")
+    if "#rp" in prompt:  # 번역투가 든 롤플레이 답(LEADER-1234 다듬기) — 글 조각도 흘려보낸다
+        answer = RP_ANSWER
+        if "#rppre" in prompt:  # 도구 앞 안내 글 → 도구 → 답
+            emit(text("장면 확인할게요."))
+            emit(tool_use("r1", "run_terminal_command", {"command": "tools/rp turn"}))
+            emit(tool_result("r1", "디렉터 지시"))
+        for ch in answer[:12]:
+            emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": ch}}})
     emit(text(answer))
-    emit(result(answer))
+    emit({**result(answer), **({"total_cost_usd": 0.025} if "#rp" in prompt else {})})
     if "#linger" in prompt:  # 답 뒤 백그라운드 명령이 남아 프로세스가 안 끝나는 경우(AR-35 4.7)
         time.sleep(60)
     return 0
