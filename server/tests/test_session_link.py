@@ -96,6 +96,9 @@ def test_home_endpoint_owner_and_family(env):
     assert {sid: r.json() for sid, r in got.items()} == {803: {"menu": "stock"}, 804: {"menu": "admin.cc"}}
     # 가족: 자기 기사 토론 대화는 브리핑 메뉴, 남의 대화·다른 노바는 지금처럼 막힌다
     assert c.get("/api/cc/sessions/801/home", headers=t.family).json() == {"menu": "news"}
+    # 가족 자기 대화 [⋮]에도 링크 줄(맨 끝)
+    menu = c.get("/api/cc/sessions/801", headers=t.family).json()["menu"]
+    assert [i["icon"] for i in menu] == ["history", "add", "link"] and menu[-1]["do"]["copy"] == "moonlet://griffin/801"
     for sid in (802, 803, 804):
         assert c.get(f"/api/cc/sessions/{sid}/home", headers=t.family).status_code == 403, sid
     # 집주인도 남의 기사 토론 대화는 "없는 대화"(대화 화면과 같다)
