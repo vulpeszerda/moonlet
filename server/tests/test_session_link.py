@@ -85,7 +85,7 @@ def test_home_menu_by_scope():
     assert cc_view.home_menu({**CLAUDE, "menu": "roleplay"}) == "roleplay"
     assert cc_view.home_menu({**CLAUDE, "scope": "tf_module", "target": "moonlet:/:/DV"}) == "tf"
     want = {"admin.cc": "admin.cc", "news": "news", "news.article:3:u2": "news", "calc": "calc", "calc:jeonse": "calc",
-            "stock": "stock", "rp:12": "roleplay", "nope": "admin.cc"}
+            "stock": "stock", "rp:12": "roleplay", "rp": "roleplay", "nope": "admin.cc"}  # rp = 롤플레이 홈 노바(#978)
     assert {t: cc_view.home_menu(_nova(t)) for t in want} == want
 
 
