@@ -44,8 +44,8 @@ interface ChatBackend {
     suspend fun list(params: Map<String, String>, q: String = ""): ChatList = ChatList(off = true)
 }
 
-/** 보낼 내 말: 다시 보내기에도 같은 [cid] · 글 · 맡긴 파일. */
-data class ChatMessage(val cid: String, val text: String, val files: List<ChatFileRef> = emptyList())
+/** 보낼 내 말: 다시 보내기에도 같은 [cid] · 글 · 맡긴 파일 · 롤플레이 OOC 지시([ooc], 대사와 따로 — UX-371, 없으면 ""). */
+data class ChatMessage(val cid: String, val text: String, val files: List<ChatFileRef> = emptyList(), val ooc: String = "")
 
 /** 맡겨 둔 파일 하나(맡긴 id · 이름 · 형식). */
 data class ChatFileRef(val fileId: String, val name: String, val mime: String)
@@ -57,4 +57,5 @@ fun ChatMessage.toArgs(): JsonObject = buildJsonObject {
     put("files", JsonArray(files.map { f ->
         buildJsonObject { put("file_id", JsonPrimitive(f.fileId)); put("name", JsonPrimitive(f.name)); put("mime", JsonPrimitive(f.mime)) }
     }))
+    if (ooc.isNotBlank()) put("ooc", JsonPrimitive(ooc))
 }

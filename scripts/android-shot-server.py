@@ -207,6 +207,8 @@ settings = Settings(
 )
 # 브리핑 시험 데이터(DV-1566): 서버 시험·ui-snapshot과 같은 회차(news_fixtures). 새 DB라 첫 기사(해외, 연준) 번호는 1 —
 # 노바 시트 녹화는 moonlet://news/article?id=1. 그 기사에 추천 질문을 단다(칩을 누르면 시트가 반 높이로 열리고 질문이 간다).
+# 롤플레이 대화(UX-371 OOC 칩·지시 칸): moonlet://admin.cc/session?s=350 — 그리핀 목록에는 안 보인다(menu=roleplay)
+FakeEngine.scoped_ = [*FakeEngine.scoped_, *cc_fixtures.RP_CHATS]
 news_db = Database(settings.database_url)
 news_db.create_all()
 with news_db.open() as s:

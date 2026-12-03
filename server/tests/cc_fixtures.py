@@ -414,7 +414,9 @@ RP_PLAY = _rp(350, "비 오는 포장마차에서 우연히 다시 만난 첫사
 RP_CHATS = [RP_PLAY, _rp(351, "우주 정거장의 마지막 요리사", "running", 5), _rp(352, "새벽 세 시의 편의점", "idle", 86400, unread=True),
             _rp(353, "보관한 상황극", "closed", 86400 * 9)]
 RP_EVENTS = [  # 세션 350: rp turn을 부르는 셸 줄 · 캐릭터 답(대사·지문) · 턴 끝 — 엔진 이벤트 꼴 그대로
-    _ev(1, "user", {"text": "우산을 접으며 포장마차 천막 안으로 들어간다. \"여기… 자리 있어요?\""}, 350),
+    # 대사 + OOC 지시를 한 번에(UX-371) — 앱은 지시를 점선 블록으로 대사 말풍선 위에 그린다
+    _ev(1, "user", {"text": "우산을 접으며 포장마차 천막 안으로 들어간다. \"여기… 자리 있어요?\"",
+                    "ooc": "다음 장면은 비가 그친 새벽으로. 둘이 첫차를 기다리는 정류장."}, 350),
     _ev(2, "turn_start", {"model": "grok-4.7", "claude_session_id": "g350"}, 350),
     _ev(3, "tool", {"id": "p1", "name": "Bash", "summary": "python3 tools/rp.py turn --session 350"}, 350),
     _ev(4, "tool_result", {"id": "p1", "ok": True, "summary": "장면: 비 오는 포장마차"}, 350),

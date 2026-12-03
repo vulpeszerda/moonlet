@@ -132,6 +132,7 @@ import com.stellaforge.moonlet.ui.sdui.SelectableText
 import com.stellaforge.moonlet.ui.sdui.SkeletonBody
 import com.stellaforge.moonlet.ui.sdui.StickBottom
 import com.stellaforge.moonlet.ui.sdui.ToolChip
+import com.stellaforge.moonlet.ui.sdui.OocInput
 import com.stellaforge.moonlet.ui.sdui.composerBottom
 import com.stellaforge.moonlet.ui.sdui.copyNotice
 import com.stellaforge.moonlet.ui.sdui.dismissComposerOnTap
@@ -162,6 +163,8 @@ internal val LocalChatBase = staticCompositionLocalOf { "" }
 internal const val CHAT_SESSION_ROUTE = "admin.cc/session"
 
 /** 본문 줄 key(서버 줄 key와 겹치지 않는 이름). */
+/** 입력창 칩 type — 롤플레이 OOC 칩(UX-371, 서버 cc_view OOC_TOOL). */
+internal const val OOC_TOOL = "ooc"
 private const val ARCHIVED = "#archived"
 private const val CHIPS = "#chips"
 private const val MORE = "#more"
@@ -653,7 +656,9 @@ private fun rememberOlder(v: ChatView, session: ChatSession, listState: LazyList
  */
 internal fun Waiting?.orEmpty(queued: List<PendingSend>): Waiting? {
     val landed = this?.items.orEmpty().mapNotNullTo(HashSet()) { it.cid }
-    val mine = queued.filter { it.cid !in landed }.mapIndexed { i, p -> WaitingItem(-1 - i, p.text, p.files.map { it.name }, cid = p.cid) }
+    val mine = queued.filter { it.cid !in landed }.mapIndexed { i, p ->
+        WaitingItem(-1 - i, p.text, p.files.map { it.name }, cid = p.cid, ooc = p.ooc.ifEmpty { null })
+    }
     if (mine.isEmpty()) return this
     return (this ?: Waiting()).let { it.copy(items = it.items + mine) }
 }
@@ -682,7 +687,11 @@ private fun WaitingQueue(w: Waiting, session: ChatSession, modifier: Modifier) {
 private fun WaitingRow(w: Waiting, i: Int, item: WaitingItem, session: ChatSession) {
     val type = MaterialTheme.typography
     Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-        Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) {
+        // 롤플레이 OOC 지시(UX-371): 대화 기록과 같은 점선 블록을 말풍선 위에
+        item.ooc?.takeIf { it.isNotBlank() }?.let { o ->
+            Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) { OocBlock(o) }
+        }
+        if (item.ooc.isNullOrBlank() || item.text.isNotEmpty() || item.files.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalArrangement = Arrangement.End) {
             Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
                 .padding(horizontal = Space.MD, vertical = Space.SM), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
                 if (item.text.isNotEmpty()) Text(item.text.keepWords(), style = type.bodyLarge, color = MoonletTheme.colors.text, maxLines = 6, overflow = TextOverflow.Ellipsis)
@@ -792,7 +801,10 @@ private fun Composer(
         tiles = tiles,
         room = attach != null && session.files.size < attach.max,
         plusMenu = if (spec.plus.isEmpty()) null else ({ close -> PlusMenu(spec.plus) { close(); perform(it) } }),
-        tools = spec.tools.orEmpty().map { tool ->
+        // 롤플레이 OOC(UX-371): 서버가 칩 type "ooc"를 실은 대화에만 — 칩·지시 칸은 입력창이 그린다(서버 동작 없음)
+        ooc = if (spec.tools.orEmpty().none { it.type == OOC_TOOL }) null
+        else OocInput(session.ooc, { session.ooc = it }, session.oocOpen, { session.oocOpen = it }),
+        tools = spec.tools.orEmpty().filter { it.type != OOC_TOOL }.map { tool ->
             { m: Modifier ->
                 ToolChip(tool.label, m) {
                     when {

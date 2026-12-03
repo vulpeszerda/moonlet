@@ -81,6 +81,8 @@ internal data class PendingSend(
     val queued: Boolean = false,
     /** 말풍선 바로 위 시간 구분선 글 — 서버가 이 말 앞에 넣을 구분선을 미리 그린다([sendDivider], LEADER-780). 없으면 null. */
     val divider: String? = null,
+    /** 롤플레이 OOC 지시(UX-371) — 대사와 따로 보낸다. 없으면 "". */
+    val ooc: String = "",
 ) {
     /** 대기열에 띄우는 말풍선인가(대화 목록·맨 위 붙이기에서 뺀다). */
     val inQueue get() = queued && !failed
@@ -329,6 +331,12 @@ internal class ChatSession(
     /** 보내는 중(보내기 자리가 로딩). */
     var sending by mutableStateOf(false)
         private set
+
+    /** 롤플레이 OOC 지시 글(UX-371) — 대사([text])와 따로 한 메시지에 실려 간다. 보내면 비운다. */
+    var ooc by mutableStateOf(TextFieldValue(""))
+
+    /** 지시 칸이 열려 있나(OOC 칩을 켰거나 지시 글이 남아 있음). 보내면 닫는다. */
+    var oocOpen by mutableStateOf(false)
 
     /** 누른 동작의 이름+인자 → 응답을 기다리는 중. 그동안 같은 버튼을 또 누르면 무시한다(DV-151과 같은 이유). */
     val busy = mutableStateMapOf<String, Boolean>()
@@ -610,14 +618,17 @@ internal class ChatSession(
     fun send() {
         if (sending) return
         val body = text.text
-        if (body.isBlank() && files.isEmpty()) return
+        val note = ooc.text.trim()
+        if (body.isBlank() && files.isEmpty() && note.isEmpty()) return
         if (body == suggestion) spent = body
         text = TextFieldValue("")
+        ooc = TextFieldValue("")
+        oocOpen = false
         val sent = attachments.take()
         val queued = view?.composer?.queues == true
         // 대화에 이미 띄운 말풍선이 있으면 그것이 바로 앞 이벤트다 — 구분선은 첫 말풍선만
         val divider = if (queued || pending.any { !it.inQueue }) null else sendDivider(view, now())
-        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, sent, queued = queued, divider = divider)
+        val p = PendingSend(PENDING_PREFIX + Random.nextLong().toULong().toString(36), body, sent, queued = queued, divider = divider, ooc = note)
         pending += p
         deliver(p)
     }
@@ -686,6 +697,10 @@ internal class ChatSession(
             pending.remove(p)
             attachments.restore(p.files)
             text = TextFieldValue(p.text, TextRange(p.text.length))
+            if (p.ooc.isNotEmpty()) {
+                ooc = TextFieldValue(p.ooc, TextRange(p.ooc.length))
+                oocOpen = true
+            }
             return true
         }
         val last = v?.items?.lastOrNull { it.type == "user" && !it.text.isNullOrBlank() }?.text ?: return false
@@ -709,7 +724,7 @@ internal class ChatSession(
     private fun deliver(p: PendingSend) {
         sending = true
         // [다시 보내기]도 같은 cid — 서버가 이미 받았으면 또 넣지 않는다
-        val message = ChatMessage(p.cid, p.text, p.files.mapNotNull { f -> f.fileId?.let { ChatFileRef(it, f.name, f.mime) } })
+        val message = ChatMessage(p.cid, p.text, p.files.mapNotNull { f -> f.fileId?.let { ChatFileRef(it, f.name, f.mime) } }, ooc = p.ooc)
         work.launch {
             try {
                 repo.send(sid, message)

@@ -202,9 +202,11 @@ class EngineClient:
         return out
 
     def send(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None,
-             harness: dict | None = None, context: str = "") -> dict:
-        """harness·context: griffin 밖 소속 세션(#571) — 이번 턴의 하네스와 질문 앞 맥락(대화 줄에는 글만)."""
-        extra = {**({"cid": cid} if cid else {}), **({"harness": harness, "context": context} if harness else {})}
+             harness: dict | None = None, context: str = "", ooc: str = "") -> dict:
+        """harness·context: griffin 밖 소속 세션(#571) — 이번 턴의 하네스와 질문 앞 맥락(대화 줄에는 글만).
+        ooc: 롤플레이 OOC 지시(UX-371) — 대사와 따로 엔진에 넘긴다."""
+        extra = {**({"cid": cid} if cid else {}), **({"harness": harness, "context": context} if harness else {}),
+                 **({"ooc": ooc} if ooc else {})}
         return self._req("POST", f"/v1/sessions/{sid}/messages", {"text": text, "files": files or [], **extra})
 
     def upload(self, sid: int, name: str, mime: str, data: str) -> dict:

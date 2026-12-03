@@ -121,6 +121,8 @@ data class ChatItem(
     @SerialName("do") val action: ChatDo? = null,
     /** 내 말 줄: 앱이 보낼 때 붙인 id(LEADER-775). 띄워 둔 말풍선을 이 줄로 맞춰 걷는다. */
     val cid: String? = null,
+    /** 내 말 줄: 롤플레이 OOC 지시(UX-371) — 대사([text])와 따로 보낸 다음 장면 지시. 대사 말풍선 위 점선 블록으로 그린다. 없으면 null. */
+    val ooc: String? = null,
     /** 줄 내용의 지문(SDUI와 같은 방식, AR-41). 다시 물을 때 [ChatView.have]로 보내면 같은 줄은 [same]으로 온다(LEADER-880). 옛 서버는 null. */
     val h: String? = null,
 )
@@ -185,7 +187,7 @@ data class AskCard(
 )
 
 @Serializable
-data class WaitingItem(val id: Int, val text: String = "", val files: List<String> = emptyList(), val cid: String? = null)
+data class WaitingItem(val id: Int, val text: String = "", val files: List<String> = emptyList(), val cid: String? = null, val ooc: String? = null)
 
 @Serializable
 data class Waiting(

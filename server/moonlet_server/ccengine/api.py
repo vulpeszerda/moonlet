@@ -142,6 +142,7 @@ class MessageIn(BaseModel):
     cid: str | None = Field(default=None, max_length=64)  # 앱이 만든 메시지 id — 같은 id는 한 번만 받는다(LEADER-775)
     harness: HarnessIn | None = None  # griffin 밖 소속: 이번 턴의 하네스(턴마다 다시 — 모듈 설정이 바뀌면 다음 질문부터)
     context: str = Field(default="", max_length=100_000)  # 이 질문 앞에 붙일 맥락(대화 줄에는 안 보임)
+    ooc: str = Field(default="", max_length=4000)  # 롤플레이 OOC 지시(UX-371) — 대사와 따로 남기고 모델에는 머리를 붙여 넘긴다
 
 
 class UploadIn(BaseModel):
@@ -439,7 +440,8 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     @app.post("/v1/sessions/{sid}/messages")
     async def message(request: Request, sid: int, body: MessageIn):
         return {"queued": eng(request).send_message(sid, body.text, body.files, cid=body.cid,
-                                                    harness=body.harness and body.harness.model_dump(), context=body.context)}
+                                                    harness=body.harness and body.harness.model_dump(), context=body.context,
+                                                    ooc=body.ooc)}
 
     @app.post("/v1/sessions/{sid}/waiting/now")
     async def send_now(request: Request, sid: int):  # 엔진 루프에서 — 도는 턴(claude stdin·bash 명령 입력)에 쓴다

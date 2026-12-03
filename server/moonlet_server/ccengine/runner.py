@@ -103,6 +103,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultracode")
 SPAWN_PER_MIN = 10  # moonlet-spawn: 1분에 새 세션 몇 개까지(엔진 전체)
 SCHEDULE_BACKENDS = [n for n, b in BACKENDS.items() if b.pick == "repo" and b.agent]  # 예약이 열 수 있는 에이전트(LEADER-701)
 PEER_TEXT = 4000  # moonlet-sessions read: 글 하나 자르는 길이
+OOC_HEAD = "[집주인 OOC 지시 — 캐릭터 대사 아님]"  # 롤플레이 OOC 지시(UX-371) — 모델에 넘길 때 지시 앞에 붙는 머리
+OOC_SAID = "[집주인 대사]"  # 지시와 함께 온 대사의 머리
 # 집주인이 쓰지 않은 `user` 줄(#820)의 origin → moonlet-sessions read의 who(그 밖은 "집주인")
 ORIGIN_WHO = {"spawn": "새 세션 요청(Claude)", "schedule": "예약"}
 TITLE_MAX = 40  # 세션 제목(새 세션·제목 바꾸기)
@@ -666,19 +668,24 @@ class Engine:
         return self.summary(self.store.session(s["id"]))
 
     def send_message(self, sid: int, text: str, files: list[str] | None = None, cid: str | None = None,
-                     harness: dict | None = None, context: str = "", origin: str = "") -> bool:
+                     harness: dict | None = None, context: str = "", origin: str = "", ooc: str = "") -> bool:
         """files: upload()가 돌려준 file_id. claude 턴에는 글 뒤에 그 절대 경로를 붙여 알린다(P3).
         origin: 집주인이 쓰지 않은 메시지(spawn·schedule이 연 세션의 첫 프롬프트) — 대화 줄 `user`에 `origin`을 남겨
         집주인 원문(owner_said 검사, #820)으로 치지 않는다. 앱 화면은 그대로다.
         cid: 앱이 만든 메시지 id(LEADER-775). 응답을 잃은 앱이 같은 cid로 다시 보내면 또 넣지 않고 앞의 결과를 돌려준다.
         대화 줄·대기 글에 함께 실어 앱이 띄워 둔 말풍선과 맞춘다.
         harness·context: griffin 밖 소속 세션(#571 3단계)만 — 이번 턴부터 쓸 하네스와, 질문 앞에 붙일 맥락(대화 줄에는 글만 남는다).
-        그 세션은 파일·`!` 명령을 받지 않는다."""
+        그 세션은 파일·`!` 명령을 받지 않는다.
+        ooc: 롤플레이 OOC 지시(UX-371) — 대사(text)와 따로 대화 줄에 남기고, 모델에는 OOC_HEAD 머리를 붙여 대사 앞에 나눠 넣는다
+        (backend와 상관없이 같은 글). 지시만 와도 보낸다. 있으면 `!` 명령으로 보지 않는다."""
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
+        ooc = (ooc or "").strip()
         self.suggestions.pop(sid, None)  # 보냈으니 앞 턴 추천은 끝 — 다음 턴 추천을 기다린다
         if self.scoped(s):
+            if ooc:
+                raise EngineError("bad_option", "이 대화는 OOC 지시를 받지 않아요", 400)
             return self._send_scoped(s, text, files, cid, harness, context)
         if cid:
             if any(w["data"].get("cid") == cid for w in self.waiting.get(sid, [])):
@@ -686,15 +693,18 @@ class Engine:
             if any(e["data"].get("cid") == cid for e in self.store.events_of(sid, ("user",))):
                 return False
         paths = [self._upload_path(sid, f) for f in files or []]
-        if not text.strip() and not paths:
+        if not text.strip() and not paths and not ooc:
             raise EngineError("empty", "메시지를 적어 주세요", 400)
         # `! 명령`(LEADER-740)은 에이전트에게 보내지 않고 엔진이 돌린다. 도는 턴이 있으면 보통 메시지처럼 줄 선다(답 끝 턴에도 끼우지 않는다)
-        cmd = bang.command_of(s["backend"], text, paths)
-        prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(agent_refs(sid, text), paths)
+        cmd = None if ooc else bang.command_of(s["backend"], text, paths)
+        said = agent_refs(sid, text)
+        if ooc:
+            said = f"{OOC_HEAD}\n{ooc}" + (f"\n\n{OOC_SAID}\n{said}" if said.strip() else "")
+        prompt = cmd if cmd is not None else BACKENDS[s["backend"]].message(said, paths)
         running = sid in self.tasks and not self.tasks[sid].done()
         busy = running and (cmd is not None or self._answered_turn(sid, prompt) is None)
         data = {"text": text, "queued": busy, **({"shell": True} if cmd is not None else {}), **({"cid": cid} if cid else {}),
-                **({"origin": origin} if origin else {})}
+                **({"origin": origin} if origin else {}), **({"ooc": ooc} if ooc else {})}
         if paths:
             data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
         if busy:  # 대화에 끼우지 않고 대기 말풍선으로(LEADER-656) — 턴이 끝나면 _release가 대화에 넣는다
@@ -751,7 +761,7 @@ class Engine:
         바로 넣는 backend(`live_input` — claude·bash)는 도는 턴에 지금 넣을 수 있을 때 now, 옆 글 없음.
         그 밖의 backend는 도는 에이전트 턴이 있으면 now("현재 응답을 멈추고 보내요"), 멈추는 중이면 now 없이 "멈추는 중" 글."""
         items = [{"id": w["id"], "text": w["data"]["text"], "files": [f["name"] for f in w["data"].get("files") or []],
-                  **({"cid": w["data"]["cid"]} if w["data"].get("cid") else {})}
+                  **({"cid": w["data"]["cid"]} if w["data"].get("cid") else {}), **({"ooc": w["data"]["ooc"]} if w["data"].get("ooc") else {})}
                  for w in self.waiting.get(sid, [])]
         b = self.backend(sid)
         if hasattr(b, "live_input"):
@@ -1875,7 +1885,10 @@ class Engine:
             evs = [e for e in self.store.session_events(s["id"], None, 200) if e["kind"] in ("user", "text")]
             msgs = [{"seq": e["seq"], "at": e["at"],
                      "who": ORIGIN_WHO.get(e["data"].get("origin"), "집주인") if e["kind"] == "user" else "Claude",
-                     "text": (e["data"].get("text") or "")[:PEER_TEXT]} for e in evs[-max(1, min(limit, 50)):]]
+                     "text": (e["data"].get("text") or "")[:PEER_TEXT],
+                     # 롤플레이 OOC 지시(UX-371) — 대사와 따로. 디렉터(rp turn)가 "집주인 지시" 칸에 싣는다
+                     **({"ooc": e["data"]["ooc"][:PEER_TEXT]} if e["kind"] == "user" and e["data"].get("ooc") else {})}
+                    for e in evs[-max(1, min(limit, 50)):]]
             return {"ok": True, "session": {"id": s["id"], "title": s["title"], "status": s["status"]}, "messages": msgs}
         raise EngineError("bad_op", "op는 list·read 중 하나예요", 400)
 
