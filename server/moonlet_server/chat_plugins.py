@@ -52,8 +52,9 @@ class ChatPlugin:
 
 # 그리핀은 모든 칸을 쓴다. backend마다 값이 없는 칸(OpenRouter 채팅에 브랜치 칩 없음 등)은 cc_view.slots가 한 곳에서 뺀다.
 # tf 모듈 대화(3단계, UX-184 시안 5절 표 — 집주인 결정 UP-247 안 A)는 중지·대기열·세션 ⋮(제목·보관)·줄 ⋮·밀어서 보관·보관함만 쓴다.
-# 첨부·모델·브랜치 칩·[+]·`!`·대화 링크·맥락 글·칩 줄·tf 띠·다시 답하기·예약은 없다. 앱 바 아래 줄은 플러그인 글(tf_chat.place)이다.
-TF_MODULE_SLOTS = frozenset({"input.stop", "input.queues", "session.menu", "row.menu", "row.swipe", "list.actions"})
+# 첨부·모델·브랜치 칩·[+]·`!`·맥락 글·칩 줄·tf 띠·다시 답하기·예약은 없다. 앱 바 아래 줄은 플러그인 글(tf_chat.place)이다.
+# 대화 링크는 둔다(집주인 지시 LEADER-1230 — 그리핀 대화 화면을 쓰는 모든 대화의 [⋮]에 링크 줄, UX 명세 DV-5907). 노바도 이어받는다.
+TF_MODULE_SLOTS = frozenset({"input.stop", "input.queues", "session.menu", "session.link", "row.menu", "row.swipe", "list.actions"})
 
 
 def module_model(model: str | None) -> str:

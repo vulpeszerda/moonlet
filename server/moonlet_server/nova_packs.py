@@ -10,6 +10,8 @@
 
 from dataclasses import dataclass
 
+from .ui import links
+
 NOVA = "nova"  # ccengine runner.NOVA와 같은 값
 # 엔진 MCP `moonlet_nova`의 읽기 도구 이름(ccengine/nova_mcp.TOOLS와 같다 — 서버는 엔진 코드를 import하지 않아 글로 둔다, test_nova가 맞댄다)
 NOVA_READ_TOOLS = tuple(f"mcp__moonlet_nova__{t}" for t in ("find_sessions", "read_session", "session_status", "list_schedules"))
@@ -362,9 +364,10 @@ def rp_place(n: int, title: str | None) -> str:
 
 
 def menu(s: dict) -> list[dict]:
-    """노바 대화 [⋮] 바텀시트(UX-232): 이전 대화(이 메뉴 노바 대화 목록) · 새 대화. 모든 줄에 아이콘·안내 한 줄(높이 같게)."""
-    params = {"scope": NOVA, "target": s.get("scope_target") or s.get("target") or ""}
+    """노바 대화 [⋮] 바텀시트(UX-232): 이전 대화(이 메뉴 노바 대화 목록) · 새 대화 · 대화 링크 복사(DV-5907 — 세션이 있을 때만,
+    가끔 쓰는 동작이라 맨 끝). 모든 줄에 아이콘·안내 한 줄(높이 같게)."""
+    params ={"scope": NOVA, "target": s.get("scope_target") or s.get("target") or ""}
     return [
         {"icon": "history", "title": "이전 대화", "note": "이 메뉴에서 노바와 나눈 대화를 봐요", "do": {"route": "admin.cc", "params": params}},
         {"icon": "add", "title": "새 대화", "note": "노바와 새로 이야기해요", "do": {"route": "admin.cc/new", "params": params}},
-    ]
+    ] + ([links.copy_row(s["id"])] if s.get("id") else [])

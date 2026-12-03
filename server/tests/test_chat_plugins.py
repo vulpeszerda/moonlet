@@ -21,7 +21,8 @@ def test_plugins_griffin_declares_every_slot_and_tf_module_only_its_own():
     assert g.capabilities == frozenset(cp.SLOTS) and all(g.allows(s) for s in cp.SLOTS)
     assert cp.GRIFFIN == store.GRIFFIN  # 엔진의 "소속 줄이 없는 세션"과 같은 이름
     t = cp.plugin("tf_module")
-    assert t.capabilities == {"input.stop", "input.queues", "session.menu", "row.menu", "row.swipe", "list.actions"}
+    # 대화 링크(session.link)도 — 그리핀 대화 화면을 쓰는 모든 대화의 [⋮]에 링크 줄(LEADER-1230, DV-5907)
+    assert t.capabilities == {"input.stop", "input.queues", "session.menu", "session.link", "row.menu", "row.swipe", "list.actions"}
     assert t.place({"model": "opus"}) == "읽기만 해요 · opus" and t.place({"model": None}) == "읽기만 해요 · CLI 기본 모델"
     with pytest.raises(ValueError):
         cp.ChatPlugin("x", "x", frozenset({"input.attach", "input.camera"}))  # 모르는 칸은 선언하지 못한다

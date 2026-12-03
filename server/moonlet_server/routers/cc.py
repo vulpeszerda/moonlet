@@ -410,6 +410,22 @@ async def session_view(sid: int, user: CurrentUser, session: SessionDep, request
     return _names(out, request, _scoped_session(ctx, sid))
 
 
+@router.get("/sessions/{sid}/home")
+async def session_home(sid: int, user: CurrentUser, session: SessionDep, request: Request) -> dict:
+    """대화 링크(moonlet://griffin/<번호>)를 앱 밖에서 열 때 그 대화가 사는 메뉴(DV-5907) → {"menu": 메뉴 키}.
+    노바는 그 노바가 붙은 메뉴, 롤플레이는 롤플레이, tf 모듈 대화는 tf. 권한은 대화 화면과 같다(가족은 자기 기사 토론 대화만)."""
+    ctx = cc_view.context(user, session, request.app, sid, {})
+    _guest(ctx, sid=sid)
+    try:
+        return await run_in_threadpool(cc_view.home_data, ctx, sid)
+    except cc.EngineOff:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "세션 엔진이 꺼져 있어요") from None
+    except cc.EngineError as e:
+        raise HTTPException(e.status if 400 <= e.status < 500 else status.HTTP_502_BAD_GATEWAY, e.detail) from None
+    except UiError as e:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
 @router.post("/sessions/{sid}/op/{name}")
 async def session_op(sid: int, name: str, body: OpRequest, user: CurrentUser, session: SessionDep, request: Request) -> dict:
     """대화 화면 동작 하나(cc_view.run_op) — SDUI 액션과 같은 함수·같은 검사. 거절은 400과 사용자에게 보일 이유.

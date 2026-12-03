@@ -29,6 +29,16 @@ def answer(sid: int | str, seq: int | str) -> str:
     return f"{griffin(sid)}?m={seq}"
 
 
+COPY_TITLE = "대화 링크 복사"
+COPY_NOTE = "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요"
+COPY_DONE = "대화 링크를 복사했어요"
+
+
+def copy_row(sid: int | str) -> dict:
+    """[⋮] '대화 링크 복사' 줄(앱 화면 데이터 꼴) — 그리핀·롤플레이·tf 모듈 대화(cc_view.menu_items)와 노바(nova_packs.menu)가 함께 쓴다(DV-5907)."""
+    return {"icon": "link", "title": COPY_TITLE, "note": COPY_NOTE, "do": {"copy": griffin(sid), "message": COPY_DONE}}
+
+
 def tf_ticket(node_id: str, tid: str) -> str:
     """tf 티켓 주소. 번호에 접두어가 없으면 그 노드의 인스턴스 이름을 붙인다(인스턴스끼리 번호가 겹친다)."""
     return f"moonlet://tf/{tid if _PREFIXED.match(tid) else node_id.split(':', 1)[0] + '.' + tid}"

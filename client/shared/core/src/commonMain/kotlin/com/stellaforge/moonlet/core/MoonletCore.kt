@@ -215,6 +215,20 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 바깥(알림 등)에서 열어 달라는 서버 정의 화면. 화면 틀이 그 메뉴로 옮겨 화면을 쌓은 뒤 비운다. */
     val openRequests = MutableStateFlow<ScreenLink?>(null)
 
+    /**
+     * 앱 밖(다른 앱·웹)에서 온 링크를 연다 — 미리 채우기 값을 빼고([ScreenLink.fromOutside]),
+     * 대화 링크(moonlet://griffin/<번호>)면 그 대화가 사는 메뉴(노바·롤플레이·tf 모듈 대화)를 서버에 물어 그 메뉴 탭에서 연다(DV-5907).
+     * 못 물으면 지금처럼 그리핀 메뉴에서 연다.
+     */
+    fun openFromOutside(link: ScreenLink) {
+        val outside = link.fromOutside()
+        if (outside.sessionId == null) {
+            openRequests.value = outside
+            return
+        }
+        scope.launch { openRequests.value = outside.inHome(chat::home) }
+    }
+
     /** 폰 하단 막대 숫자 뱃지(메뉴 키 → 수). 로그인·앞으로 올 때·화면을 옮길 때 새로 받는다(실시간 푸시는 없다). */
     val badges = MutableStateFlow<Map<String, Int>>(emptyMap())
 
@@ -383,6 +397,13 @@ data class ScreenLink(val menu: String, val route: String, val params: Map<Strin
         else -> this
     }
 
+    /** 그리핀 메뉴로 여는 대화 링크면 그 세션 번호(DV-5907) — 노바·롤플레이·tf 모듈 대화도 같은 주소(moonlet://griffin/<번호>)다. */
+    val sessionId: Int? get() = if (menu == PREFILL_MENU && route == SESSION_ROUTE) params["s"]?.toIntOrNull() else null
+
+    /** 대화 링크를 그 대화가 사는 메뉴로 옮긴다([home] = 세션 번호 → 메뉴 키, 모르면 null — 그대로 그리핀 메뉴). 대화 링크가 아니면 그대로. */
+    suspend fun inHome(home: suspend (Int) -> String?): ScreenLink =
+        sessionId?.let { sid -> home(sid)?.let { copy(menu = it) } } ?: this
+
     companion object {
         const val SCHEME = "moonlet://"
 
@@ -390,6 +411,7 @@ data class ScreenLink(val menu: String, val route: String, val params: Map<Strin
         private const val PREFILL_MENU = "admin.cc"
         private val PREFILL_KEYS = setOf("p", "tf", "title")
         private const val ARTICLE_ROUTE = "news/article"
+        private const val SESSION_ROUTE = "admin.cc/session"
 
         /** 경로형 주소(LEADER-661) — 그리핀 대화 `griffin/12`, tf 티켓 `tf/moonlet.LEADER-646`·`tf/LEADER-646`. */
         private val GRIFFIN = Regex("""griffin/(\d+)""")
@@ -404,7 +426,7 @@ data class ScreenLink(val menu: String, val route: String, val params: Map<Strin
             if (!url.startsWith(SCHEME)) return null
             val rest = url.removePrefix(SCHEME).substringBefore('#')
             val route = rest.substringBefore('?').trimEnd('/')
-            GRIFFIN.matchEntire(route)?.let { return ScreenLink("admin.cc", "admin.cc/session", mapOf("s" to it.groupValues[1])) }
+            GRIFFIN.matchEntire(route)?.let { return ScreenLink(PREFILL_MENU, SESSION_ROUTE, mapOf("s" to it.groupValues[1])) }
             TF_TICKET.matchEntire(route)?.let { return ScreenLink("tf", "tf/ticket", mapOf("t" to it.groupValues[1])) }
             val menu = route.substringBefore('/')
             if (menu.isEmpty()) return null
