@@ -270,13 +270,13 @@ def test_mcp_server_relays_tools(monkeypatch):
     assert rp_mcp.handle({"id": 3, "method": "tools/call", "params": {"name": "commit"}}, {})["error"]["code"] == -32602
     # 쓰기 도구는 owner_said가 필수 칸
     for t in listed:
-        if t["name"] not in ("read_play", "read_common", "list_plays"):
+        if t["name"] not in ("read_play", "read_common", "list_plays", "read_any_play"):
             assert "owner_said" in t["inputSchema"]["required"], t["name"]
 
 
 # ── 롤플레이 홈 노바(집주인 지시 LEADER-1229, 화면 UX-375): 대상 정확히 `rp` — 롤플레이 전반(공통 파일) ──
 
-HOME_GREETING = ("롤플레이 전체에 쓰이는 규칙·지침을 말로 바꾸거나, 롤플레이 메뉴 개선을 tf에 맡겨요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."
+HOME_GREETING = ("롤플레이 전체 규칙과 각 롤플레이의 캐릭터·씬을 말로 바꾸거나, 롤플레이 메뉴 개선을 tf에 맡겨요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."
                  "\ntf에 보내거나 답하기 전엔 먼저 물어봐요")
 
 
@@ -291,7 +291,9 @@ def test_home_and_session_packs_differ():
     assert nova_packs.RP_HOME_TOOLS == profile.RP_HOME_TOOLS == rp_mcp.HOME_TOOLS
     assert set(home.tools) <= set(profile.of("nova").limit("nova", "rp"))
     assert nova_packs.place({"scope_target": "rp"}) == "롤플레이"
-    for line in ("1. 이대로 고치기 · 2. 다르게 · 3. 그만", "owner_said", "read_common", "list_plays", '"target": "rp:<번호>"', "tools/rp.py"):
+    assert len(nova_packs.RP_HOME_TOOLS) == 5 and "mcp__moonlet_rp__use_scene" not in home.tools  # 씬 고르기는 세션 노바 몫
+    for line in ("1. 이대로 고치기 · 2. 다르게 · 3. 그만", "owner_said", "read_common", "list_plays", "read_any_play", "write_play_file",
+                 "여러 롤플레이에 걸치면", "tools/rp.py"):
         assert line in home.prompt, line
     from moonlet_server.ccengine.api import HarnessIn
     HarnessIn(prompt=home.prompt, model=nova_packs.MODEL, cwd="/tmp", tools=list(home.tools))
@@ -365,8 +367,8 @@ def test_engine_splits_home_and_session_tools(cfg, tmp_path):  # noqa: F811
         assert not profile.rp_home_allowed(scope, target), (scope, target)
     assert e._check_harness(_h(home, profile.RP_HOME_TOOLS), "nova", "rp")["tools"] == list(profile.RP_HOME_TOOLS)
     # 엇갈려 실으면 거절: 홈 대상에 세션 도구 · 세션 대상에 홈 도구 · 그리핀·tf 모듈에 홈 도구
-    for tools, scope, target in ((profile.RP_TOOLS[:1], "nova", "rp"), (profile.RP_HOME_TOOLS[:1], "nova", "rp:338"),
-                                 (profile.RP_HOME_TOOLS[:1], "griffin", "rp"), (profile.RP_HOME_TOOLS[:1], "tf_module", "rp"),
+    crossed = [((t,), "nova", "rp") for t in profile.RP_TOOLS] + [((t,), "nova", "rp:338") for t in profile.RP_HOME_TOOLS]
+    for tools, scope, target in (*crossed, (profile.RP_HOME_TOOLS[:1], "griffin", "rp"), (profile.RP_HOME_TOOLS[:1], "tf_module", "rp"),
                                  (profile.RP_HOME_TOOLS[:1], "nova", "admin.cc")):
         with pytest.raises(EngineError) as err:
             e._check_harness(_h(home, tools), scope, target)
@@ -424,6 +426,39 @@ def test_home_hook_write_common_needs_owner_said_and_stays_in_common(home_desk):
         assert got["ok"] is False, path
     assert "존댓말" in (d.base / "play.md").read_text() and not (d.root.parent / "x.md").exists()
     assert not (d.root / "plays" / "x.md").exists() and not (d.root / "tools" / "x.md").exists()
+
+
+def test_home_hook_reads_and_writes_any_play(home_desk):
+    """UP-371 B: 홈 노바도 모든 롤플레이의 plays/<번호>/를 읽고 고친다 — 세션 write_file 검사 그대로, 지우기 없음, tools/ 못 씀."""
+    d = home_desk
+    got = _call(d, "read_any_play", {"play": d.play}, sid=d.home)
+    assert got["ok"] and got["session"] == d.play and "말투: 존댓말" in got["files"]["play.md"]
+    assert _call(d, "read_any_play", {"play": d.other_play}, sid=d.home)["files"]["play.md"] == "남의 설정\n"
+    new = "# 롤플레이 설정\n\n## 캐릭터\n- 이름: 서하\n- 말투: 반말\n\n길이: 900-1200"
+    args = {"play": d.play, "path": "play.md", "text": new}
+    for said in ("", "1"):  # 확인 말 없음 · 대화에 없는 말
+        got = _call(d, "write_play_file", {**args, "owner_said": said}, sid=d.home)
+        assert got["ok"] is False and "owner_said" in got["error"], said
+    d.e.store.add_event(d.home, None, "user", {"text": "서하 말투를 반말로"})
+    d.e.store.add_event(d.home, None, "user", {"text": "1"})
+    got = _call(d, "write_play_file", {**args, "owner_said": "1"}, sid=d.home)
+    assert got["ok"] and (got["done"], got["commit"]) == ("바꿈", "커밋함"), got
+    assert "말투: 반말" in (d.base / "play.md").read_text()
+    assert _git(d.root, "show", "--name-only", "--format=", "HEAD").splitlines() == [f"plays/{d.play}/play.md"]  # 그 파일만
+    assert _call(d, "write_play_file", {"play": d.other_play, "path": "scenes/시장.md", "text": "새벽 시장", "owner_said": "1"},
+                 sid=d.home)["done"] == "새로 씀"
+    # 거절: 빈 글(지우기) · 없는 번호 · 꼴이 틀린 번호 · 폴더 밖 · 허락 안 된 파일 · 밖을 가리키는 링크
+    (d.root / "plays" / "777").symlink_to(d.root / "tools")
+    (d.base / "scenes" / "밖.md").symlink_to(d.root / "tools" / "rp.py")
+    for play, path, text in ((d.play, "scenes/포장마차.md", " "), (9999, "play.md", "x"), ("x", "play.md", "x"), (-1, "play.md", "x"),
+                             (None, "play.md", "x"), (777, "rp.py", "x"), (777, "play.md", "x"), (d.play, "../x.md", "x"),
+                             (d.play, f"../{d.other_play}/play.md", "x"), (d.play, "scenes/../../../tools/rp.py", "x"),
+                             (d.play, "summary.md", "x"), (d.play, "state.json", "x"), (d.play, "scenes/밖.md", "x")):
+        got = _call(d, "write_play_file", {"play": play, "path": path, "text": text, "owner_said": "1"}, sid=d.home)
+        assert got["ok"] is False, (play, path)
+    assert (d.base / "scenes" / "포장마차.md").exists() and "rp.py" not in json.dumps(_call(d, "read_common", sid=d.home))
+    assert "씬을" in (d.root / "tools" / "rp.py").read_text() and not (d.root / "tools" / "play.md").exists()
+    assert (d.root / "plays" / str(d.other_play) / "play.md").read_text() == "남의 설정\n"
 
 
 def test_hook_refuses_crossed_ops(home_desk):

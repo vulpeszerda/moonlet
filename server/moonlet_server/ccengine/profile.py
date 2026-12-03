@@ -57,7 +57,7 @@ NOVA_CALC = "calc"
 NOVA_STOCK = "stock"
 # 롤플레이 도구(RP_TOOLS, rp_mcp.py — 그 세션 plays/<번호>/ 설정 읽기·고치기)를 여는 노바 대상 — `rp:<세션 번호>`만(LEADER-1210, AR-63 P2)
 NOVA_RP = "rp"
-# 롤플레이 홈 도구(RP_HOME_TOOLS — 공통 파일 읽기·쓰기, 롤플레이 목록)는 대상 정확히 `rp`만(LEADER-1229, UX-375). 세션 도구와 서로 못 싣는다
+# 롤플레이 홈 도구(RP_HOME_TOOLS — 공통 파일 읽기·쓰기, 롤플레이 목록, 모든 plays/<번호>/ 읽기·쓰기 UP-371 B)는 대상 정확히 `rp`만(LEADER-1229, UX-375). 세션 도구와 서로 못 싣는다
 ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")

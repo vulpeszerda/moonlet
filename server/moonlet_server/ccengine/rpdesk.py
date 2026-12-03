@@ -7,7 +7,8 @@
 쓰기(write_file·use_scene)는 owner_said가 이 노바 대화의 집주인 메시지에 실제로 있어야 돈다(tf send와 같은 확인 꼴, LEADER-753·769).
 고친 뒤 `plays/<번호>/`의 그 파일만 커밋한다(되돌리기용). 상황극 대화에는 아무것도 넣지 않는다 — 다음 턴 `rp turn`이 새 설정을 싣는다.
 롤플레이 홈 노바(대상 정확히 `rp`, profile.rp_home_allowed — LEADER-1229·UX-375)는 홈 op(HOME_OPS)만: 레포 공통 파일
-(plays/·tools/·숨은 폴더 밖의 *.md) 읽기·쓰기와 열린 롤플레이 목록. 어느 세션의 plays/<번호>/도 쓰지 못하고, 세션 대화는 홈 op를 못 부른다.
+(plays/·tools/·숨은 폴더 밖의 *.md) 읽기·쓰기, 열린 롤플레이 목록, 레포에 있는 plays/<번호>/ 설정 읽기·쓰기(집주인 결정 UP-371 B —
+세션 write_file과 같은 검사, 지우기·씬 고르기는 없음). tools/는 못 쓴다. 세션 대화는 홈 op를, 홈 대화는 세션 op를 못 부른다.
 """
 
 import asyncio
@@ -247,6 +248,27 @@ def _owner_said(engine, sid: int, args: dict) -> None:
                   "아직 확인하지 않았으면 부르지 말고 먼저 물어라")
 
 
+def any_play(root: Path, play) -> int:
+    """홈 노바의 play 인자 → 번호. 레포에 이미 있는 plays/<번호>/ 폴더만(보관된 것 포함, 새로 만들지 않음, 밖을 가리키는 링크 폴더는 안 됨)."""
+    s = str(play if play is not None else "").strip()
+    if not (s.isdigit() and s.isascii()):
+        raise Bad("play는 롤플레이 번호(list_plays의 session)다")
+    n = int(s)
+    plays = (root / "plays").resolve()
+    base = root / "plays" / str(n)
+    if not base.is_dir() or base.resolve() != plays / str(n) or not _inside(plays, root):
+        raise Bad(f"롤플레이 {n}의 설정 폴더(plays/{n}/)가 없다 — list_plays로 번호를 찾아라")
+    return n
+
+
+def write_play_file(root: Path, args: dict) -> dict:
+    """홈 노바가 롤플레이 하나의 plays/<번호>/ 파일을 쓴다(UP-371 B) — 세션 write_file 검사 그대로, 다만 빈 글(지우기)은 거절."""
+    n = any_play(root, args.get("play"))
+    if not str(args.get("text") or "").strip():
+        raise Bad("빈 글은 쓸 수 없다 — 홈 노바는 설정 파일을 지우지 않는다. 새 글 전체를 줘라")
+    return write_file(n, root, args)
+
+
 def run_home(engine, sid: int, op: str, args: dict) -> dict:
     """홈 op(HOME_OPS) — 대상 정확히 `rp`인 노바 대화만(run이 가른다)."""
     repo_id, root = home_root(engine)
@@ -254,8 +276,10 @@ def run_home(engine, sid: int, op: str, args: dict) -> dict:
         return read_common(root)
     if op == "list_plays":
         return list_plays(engine, repo_id, root)
+    if op == "read_any_play":
+        return read_play(any_play(root, args.get("play")), root)
     _owner_said(engine, sid, args)
-    return write_common(root, args)
+    return write_common(root, args) if op == "write_common" else write_play_file(root, args)
 
 
 def run(engine, sid: int, op: str, args: dict) -> dict:
