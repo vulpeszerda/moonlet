@@ -853,6 +853,11 @@ data class ChatList(
     val hits: Map<String, String> = emptyMap(),
     val refresh: Int? = null,
     val topics: List<String> = emptyList(),
+    /**
+     * 이 목록 전용 노바 대상(예: 롤플레이 홈 `"rp"`, UX-375). 있으면 앱 바 [actions] 아이콘들 앞에 노바 버튼을 그리고,
+     * 누르면 그 대상의 새 노바 대화를 연다([ChatView.nova]와 같은 꼴). 없으면 버튼 없음.
+     */
+    val nova: String? = null,
 )
 
 /**

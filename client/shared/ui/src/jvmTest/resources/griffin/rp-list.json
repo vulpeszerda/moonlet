@@ -1,0 +1,113 @@
+{
+ "v": 1,
+ "title": "롤플레이",
+ "subtitle": null,
+ "sessions": [
+  {
+   "id": 338,
+   "title": "비 오는 포장마차",
+   "state": "done",
+   "filter": "비 오는 포장마차 roleplay grok-4.7",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "chat/rename",
+      "params": {
+       "s": "338"
+      }
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "op": "archive",
+      "args": {},
+      "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+     }
+    }
+   ],
+   "swipe": {
+    "icon": "archive",
+    "label": "보관",
+    "do": {
+     "op": "archive",
+     "args": {}
+    }
+   },
+   "do": {
+    "route": "chat/session",
+    "params": {
+     "s": "338"
+    }
+   }
+  },
+  {
+   "id": 340,
+   "title": "도는 상황극",
+   "state": "running",
+   "filter": "도는 상황극 roleplay grok-4.7",
+   "menu": [
+    {
+     "icon": "edit",
+     "title": "제목 바꾸기",
+     "note": "목록에 보이는 이름을 고쳐요",
+     "do": {
+      "route": "chat/rename",
+      "params": {
+       "s": "340"
+      }
+     }
+    },
+    {
+     "icon": "archive",
+     "title": "보관하기",
+     "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
+     "do": {
+      "op": "archive",
+      "args": {},
+      "confirm": "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
+     }
+    }
+   ],
+   "swipe": null,
+   "do": {
+    "route": "chat/session",
+    "params": {
+     "s": "340"
+    }
+   }
+  }
+ ],
+ "empty": null,
+ "actions": [
+  {
+   "icon": "archive",
+   "label": "보관함",
+   "do": {
+    "route": "chat/archive",
+    "params": {
+     "list": "roleplay"
+    }
+   }
+  }
+ ],
+ "fab": {
+  "label": "새 롤플레이",
+  "icon": "add",
+  "do": {
+   "route": "chat/new",
+   "params": {
+    "list": "roleplay"
+   }
+  }
+ },
+ "nova": "rp",
+ "topics": [
+  "chat:list:roleplay"
+ ]
+}

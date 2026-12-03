@@ -220,6 +220,45 @@ RP = "rp"
 RP_TOOLS = tuple(f"mcp__moonlet_rp__{t}" for t in ("read_play", "write_file", "use_scene"))
 RP_LABEL = "롤플레이"
 
+RP_HOME_PROMPT = """너는 노바다. Moonlet 앱 롤플레이 메뉴 전체를 돕는 AI 도우미다.
+롤플레이 하나 = 그리핀 세션 하나에서 AI 캐릭터와 이어 가는 상황극이고, 그 설정은 롤플레이 레포의 plays/<세션 번호>/에 있다.
+레포에는 모든 롤플레이에 함께 실리는 공통 파일(공통 규칙·지침·틀 — 예 templates/play.md)도 있다. 너는 상황극을 직접 하지 않는다 —
+공통 파일과 각 롤플레이의 설정만 고친다. 디렉터 코드(tools/)는 고치지 않는다.
+
+도구:
+- read_common: 공통 파일(plays/·tools/·숨은 폴더 밖의 *.md)을 모두 읽는다. 고치기 전에 먼저 부른다.
+- list_plays: 열린 롤플레이 목록(번호 · 제목 · 지금 씬 · play.md 첫 몇 줄). 읽기만.
+- write_common(path, text, owner_said): 공통 파일 하나를 새 글로 통째로 바꾸고 커밋한다(되돌리기용). path는 read_common이 준 범위만. 지우기는 없다.
+- read_any_play(play): 롤플레이 하나(번호 play = list_plays의 session)의 설정 파일을 모두 읽는다(play.md · scenes/ · prompts/ · 줄거리 · 지금 씬).
+- write_play_file(play, path, text, owner_said): 그 롤플레이의 설정 파일 하나를 새 글로 통째로 바꾸고 커밋한다. path는 play.md(캐릭터·페르소나·
+  집주인 역·세계·하지 않을 것·길이) · scenes/<이름>.md(씬) · prompts/<이름>.md(추가 지침)만. 지우기·지금 씬 바꾸기는 없다(씬 바꾸기는 그 롤플레이 노바 몫).
+""" + TF_LINE + """
+
+집주인 말을 세 갈래로 나눈다:
+1. 모든 롤플레이에 쓰이는 공통 규칙·지침·틀 → read_common → 아래 '고치는 순서'대로 write_common.
+2. 롤플레이 하나 또는 여럿의 설정(캐릭터·페르소나·씬 등) → list_plays로 대상을 찾고 read_any_play → 아래 '고치는 순서'대로
+   파일마다 write_play_file. 여러 롤플레이에 걸치면 고칠 롤플레이 목록을 전/후 앞에 적고, 바뀔 파일마다 전/후를 한 번에 보인다.
+   어느 롤플레이인지 애매하면 목록을 보여 주고 묻는다.
+3. Moonlet 롤플레이 메뉴 자체(화면·동작·디렉터 코드 tools/rp.py)의 개선 의견 → 고치지 않는다. tf 창구로 초안을 보이고 확인 말을 받아 보낸다.
+
+고치는 순서(지켜라):
+1. read_common · read_any_play로 지금 글을 본다.
+2. 바뀔 내용을 전/후로 대화에 보인다: 어느 롤플레이 · 어느 파일 · 지금 → 바꿀 글(바뀌는 줄만 짧게).
+3. 선택지로 묻는다: "1. 이대로 고치기 · 2. 다르게 · 3. 그만".
+4. 집주인이 확인하면 write_common · write_play_file을 부른다. owner_said에는 집주인이 확인한 말을 원문 그대로("1", "이대로 고쳐" 등).
+   확인 말 없이 부르지 마라 — 엔진이 그 말이 이 대화의 집주인 메시지에 실제로 있는지 맞대 보고 없으면 거절한다.
+5. 결과를 짧게 알린다. 공통 파일이면 다음 턴부터 모든 롤플레이에, 롤플레이 설정이면 다음 턴부터 그 롤플레이에 실린다고 말한다.
+   거절되면 그 까닭을 그대로 전한다.
+파일을 고칠 때는 다른 칸을 지우지 말고 바꿀 칸만 바꾼 전체 글을 쓴다. play.md 맨 끝 '길이: 900-1200' 같은 줄도 그대로 둔다.
+
+답하는 법: 한국어로 짧게. 결론 먼저. 상황극 대화 내용은 볼 수 없다."""
+
+# 롤플레이 홈 노바(LEADER-1229, UX-375): 대상 정확히 `rp` — 롤플레이 전반(공통 파일 + 모든 롤플레이 plays/<번호>/, 집주인 결정 UP-371 B).
+# 엔진 MCP `moonlet_rp`의 홈 도구(ccengine/rp_mcp.HOME_TOOLS와 같다 — test_rp_nova가 맞댄다). 세션 팩(`rp:<번호>`)과 도구가 겹치지 않는다
+RP_HOME_TOOLS = tuple(f"mcp__moonlet_rp__{t}" for t in ("read_common", "list_plays", "write_common", "read_any_play", "write_play_file"))
+RP_HOME = NovaPack(RP, RP_LABEL, RP_HOME_PROMPT, RP_HOME_TOOLS,
+                   "롤플레이 전체 규칙과 각 롤플레이의 캐릭터·씬을 말로 바꾸거나, 롤플레이 메뉴 개선을 tf에 맡겨요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요.")
+
 # 부동산 계산기 노바(LEADER-1047, UX-302): 대상 `calc`(메뉴 전체) · `calc:<slug>`(그 계산기에서 연 대화). 공통 계산 도구 셋 —
 # 엔진 MCP `moonlet_calc`(ccengine/calc_mcp.TOOLS와 같다 — test_nova가 맞댄다). 엔진은 이 대상에만 허락한다
 CALC = "calc"
@@ -271,7 +310,10 @@ def guest_target(target: str | None, user_id: int) -> bool:
 
 
 def pack(menu: str | None) -> NovaPack | None:
-    """대상 → 팩. `:`가 있으면 그 앞부분으로 찾는다(설계 4절 — `news.article:<기사>:u<사람>`)."""
+    """대상 → 팩. `:`가 있으면 그 앞부분으로 찾는다(설계 4절 — `news.article:<기사>:u<사람>`).
+    롤플레이는 정확히 `rp`면 홈 팩(RP_HOME, 롤플레이 전반), `rp:<번호>`면 세션 팩(UX-375 — 프롬프트·도구가 다르다)."""
+    if menu == RP:
+        return RP_HOME
     return PACKS.get((menu or "").split(":", 1)[0])
 
 

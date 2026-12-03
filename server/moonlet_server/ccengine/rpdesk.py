@@ -6,19 +6,23 @@
   ③ 그 레포 `plays/<번호>/` 안의 설정 파일(play.md · scenes/ · prompts/)만 읽고 고친다. 다른 plays·레포 밖은 닿지 않는다.
 쓰기(write_file·use_scene)는 owner_said가 이 노바 대화의 집주인 메시지에 실제로 있어야 돈다(tf send와 같은 확인 꼴, LEADER-753·769).
 고친 뒤 `plays/<번호>/`의 그 파일만 커밋한다(되돌리기용). 상황극 대화에는 아무것도 넣지 않는다 — 다음 턴 `rp turn`이 새 설정을 싣는다.
+롤플레이 홈 노바(대상 정확히 `rp`, profile.rp_home_allowed — LEADER-1229·UX-375)는 홈 op(HOME_OPS)만: 레포 공통 파일
+(plays/·tools/·숨은 폴더 밖의 *.md) 읽기·쓰기, 열린 롤플레이 목록, 레포에 있는 plays/<번호>/ 설정 읽기·쓰기(집주인 결정 UP-371 B —
+세션 write_file과 같은 검사, 지우기·씬 고르기는 없음). tools/는 못 쓴다. 세션 대화는 홈 op를, 홈 대화는 세션 op를 못 부른다.
 """
 
 import asyncio
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from . import profile
+from . import menus, profile
 from .newsconf import said_recently
-from .rp_mcp import OPS
+from .rp_mcp import HOME_OPS, OPS
 from .workspace import _git_sync
 
 NOVA_KEY = "ikran.nova"  # 레포 git config — 이 값이 RP면 그 레포 세션에 노바 롤플레이 팩이 붙는다(서버 cc_view와 같은 키)
@@ -155,22 +159,145 @@ def use_scene(n: int, root: Path, args: dict) -> dict:
     return {"ok": True, "scene": name, "message": r.stdout.strip()}
 
 
+# ── 롤플레이 홈 노바(대상 정확히 `rp`, LEADER-1229·UX-375): 레포 공통 파일 읽기·쓰기, 롤플레이 목록 ──
+COMMON_OUT = ("plays", "tools")  # 레포 뿌리 바로 아래의 이 폴더는 공통 파일이 아니다(세션 설정·디렉터 코드)
+COMMON_FILES = 60  # read_common이 주는 파일 수 상한
+HEAD_LINES = 6  # list_plays가 보이는 play.md 첫 줄 수
+
+
+def home_root(engine) -> tuple[int, Path]:
+    """롤플레이 레포(git config `ikran.nova = rp`)의 첫 줄 — 서버 roleplay.repo_of와 같은 줄(엔진 /v1/repos?menu=roleplay). 번호를 박지 않는다."""
+    rows = menus.filter_repos(engine.store.repos(), menus.ROLEPLAY)
+    if not rows or not rows[0].get("path"):
+        raise Bad("롤플레이 레포가 세션 엔진에 없다 — 집주인에게 알려라")
+    return int(rows[0]["id"]), Path(rows[0]["path"]).resolve()
+
+
+def _common_parts(parts: tuple[str, ...]) -> bool:
+    """레포 뿌리에서 본 경로 조각이 공통 파일 꼴인가: *.md · plays/·tools/ 밖 · 숨은 폴더·파일 아님 · 조각마다 이름 꼴(NAME)."""
+    if not parts or parts[0] in COMMON_OUT or not parts[-1].endswith(".md") or len(parts[-1]) <= 3:
+        return False
+    names = (*parts[:-1], parts[-1][:-3])
+    return all(p and not p.startswith(".") and NAME.fullmatch(p) for p in names)
+
+
+def common_of(root: Path, rel: str) -> tuple[str, Path]:
+    """path 글 → (레포 기준 경로, 파일). 공통 파일 꼴이 아니거나, 링크 등으로 풀면 레포 밖·plays/·tools/·숨은 곳을 가리키면 Bad."""
+    rel = str(rel or "").strip()
+    parts = tuple(rel.split("/"))
+    if not _common_parts(parts):
+        raise Bad("path는 plays/·tools/·숨은 폴더 밖의 *.md만 된다(예 templates/play.md) — read_common이 준 경로를 써라")
+    f = (root / rel).resolve()
+    if not _inside(f, root) or f == root or not _common_parts(f.relative_to(root).parts):
+        raise Bad("그 경로는 공통 파일 밖을 가리킨다 — 고칠 수 없다")
+    return rel, f
+
+
+def read_common(root: Path) -> dict:
+    files: dict[str, str] = {}
+    for d, dirs, names in os.walk(root):  # 링크 폴더는 따라가지 않는다(followlinks 기본 False)
+        here = Path(d).relative_to(root).parts
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and not (not here and x in COMMON_OUT))
+        for name in sorted(names):
+            rel = "/".join((*here, name))
+            try:
+                _, f = common_of(root, rel)
+            except Bad:
+                continue
+            if len(files) < COMMON_FILES:
+                files[rel] = _read(f)[:TEXT_CAP]
+    out = {"ok": True, "paths": list(files), "files": files}
+    if not files:
+        out["note"] = "공통 파일이 아직 없다 — write_common으로 새로 만들 수 있다(예 rules.md)"
+    return out
+
+
+def list_plays(engine, repo_id: int, root: Path) -> dict:
+    plays = []
+    for s in engine.store.sessions("open", 100, repo_id=repo_id, scope=profile.GRIFFIN):
+        base = root / "plays" / str(s["id"])
+        head = [x for x in _read(base / "play.md").splitlines() if x.strip()][:HEAD_LINES]
+        plays.append({"session": s["id"], "title": s.get("title") or "", "scene": _state(base).get("scene") or "",
+                      "play_head": "\n".join(head), "nova_target": f"{RP}:{s['id']}"})
+    return {"ok": True, "plays": plays}
+
+
+def write_common(root: Path, args: dict) -> dict:
+    rel, f = common_of(root, args.get("path"))
+    text = str(args.get("text") if args.get("text") is not None else "")
+    if len(text) > TEXT_CAP:
+        raise Bad(f"글이 너무 길다({len(text):,}자 — {TEXT_CAP:,}자까지)")
+    if not text.strip():
+        raise Bad("빈 글은 쓸 수 없다 — 공통 파일은 지우지 않는다. 새 글 전체를 줘라")
+    before = _read(f)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f".{f.name}.tmp")
+    tmp.write_text(text.strip() + "\n", encoding="utf-8")
+    tmp.replace(f)
+    done = "새로 씀" if not before else "바꿈"
+    return {"ok": True, "path": rel, "done": done, "commit": commit(root, rel, f"rp-nova: 공통 {rel} {done}"),
+            "message": "고쳤다. 다음 턴부터 모든 롤플레이에 실린다. 무엇이 어떻게 바뀌었는지 집주인에게 짧게 알려라."}
+
+
+def _owner_said(engine, sid: int, args: dict) -> None:
+    said = " ".join(str(args.get("owner_said") or "").split())[:500]
+    if not said:
+        raise Bad("owner_said(집주인이 이 대화에서 확인한 말, 원문 그대로)를 줘라 — 바뀔 내용을 전/후로 보이고 먼저 물어라")
+    if not said_recently(engine.store, sid, said, recent=None):
+        raise Bad("owner_said가 이 대화의 집주인 메시지에 없다 — 집주인이 실제로 쓴 말을 원문 그대로 넣어라. "
+                  "아직 확인하지 않았으면 부르지 말고 먼저 물어라")
+
+
+def any_play(root: Path, play) -> int:
+    """홈 노바의 play 인자 → 번호. 레포에 이미 있는 plays/<번호>/ 폴더만(보관된 것 포함, 새로 만들지 않음, 밖을 가리키는 링크 폴더는 안 됨)."""
+    s = str(play if play is not None else "").strip()
+    if not (s.isdigit() and s.isascii()):
+        raise Bad("play는 롤플레이 번호(list_plays의 session)다")
+    n = int(s)
+    plays = (root / "plays").resolve()
+    base = root / "plays" / str(n)
+    if not base.is_dir() or base.resolve() != plays / str(n) or not _inside(plays, root):
+        raise Bad(f"롤플레이 {n}의 설정 폴더(plays/{n}/)가 없다 — list_plays로 번호를 찾아라")
+    return n
+
+
+def write_play_file(root: Path, args: dict) -> dict:
+    """홈 노바가 롤플레이 하나의 plays/<번호>/ 파일을 쓴다(UP-371 B) — 세션 write_file 검사 그대로, 다만 빈 글(지우기)은 거절."""
+    n = any_play(root, args.get("play"))
+    if not str(args.get("text") or "").strip():
+        raise Bad("빈 글은 쓸 수 없다 — 홈 노바는 설정 파일을 지우지 않는다. 새 글 전체를 줘라")
+    return write_file(n, root, args)
+
+
+def run_home(engine, sid: int, op: str, args: dict) -> dict:
+    """홈 op(HOME_OPS) — 대상 정확히 `rp`인 노바 대화만(run이 가른다)."""
+    repo_id, root = home_root(engine)
+    if op == "read_common":
+        return read_common(root)
+    if op == "list_plays":
+        return list_plays(engine, repo_id, root)
+    if op == "read_any_play":
+        return read_play(any_play(root, args.get("play")), root)
+    _owner_said(engine, sid, args)
+    return write_common(root, args) if op == "write_common" else write_play_file(root, args)
+
+
 def run(engine, sid: int, op: str, args: dict) -> dict:
     s = engine.store.session(sid)
-    if not s or not profile.rp_allowed(s["scope"], s["scope_target"]):
+    scope, target = (s or {}).get("scope"), (s or {}).get("scope_target")
+    home = bool(s) and profile.rp_home_allowed(scope, target)
+    if not s or not (home or profile.rp_allowed(scope, target)):
         return {"ok": False, "error": "이 대화는 롤플레이 설정을 볼 수 없다"}
-    if op not in OPS:
-        return {"ok": False, "error": f"op는 {'·'.join(OPS)}다"}
+    ops = HOME_OPS if home else OPS  # 홈 대화는 홈 op만, 세션 대화는 세션 op만 — 엇갈려 부르면 거절
+    if op not in ops:
+        return {"ok": False, "error": f"이 대화의 op는 {'·'.join(ops)}다"}
     try:
-        n, root = play_of(engine, s["scope_target"])
+        if home:
+            return run_home(engine, sid, op, args)
+        n, root = play_of(engine, target)
         if op == "read_play":
             return read_play(n, root)
-        said = " ".join(str(args.get("owner_said") or "").split())[:500]
-        if not said:
-            raise Bad("owner_said(집주인이 이 대화에서 확인한 말, 원문 그대로)를 줘라 — 바뀔 내용을 전/후로 보이고 먼저 물어라")
-        if not said_recently(engine.store, sid, said, recent=None):
-            raise Bad("owner_said가 이 대화의 집주인 메시지에 없다 — 집주인이 실제로 쓴 말을 원문 그대로 넣어라. "
-                      "아직 확인하지 않았으면 부르지 말고 먼저 물어라")
+        _owner_said(engine, sid, args)
         return write_file(n, root, args) if op == "write_file" else use_scene(n, root, args)
     except Bad as e:
         return {"ok": False, "error": str(e)}

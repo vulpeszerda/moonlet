@@ -203,6 +203,52 @@ class NovaTest {
         }
     }
 
+    /**
+     * 롤플레이 홈(UX-375, LEADER-1229): 서버 목록 데이터가 `nova`(노바 대상 `rp`)를 주면 앱 바 오른쪽이 `[노바][보관함]` — 노바는 서버 actions 앞,
+     * 누르면 롤플레이 전반 노바 새 대화. `nova`가 없는 목록(옛 서버·그리핀 레포 세션 목록)은 지금처럼 `[보관함]`만. 데이터는 서버 응답 그대로
+     * (resources/griffin/rp-list.json — 서버 test_rp_nova.test_roleplay_list_fixture_for_the_app이 쓴다).
+     */
+    @Test
+    fun roleplayHomeBarHasNovaLeftOfArchiveOnlyWhenServerGivesTarget() {
+        val rp = json.decodeFromString(ChatList.serializer(), res("rp-list.json"))
+        assertEquals("rp", rp.nova)
+        assertEquals(listOf("archive"), rp.actions.map { it.icon })
+        for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            val dark = if (mode == ThemeMode.DARK) ".dark" else ""
+            for ((list, name) in listOf(rp to "rp-home", rp.copy(nova = null) to "rp-home-plain")) {
+                val opened = mutableListOf<Pair<String, Map<String, String>>>()
+                val state = ChatListState(Repo(list = list), mapOf("list" to "roleplay"), CoroutineScope(Dispatchers.Unconfined))
+                    .also { runBlocking { it.load() } }
+                val bar = TopBarState()
+                Scene(PHONE_H, mode) {
+                    Column {
+                        MoonletTopBar(bar)
+                        CompositionLocalProvider(LocalTopBar provides bar) {
+                            ChatListScreen(state, emptyFlow(), remember { LazyListState() }, title = null, onBack = {},
+                                onOpen = { r, p -> opened += r to p }, live = false)
+                        }
+                    }
+                }.use { s ->
+                    s.save("$name$dark")
+                    val b = s.bitmap()
+                    val purple = { c: Color -> near(c, Color(0xFF6842FF), 0.2f) }
+                    assertTrue(barSlot(b, 0).none(purple), "$mode $name: 맨 오른쪽은 [보관함] 그대로")
+                    if (list.nova != null) {
+                        assertTrue(barSlot(b, 1).any(purple), "$mode: [보관함] 바로 왼쪽 칸에 노바 문양")
+                        s.tap(W - 4 - 48 - 24f, BAR / 2f)
+                        assertEquals(listOf("chat/new" to mapOf("scope" to "nova", "target" to "rp")), opened, "$mode: 롤플레이 전반 노바 새 대화")
+                    } else {
+                        assertTrue(barSlot(b, 1).none(purple), "$mode: nova 없으면 노바 버튼 없음")
+                    }
+                    opened.clear()
+                    s.tap(W - 4 - 24f, BAR / 2f) // 맨 오른쪽 칸 = [보관함]
+                    val (route, params) = opened.single()
+                    assertTrue(route.endsWith("archive") && params["list"] == "roleplay", "$mode $name: [보관함]은 그대로 롤플레이 보관함($route $params)")
+                }
+            }
+        }
+    }
+
     @Test
     fun logoEndsKeepThreeToOneOnAppBarBackgrounds() {
         // 앱 바 바탕: 맨 위(화면 바탕 bg) · 스크롤됨(92% surface가 bg 위에) — 라이트·다크

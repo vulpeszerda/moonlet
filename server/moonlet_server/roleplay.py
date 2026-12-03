@@ -28,6 +28,7 @@ BACKEND = "grok"  # 롤플레이 에이전트(UP-366 — 기본 grok-4.7 · 기�
 ICON = "theater_comedy"
 EMPTY = "아직 롤플레이가 없어요\n[새 롤플레이]로 상황을 정해 시작해요"  # 빈 안내 부품은 글 한 칸 — 제목·글을 두 줄로
 ARCHIVE_INTRO = "보관한 롤플레이의 대화는 그대로 남아 있어요. 열어서 보거나 [다시 시작]으로 이어 가요."
+NOVA = "rp"  # 롤플레이 홈 노바 대상(nova_packs.RP_HOME, UX-375) — 세션 노바 `rp:<번호>`와 다른 팩
 GREETING = {"title": "어떤 이야기를 해 볼까요?", "icon": ICON, "note": "누가, 어디서, 무엇을 하는지 적어 보내요"}
 
 
@@ -84,6 +85,7 @@ def sessions(ctx: UiContext, target: str | None = None, archive: bool = False, q
         "empty": None if rows else {"title": EMPTY, "icon": ICON},
         "actions": [{"icon": "archive", "label": "보관함", "do": view.go(view.ARCHIVE_ROUTE, **PARAMS)}],
         "fab": {"label": "새 롤플레이", "icon": "add", "do": view.go(view.NEW_ROUTE, **PARAMS)},
+        "nova": NOVA,  # 앱 바 [노바][보관함] — 롤플레이 전반 노바(UX-375). 보관함·엔진 꺼짐 화면엔 없다. 옛 앱은 모르는 칸이라 무시
         **found,
     }
 

@@ -29,6 +29,7 @@ from .news_mcp import TOOLS as NEWS_TOOLS
 from .nova_mcp import SERVER_NAME as NOVA_SERVER
 from .nova_mcp import TOOLS as NOVA_TOOLS
 from .rp_mcp import SERVER_NAME as RP_SERVER
+from .rp_mcp import HOME_TOOLS as RP_HOME_TOOLS
 from .rp_mcp import TOOLS as RP_TOOLS
 from .stock_mcp import SERVER_NAME as STOCK_SERVER
 from .stock_mcp import TOOLS as STOCK_TOOLS
@@ -56,7 +57,8 @@ NOVA_CALC = "calc"
 NOVA_STOCK = "stock"
 # 롤플레이 도구(RP_TOOLS, rp_mcp.py — 그 세션 plays/<번호>/ 설정 읽기·고치기)를 여는 노바 대상 — `rp:<세션 번호>`만(LEADER-1210, AR-63 P2)
 NOVA_RP = "rp"
-ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
+# 롤플레이 홈 도구(RP_HOME_TOOLS — 공통 파일 읽기·쓰기, 롤플레이 목록, 모든 plays/<번호>/ 읽기·쓰기 UP-371 B)는 대상 정확히 `rp`만(LEADER-1229, UX-375). 세션 도구와 서로 못 싣는다
+ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
@@ -112,6 +114,8 @@ class AgentProfile:
             out += STOCK_TOOLS
         if rp_allowed(scope, target):
             out += RP_TOOLS
+        if rp_home_allowed(scope, target):
+            out += RP_HOME_TOOLS
         return out
 
     def servers(self) -> tuple[str, ...]:
@@ -184,6 +188,12 @@ def rp_allowed(scope: str | None, target: str | None) -> bool:
     t = target or ""
     n = t.removeprefix(f"{NOVA_RP}:")
     return scope == NOVA and t.startswith(f"{NOVA_RP}:") and n.isdigit() and n.isascii()
+
+
+def rp_home_allowed(scope: str | None, target: str | None) -> bool:
+    """롤플레이 홈 도구(`/v1/hook/rp`의 HOME_OPS)를 쓸 수 있는 세션: 노바 롤플레이 홈 대상(정확히 `rp`)만(LEADER-1229, UX-375).
+    세션 대상(`rp:<번호>`)·그리핀 세션은 안 된다 — rp_allowed와 서로의 대상을 받지 않는다."""
+    return scope == NOVA and (target or "") == NOVA_RP
 
 
 def of(scope: str | None) -> AgentProfile:
