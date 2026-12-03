@@ -111,6 +111,10 @@ def main() -> int:
             emit({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": ch}}})
             time.sleep(0.3)
     answer = f"grok 답: {prompt.splitlines()[-1][:40]}"
+    if "#meta" in prompt:  # 롤플레이 답에 영어 점검 메모가 섞인 꼴(LEADER-1234, 세션 345 턴 20)
+        draft = "*서하는 창가에 서서 비를 오래 바라보았다.* " * 12
+        answer = (f"{draft}\n\nWait I used banned words. Let me check the list again.\n\nFull text:\n\n"
+                  f"{draft}마지막 판.\n\nThat's about 900 chars. Good enough.")
     emit(text(answer))
     emit(result(answer))
     if "#linger" in prompt:  # 답 뒤 백그라운드 명령이 남아 프로세스가 안 끝나는 경우(AR-35 4.7)
