@@ -237,6 +237,11 @@ class EngineClient:
         """마지막 답 [다시 받기](LEADER-641) → {ok, fork}"""
         return self._req("POST", f"/v1/sessions/{sid}/regenerate")
 
+    def edit(self, sid: int, seq: int, text: str, files: list[str] | None = None, ooc: str = "", cid: str = "") -> dict:
+        """내 말 [✎ 수정](LEADER-1228): 그 말(seq)부터 뒤 대화를 지우고 고친 말로 새로 잇는다 → {ok, fork}"""
+        body = {"seq": seq, "text": text, "files": files or [], "ooc": ooc, **({"cid": cid} if cid else {})}
+        return self._req("POST", f"/v1/sessions/{sid}/edit", body)
+
     def stop_job(self, sid: int, job_id: str) -> dict:
         """답 뒤 남은 백그라운드 작업 하나만 멈춘다(AR-35). 엔진은 기다리지 않고 돌려준다 → {ok, label}"""
         return self._req("POST", f"/v1/sessions/{sid}/jobs/{quote(job_id, safe='')}/stop")

@@ -10,7 +10,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.stellaforge.moonlet.core.chat.ChatBackend
+import com.stellaforge.moonlet.core.chat.ChatFile
 import com.stellaforge.moonlet.core.chat.ChatFileRef
+import com.stellaforge.moonlet.core.chat.toArgs
 import com.stellaforge.moonlet.core.chat.ChatMessage
 import com.stellaforge.moonlet.core.chat.ChatItem
 import com.stellaforge.moonlet.core.chat.ComposerSpec
@@ -65,6 +67,15 @@ internal const val PENDING_PREFIX = "#sending:"
 internal data class ScrollSpot(val anchor: String, val offset: Int, val end: String? = null)
 
 private fun ChatLocal.spot(): ScrollSpot? = anchor?.let { ScrollSpot(it, offset, end) }
+
+/** 입력창에 쓰던 것(글·지시·지시 칸 열림·첨부) — [✎ 수정] 동안 따로 둔다. */
+internal data class Draft(val text: TextFieldValue, val ooc: TextFieldValue, val oocOpen: Boolean, val files: List<ComposerFile>)
+
+/** 고치는 내 말(LEADER-1228): 서버 이벤트 번호 [seq] · 대화 줄 [key](테두리·흐림 기준) · 수정 전에 쓰던 것 [saved]. */
+internal data class EditTarget(val seq: Int, val key: String, val saved: Draft)
+
+/** 이미 보낸 첨부의 형식(되살린 첨부 칩 아이콘·보낼 때 이름표). 사진이면 image/<확장자>. */
+private fun ChatFile.mime(): String = if (image) "image/${kind.lowercase()}" else "application/octet-stream"
 
 /**
  * 보내기를 누른 내 말(LEADER-724 1). [accepted]는 서버가 받아들인 때의 받기 번호 — 그 뒤에 시작한 받기가 끝나면 서버의 내 말 줄(또는 대기 말풍선)이
@@ -617,6 +628,7 @@ internal class ChatSession(
      */
     fun send() {
         if (sending) return
+        editing?.let { return sendEdit(it) }
         val body = text.text
         val note = ooc.text.trim()
         if (body.isBlank() && files.isEmpty() && note.isEmpty()) return
@@ -706,6 +718,97 @@ internal class ChatSession(
         val last = v?.items?.lastOrNull { it.type == "user" && !it.text.isNullOrBlank() }?.text ?: return false
         text = TextFieldValue(last, TextRange(last.length))
         return true
+    }
+
+    /** 내 말풍선을 눌러 [✎ 수정]이 뜬 줄 key(UX-374 안 C — 한 번에 하나). 같은 말풍선을 다시 누르거나 다른 곳을 누르면 null. */
+    var picked by mutableStateOf<String?>(null)
+
+    /** 내 말풍선(또는 OOC 지시 블록)을 한 번 눌렀다 — [✎ 수정]을 띄우거나 닫는다. 수정이 안 되는 세션이면 아무 일 없음. */
+    fun pick(key: String) {
+        if (view?.edit != true) return
+        picks++
+        picked = if (picked == key) null else key
+    }
+
+    /** [pick]을 부른 횟수 — 목록의 "다른 곳 누름"이 같은 누름에서 말풍선이 이미 처리했는지 본다(글 고르기 칸이 누름을 소비해 소비 여부로는 못 가른다). */
+    internal var picks = 0
+        private set
+
+    /** 고치는 중인 내 말(LEADER-1228) — 보내면 그 말부터 아래 대화를 지우고 고친 말로 잇는다. null이면 보통 보내기. */
+    var editing by mutableStateOf<EditTarget?>(null)
+        private set
+
+    /** 답을 만드는 중(도는 턴·대기 글) — [✎ 수정]은 흐리고 안 눌린다([다시 받기]와 같다, 서버도 거절). [중지] 뒤엔 풀린다. */
+    val editBlocked: Boolean
+        get() = view?.let { it.stoppable || it.live != null || !it.waiting?.items.isNullOrEmpty() } ?: true
+
+    /**
+     * [✎ 수정](LEADER-1228·UX-374): 새 창 없이 아래 입력창에 그 말의 원문을 그대로 채운다 — 대사는 대사 칸, OOC 지시는 지시 칸(열림),
+     * 첨부는 첨부로(세션에 이미 올린 파일 id). 쓰던 글·지시·첨부는 따로 두었다가 그만두거나 보낸 뒤 되돌린다([cancelEdit]·[send]).
+     * 다른 말을 또 고르면 대상만 바꾼다(처음 두었던 쓰던 글은 그대로).
+     */
+    fun startEdit(item: ChatItem) {
+        val seq = item.key.removePrefix("ev:").toIntOrNull() ?: return
+        picked = null
+        if (editBlocked) return
+        val taken = attachments.take()
+        val saved = editing?.saved ?: Draft(text, ooc, oocOpen, taken)
+        val body = item.src ?: item.text.orEmpty()
+        text = TextFieldValue(body, TextRange(body.length))
+        val note = item.ooc.orEmpty()
+        ooc = TextFieldValue(note, TextRange(note.length))
+        oocOpen = note.isNotEmpty()
+        attachments.restore(item.files.mapNotNull { f -> f.id?.let { ComposerFile("sent:$it", f.name, f.mime(), fileId = it) } })
+        editing = EditTarget(seq, item.key, saved)
+        focusAsks++
+    }
+
+    /** 수정 그만두기(띠의 ✕, 데스크톱 Esc). 대화는 그대로, 입력창은 쓰던 글로. */
+    fun cancelEdit() {
+        val e = editing ?: return
+        editing = null
+        attachments.take()
+        putBack(e.saved)
+    }
+
+    private fun putBack(d: Draft) {
+        text = d.text
+        ooc = d.ooc
+        oocOpen = d.oocOpen
+        attachments.restore(d.files)
+    }
+
+    /** 고친 말 보내기(확인 창 없이 바로): 서버가 그 말부터 아래 대화를 지우고 고친 말로 잇는다. 실패하면 고치던 그대로 입력창에 남긴다. */
+    private fun sendEdit(e: EditTarget) {
+        val body = text.text
+        val note = ooc.text.trim()
+        if (body.isBlank() && files.isEmpty() && note.isEmpty()) return
+        if (files.any { it.uploading }) return
+        val sent = attachments.take()
+        val typed = Draft(text, ooc, oocOpen, sent)
+        val cid = PENDING_PREFIX + Random.nextLong().toULong().toString(36)
+        val message = ChatMessage(cid, body, sent.mapNotNull { f -> f.fileId?.let { ChatFileRef(it, f.name, f.mime) } }, ooc = note)
+        val args = JsonObject(message.toArgs() + ("seq" to JsonPrimitive(e.seq)))
+        editing = null
+        putBack(e.saved)
+        sending = true
+        work.launch {
+            try {
+                repo.op(sid, "edit", args)
+                load()
+            } catch (x: CancellationException) {
+                throw x
+            } catch (x: ApiException) {
+                onError(x)
+                _events.send(ChatSessionEvent.Toast(x.message))
+                // 고친 글을 잃지 않게 수정 중으로 되돌린다(쓰던 글은 다시 따로 둔다)
+                val now = Draft(text, ooc, oocOpen, attachments.take())
+                putBack(typed)
+                editing = e.copy(saved = now)
+            } finally {
+                sending = false
+            }
+        }
     }
 
     /** 보내지 못한 말풍선의 [다시 보내기]. */

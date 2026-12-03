@@ -68,7 +68,14 @@ data class DocBlock(
 data class TextLink(val text: String = "", val url: String = "")
 
 @Serializable
-data class ChatFile(val name: String = "", val kind: String = "", val image: Boolean = false, val url: String? = null)
+data class ChatFile(
+    val name: String = "",
+    val kind: String = "",
+    val image: Boolean = false,
+    val url: String? = null,
+    /** 내 말 첨부: 세션에 이미 올린 파일 id — [✎ 수정](LEADER-1228)이 그 파일을 다시 붙여 보낸다. 옛 서버는 null. */
+    val id: String? = null,
+)
 
 @Serializable
 data class ToolLine(val text: String = "", val tone: String = "muted", val url: String? = null)
@@ -123,6 +130,8 @@ data class ChatItem(
     val cid: String? = null,
     /** 내 말 줄: 롤플레이 OOC 지시(UX-371) — 대사([text])와 따로 보낸 다음 장면 지시. 대사 말풍선 위 점선 블록으로 그린다. 없으면 null. */
     val ooc: String? = null,
+    /** 내 말 줄: 링크를 칩으로 빼기 전 원문(다를 때만). [✎ 수정](LEADER-1228)이 입력창에 그대로 채운다. 없으면 [text]. */
+    val src: String? = null,
     /** 줄 내용의 지문(SDUI와 같은 방식, AR-41). 다시 물을 때 [ChatView.have]로 보내면 같은 줄은 [same]으로 온다(LEADER-880). 옛 서버는 null. */
     val h: String? = null,
 )
@@ -687,6 +696,8 @@ data class ChatView(
     val reconnecting: String? = null,
     val stoppable: Boolean = false,
     val chips: List<Chip> = emptyList(),
+    /** 내 말풍선을 누르면 [✎ 수정](LEADER-1228·UX-374 안 C)이 뜨는 세션(그리핀·되감는 에이전트·열린 세션). 옛 서버는 false. */
+    val edit: Boolean = false,
     val more: Boolean = false,
     val pages: Int = 1,
     /** 받은 마지막 이벤트 번호. 다음에 since로 물으면 서버가 바뀐 줄만 준다(DV-782). 옛 서버는 0. */

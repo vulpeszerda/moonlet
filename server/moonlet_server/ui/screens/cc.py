@@ -2878,6 +2878,22 @@ def regenerate(ctx: UiContext):
     return None  # 같은 화면을 다시 그린다 — 옛 답이 빠지고 '생각 중'
 
 
+@ui_action("admin.cc/session", "edit")
+def edit(ctx: UiContext):
+    """내 말 [✎ 수정](LEADER-1228·UX-374, 네이티브 앱만): 고른 내 말(seq)부터 뒤 대화를 지우고 고친 글로 새로 잇는다.
+    그리핀 세션만 — 엔진이 그 밖 소속·답 만드는 중을 거절한다."""
+    _owner_only(ctx)
+    try:
+        seq = int(ctx.arg("seq"))
+    except (TypeError, ValueError):
+        raise UiError("잘못된 요청입니다") from None
+    msg, files, ooc = ctx.text("msg"), _file_ids(ctx), ctx.text("ooc")
+    if not msg and not files and not ooc:
+        raise UiError("메시지를 적어 주세요")
+    _call(_engine(ctx).edit, _sid(ctx), seq, msg, files, ooc=ooc, cid=ctx.text("cid"))
+    return None
+
+
 @ui_action("admin.cc/session", "stop_job")
 def stop_job(ctx: UiContext):
     """작업 줄 [멈추기](AR-35 4.3): 그 백그라운드 작업만. 결과는 엔진이 대화에 알림 줄로 남긴다."""

@@ -15,6 +15,7 @@ import contextlib
 import logging
 import time
 from datetime import datetime
+from pathlib import PurePath
 from typing import Any
 
 from . import chat_plugins, nova_packs
@@ -107,7 +108,11 @@ def _file(f: dict, url) -> dict:
 def user_item(d: dict, url) -> dict:
     body = d.get("text")
     shown, found = named_links(body) if body else (body or "", [])
-    out = {"type": "user", "text": shown or "", "links": found, "files": [_file(f, url) for f in d.get("files") or [] if f.get("path")]}
+    # 첨부 id = 세션 업로드 폴더의 파일 이름 — [✎ 수정](LEADER-1228)이 그 파일을 다시 붙여 보낸다
+    out = {"type": "user", "text": shown or "", "links": found,
+           "files": [{**_file(f, url), "id": PurePath(f["path"]).name} for f in d.get("files") or [] if f.get("path")]}
+    if body and shown != body:  # 링크를 칩으로 뺀 글 — [✎ 수정]은 집주인이 쓴 원문 그대로를 입력창에 채운다
+        out["src"] = body
     if d.get("cid"):  # 앱이 보낸 말풍선 id — 앱이 이 줄을 보면 그 말풍선을 걷는다(LEADER-775)
         out["cid"] = d["cid"]
     if d.get("ooc"):  # 롤플레이 OOC 지시(UX-371) — 앱이 대사 말풍선 위 점선 블록으로 그린다
@@ -709,6 +714,9 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None, hav
         "offline": offline,
         "reconnecting": ui.RECONNECTING if offline else None,
         "chips": chips_data(s) if "session.chips" in c else [],
+        # 내 말풍선을 누르면 [✎ 수정](LEADER-1228·UX-374) — 그리핀 세션(다시 받기 칸이 있는 소속)·되감는 backend·열린 세션.
+        # 답 만드는 중이면 앱이 흐리게 그린다(stoppable·live·waiting)
+        **({"edit": True} if s.get("edit") and "session.regen" in c and not closed and not offline else {}),
         "more": more,
         "pages": pages,
         "seq": seq,
@@ -1769,7 +1777,7 @@ def page_view(ctx: UiContext) -> dict:
 # ── 동작 ──
 
 # 네이티브 화면이 부르는 동작 → SDUI 대화 화면의 같은 액션(같은 검사·같은 갱신 주제). 글·첨부·코멘트는 form으로 넘긴다.
-OPS = {"send", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "tf_upload", "tf_summarize", "options", "git", "strict",
+OPS = {"send", "edit", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "tf_upload", "tf_summarize", "options", "git", "strict",
        "archive", "reopen", "upload", "tf_delegate"}
 # 대화 화면 액션이 아닌 세션 동작(DV-957) — run_op가 직접 한다
 OWN_OPS = {"rename", "cancel_waiting", "dismiss"}
@@ -1781,7 +1789,7 @@ TOOL_OPS = {"options", "git", "strict"}
 
 def _form(name: str, args: dict) -> dict:
     """SDUI 액션이 form에서 읽는 값을 args에서 옮긴다(입력 칸이 화면 노드가 아니라 앱 상태라서)."""
-    if name == "send":  # cid: 앱이 띄운 말풍선 id — 응답을 잃고 다시 보내도 한 번만, 서버 줄과 말풍선을 맞춘다(LEADER-775)
+    if name in ("send", "edit"):  # cid: 앱이 띄운 말풍선 id — 응답을 잃고 다시 보내도 한 번만, 서버 줄과 말풍선을 맞춘다(LEADER-775)
         return {"msg": args.get("text") or "", ui.FILES: args.get("files") or [], "cid": args.get("cid") or "",
                 "ooc": args.get("ooc") or ""}
     if name == "upload":

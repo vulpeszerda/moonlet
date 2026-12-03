@@ -173,6 +173,10 @@ _MIGRATIONS = [
 GRIFFIN = "griffin"  # 소속 줄이 없는 세션의 소속
 COMMAND_TTL = 7 * 86400  # 명령 요청 ID를 기억하는 기간(#590) — 지나면 같은 ID도 새 명령으로 받는다
 ONCE_RETRY_SECONDS = 86400  # 한 번짜리 예약이 세션을 못 열었을 때 다시 여는 기간(claim_once)
+# `FROM cc_events` 줄이 [다시 받기]·[✎ 수정]의 `regen` 표지로 가려지지 않았나(regen.shown과 같은 규칙: 표지 after < seq < 표지 seq면 가림).
+# 목록 미리보기(마지막 답)·찾기가 지운 대화를 보이지 않게(LEADER-1228)
+SHOWN = ("NOT EXISTS (SELECT 1 FROM cc_events m WHERE m.session_id = cc_events.session_id AND m.kind = 'regen' "
+         "AND json_extract(m.data, '$.after') < cc_events.seq AND cc_events.seq < m.seq)")
 
 # 세션 줄에 backend·system_prompt·안 읽음(표 6)·소속(표 9)을 붙여 읽는다(backend 줄이 없으면 claude, 소속 줄이 없으면 griffin).
 _SESSION_SELECT = ("SELECT s.*, COALESCE(b.backend, 'claude') AS backend, b.system_prompt AS system_prompt, u.at AS unread_at, "
@@ -396,7 +400,7 @@ class Store:
         if not sids:
             return {}
         marks = ",".join("?" * len(sids))
-        lasts = {"text": "kind='text'", "turn_end": "kind='turn_end'", "effort": "kind='effort'",
+        lasts = {"text": f"kind='text' AND {SHOWN}", "turn_end": "kind='turn_end'", "effort": "kind='effort'",
                  "model": "kind IN ('turn_start', 'model') AND json_extract(data, '$.model') IS NOT NULL"}  # last_model과 같은 조건
         cols = "".join(f"(SELECT seq FROM cc_events WHERE session_id=s.id AND {cond} ORDER BY seq DESC LIMIT 1) AS {k}_seq, "
                        for k, cond in lasts.items())
@@ -530,7 +534,7 @@ class Store:
         meta = {r["id"]: " ".join(x or "" for x in (r["title"], r["branch"], r["model"], r["name"])).lower()
                 for r in self._q(f"SELECT s.id, s.title, s.branch, s.model, r.name FROM cc_sessions s "
                                  f"LEFT JOIN cc_repos r ON r.id = s.repo_id WHERE s.id IN ({marks})", tuple(sids)).fetchall()}
-        said_of = "kind IN ('user', 'text') AND instr(lower(json_extract(data, '$.text')), ?) > 0"
+        said_of = f"kind IN ('user', 'text') AND instr(lower(json_extract(data, '$.text')), ?) > 0 AND {SHOWN}"
         said: dict[str, set[int]] = {w: {r[0] for r in self._q(
             f"SELECT DISTINCT session_id FROM cc_events WHERE session_id IN ({marks}) AND {said_of}", (*sids, w)).fetchall()}
             for w in words}

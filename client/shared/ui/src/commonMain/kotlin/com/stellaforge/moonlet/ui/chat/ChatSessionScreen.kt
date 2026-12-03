@@ -144,6 +144,15 @@ import com.stellaforge.moonlet.ui.sdui.rememberStickBottom
 import com.stellaforge.moonlet.ui.sdui.stickBottom
 import com.stellaforge.moonlet.ui.sdui.whenShown
 import com.stellaforge.moonlet.ui.theme.Inset
+import com.stellaforge.moonlet.ui.theme.IconSize
+import com.stellaforge.moonlet.ui.components.RoundIconButton
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Radius
@@ -441,7 +450,7 @@ private fun Conversation(
             }
         },
     ) { composerHeight -> Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().dismissComposerOnTap(focus)) {
+        Box(Modifier.fillMaxSize().dismissComposerOnTap(focus).closePickOnTap(session)) {
             LazyColumn(
                 Modifier.fillMaxSize().bleed(ScreenSide).stickBottom(stick, listState).testTag("griffin-list"),
                 state = listState,
@@ -467,11 +476,14 @@ private fun Conversation(
                         }
                     }
                 }
-                v.items.forEach { it ->
+                // [✎ 수정] 중(LEADER-1228): 고치는 말 아래 지워질 대화는 흐리게(알파 0.4)
+                val editAt = session.editing?.key?.let { k -> v.items.indexOfFirst { it.key == k } } ?: -1
+                v.items.forEachIndexed { i, it ->
                     // 줄 하나 = 고르기 범위 하나 — 내 말·답도 끌어(폰은 길게 눌러) 고른다(LEADER-742, 말풍선 메뉴는 없앴다)
                     item(key = it.key, contentType = it.type) {
                         CompositionLocalProvider(LocalFindMark provides markOf(it.key)) {
-                            Page(flashOf(it.key)) { SelectableText { ChatRow(it, session, open, copy) } }
+                            val dim = if (editAt in 0 until i) Modifier.alpha(EDIT_DIM).testTag("edit-dim") else Modifier
+                            Page(flashOf(it.key).then(dim)) { SelectableText { ChatRow(it, session, open, copy) } }
                         }
                     }
                 }
@@ -769,6 +781,49 @@ private fun TfBand(band: Band, perform: (ChatDo) -> Unit, modifier: Modifier) {
     }
 }
 
+/** [✎ 수정] 중 아래 대화를 흐리게 하는 알파(UX-374 "0.4 정도"). */
+internal const val EDIT_DIM = 0.4f
+
+/**
+ * [✎ 수정] 중 입력창 바로 위 띠(LEADER-1228·UX-374): 연필 · "메시지 수정 중"(굵게) + "보내면 이 메시지부터 아래 대화가 지워져요" · 오른쪽 ✕(32dp 원).
+ * 기존 답하기 입력창 머리([com.stellaforge.moonlet.ui.sdui.AnswerComposer])와 같은 부품·색(accentSoft 면, ✕ 원)을 쓴다.
+ */
+@Composable
+private fun EditBand(onCancel: () -> Unit) {
+    val c = MoonletTheme.colors
+    val type = MaterialTheme.typography
+    Row(Modifier.fillMaxWidth().padding(top = Space.SM).background(c.accentSoft, RoundedCornerShape(Radius.MD))
+        .padding(start = Space.MD, end = Space.XS, top = Space.XS, bottom = Space.XS).testTag("edit-band"),
+        horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
+        Icon(MoonletIcons.Edit, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(IconSize.M))
+        Column(Modifier.weight(1f)) {
+            Text("메시지 수정 중", style = type.labelMedium, fontWeight = FontWeight.Bold, color = c.text)
+            Text("보내면 이 메시지부터 아래 대화가 지워져요", style = type.labelSmall, color = c.textMuted)
+        }
+        RoundIconButton(MoonletIcons.Close, "수정 그만두기", onCancel, Modifier.testTag("edit-cancel"),
+            container = c.surfaceRaised, content = c.text, size = 32.dp, iconSize = 18.dp)
+    }
+}
+
+/**
+ * 목록에서 말풍선 밖을 누르면 뜬 [✎ 수정]을 닫는다(UX-374 안 C). 글 고르기 칸(SelectionContainer)이 마우스 누름을 소비해 소비 여부로는
+ * 못 가른다 — 같은 누름에서 말풍선이 [ChatSession.pick]을 불렀으면(횟수가 바뀜) 두고, 아니면 닫는다. 끌기(스크롤·고르기)는 누름이 아니다.
+ */
+private fun Modifier.closePickOnTap(session: ChatSession): Modifier = pointerInput(session) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+        if (session.picked == null) return@awaitEachGesture
+        val before = session.picks
+        var moved = false
+        do {
+            val e = awaitPointerEvent(PointerEventPass.Final)
+            val c = e.changes.firstOrNull { it.id == down.id } ?: break
+            if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+        } while (c.pressed)
+        if (!moved && session.picks == before) session.picked = null
+    }
+}
+
 /** 맨 아래 두 줄 카드 입력창(공용 [ChatComposer] — SDUI 그리핀 입력창과 같은 부품). 칩은 모델·브랜치 바텀시트, [+]는 사진·파일 타일 + 대화 설정. */
 @Composable
 private fun Composer(
@@ -789,6 +844,8 @@ private fun Composer(
     if (decisions.isNotEmpty() && !spec.disabled) return TfAnswerBar(decisions.first(), count, session)
     val attach = spec.attach
     val tiles = attach?.let { a -> rememberPlusTiles(a.max) { picked -> session.attach(picked, a.max, a.chunk) } }
+    // [✎ 수정] 중(LEADER-1228·UX-374): 입력창 바로 위 띠 — 보내면 그 말부터 아래가 지워진다는 것을 미리 알린다. ✕ = 그만두기
+    if (session.editing != null) EditBand { session.cancelEdit() }
     ChatComposer(
         text = session.text,
         onText = { session.text = keepLinksWhole(session.text, it) },
@@ -944,6 +1001,11 @@ internal fun screenKey(e: KeyEvent, session: ChatSession): Boolean {
         e.key == Key.F && e.command() -> {
             session.find.open = true
             session.find.focusAsks++
+            true
+        }
+        // [✎ 수정] 중이면 Esc는 수정 그만두기(UX-374) — 중지보다 먼저(수정은 답 만드는 중엔 시작되지 않지만, 시작 뒤 다른 기기가 보낼 수 있다)
+        e.key == Key.Escape && !session.find.open && session.editing != null -> {
+            session.cancelEdit()
             true
         }
         e.key == Key.Escape && !session.find.open && session.view?.composer?.stop == true -> {
