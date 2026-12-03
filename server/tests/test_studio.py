@@ -882,6 +882,19 @@ def test_character_train_needs_enough_refs(char_env):
     assert screen(client, heads["owner"], "studio.private/set", s=eight).status_code == 400
 
 
+def test_character_use_button_above_refs(char_env):
+    # moonlet #973: [이 캐릭터로 이미지 만들기]는 트리거 다음, 참고 이미지 격자 위 — LoRA 절·지우기는 그 아래 그대로
+    client, image_gen, shorts, heads, ids, rows = char_env
+    body = _nodes(screen(client, heads["owner"], "studio.private/character", s=rows["char.eight"]))
+    use = next(i for i, n in enumerate(body) if n.get("label") == "이 캐릭터로 이미지 만들기")
+    trigger = next(i for i, n in enumerate(body) if str(n.get("text", "")).startswith("트리거:"))
+    grid = next(i for i, n in enumerate(body) if n.get("type") == "row" and n.get("wrap"))
+    lora = next(i for i, n in enumerate(body) if str(n.get("text", "")).startswith("LoRA를 학습하면"))
+    train = next(i for i, n in enumerate(body) if n.get("label") in ("LoRA 학습", "LoRA 다시 학습"))
+    delete = next(i for i, n in enumerate(body) if n.get("label") == "캐릭터 지우기")
+    assert trigger < use < grid < lora < train < delete
+
+
 def test_image_form_character_chip_private_only(char_env):
     client, image_gen, shorts, heads, ids, rows = char_env
     image_gen.state["translate"] = shorts.state["translate"] = TRANSLATED

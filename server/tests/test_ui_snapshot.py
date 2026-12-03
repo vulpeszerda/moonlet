@@ -425,6 +425,9 @@ SNAPSHOTS = [
     # 3단계 캐릭터(AR-23): 비공개 메뉴에만 — 목록·캐릭터 하나·새 캐릭터(재료 3장 담음)
     ("studio-private-characters", "studio.private/characters", {}),
     ("studio-private-character", "studio.private/character", {"s": "{char}"}),
+    # moonlet #973: 참고 이미지 20장 · LoRA 학습 중 — [이 캐릭터로 이미지 만들기]가 첫 화면 안에 있나
+    ("studio-private-character-20", "studio.private/character", {"s": "{char20}"}),
+    ("studio-private-character-job", "studio.private/character", {"s": "{charjob}"}),
     ("studio-private-character-new", "studio.private/character/new", {}),
 ]
 
@@ -1074,17 +1077,27 @@ def fill_studio(client, owner, family, family_id) -> dict[str, str]:
     mina["character"] |= {"description": "adult woman in her late 20s, long straight black hair, brown eyes",
                           "lora_state": "ready", "trigger": "mina woman"}
     bella = make_character_set("bella", refs=5)
-    vtool.state["sets"] += [short, done, pshort, mina, bella]
+    # moonlet #973: 20장(LoRA 있음) · 9장에 LoRA 학습 중
+    yuna = make_character_set("yuna", refs=20, title="유나")
+    yuna["character"] |= {"description": "adult woman in her early 30s, short wavy brown hair, green eyes",
+                          "lora_state": "ready"}
+    hana = make_character_set("hana", refs=9, title="하나")
+    hana["character"]["lora_state"] = "training"
+    vtool.state["jobs"]["jobs"].append({"job": "j_train01", "set": hana["set"], "track": "nsfw", "kind": "character",
+                                        "step": "train", "status": "running", "position": 0,
+                                        "progress": {"done": 0, "total": 1}, "requested_by": "moonlet:1"})
+    chars = [mina, bella, yuna, hana]
+    vtool.state["sets"] += [short, done, pshort, *chars]
     vtool.save()
     with client.app.state.db.open() as session:
-        tools.reconcile(session, "shorts-factory", [short, done, pshort, mina, bella])
+        tools.reconcile(session, "shorts-factory", [short, done, pshort, *chars])
         ids = {r.set_key: str(r.id) for r in session.scalars(select(StudioSet).where(StudioSet.kind.in_(("shorts", "character"))))}
     for i in ("p1_s101", "p1_s102", "p1_s103"):
         r = action(client, owner, "studio.private/item", "basket", params={"s": str(rows[private["set"]].id), "i": i})
         assert r.status_code == 200, r.text
     return {"{set}": str(rows[mine["set"]].id), "{pset}": str(rows[private["set"]].id), "{vset}": vset_id,
             "{short}": ids[short["set"]], "{shortdone}": ids[done["set"]], "{pshort}": ids[pshort["set"]],
-            "{char}": ids["char.mina"]}
+            "{char}": ids["char.mina"], "{char20}": ids["char.yuna"], "{charjob}": ids["char.hana"]}
 
 
 def test_every_screen_has_a_snapshot():

@@ -215,6 +215,8 @@ def character_screen(ctx: UiContext) -> dict:
                                       style="body_small", color="text_muted"), spacing="sm", align="center"),
         info.get("description") and text(str(info["description"]), style="body_small"),
         info.get("trigger") and text(f"트리거: {info['trigger']}", style="body_small", color="text_muted"),
+        # 주 버튼은 참고 이미지 격자 위 — 장 수와 상관없이 첫 화면 안(moonlet #973)
+        button("이 캐릭터로 이미지 만들기", call("use"), icon="image", width="fill"),
         row(*(image(_link(ctx, found, im["image"], "thumb"), width=TILE, height=TILE, scale="crop", radius="sm")
               for im in refs), spacing="sm", wrap=True),
         not refs and box(icon("person", color="text_faint"), align="center", width=TILE, height=TILE, bg="track", radius="sm"),
@@ -225,7 +227,6 @@ def character_screen(ctx: UiContext) -> dict:
         button("LoRA 다시 학습" if state == "ready" else "LoRA 학습",
                call("train", confirm=f"LoRA 학습 · 약 15분{_pod_note(ctx, tool)}. 시작할까요?"), variant="tonal",
                enabled=can_train),
-        button("이 캐릭터로 이미지 만들기", call("use"), icon="image", width="fill"),
         button("캐릭터 지우기", call("delete", confirm="이 캐릭터를 지울까요? 30일 안에는 되살릴 수 있어요"), variant="danger",
                icon="delete"),
         topics=[MENU, f"studio:set:{found.id}"],
