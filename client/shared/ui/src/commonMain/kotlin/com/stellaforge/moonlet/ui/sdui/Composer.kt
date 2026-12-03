@@ -104,6 +104,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.platform.LocalDensity
@@ -861,26 +862,61 @@ internal fun ChatComposer(
      * 넣기: 폰은 포커스를 얻을 때 한 번 전체 골라진 채, 키보드 기기는 Tab(커서는 끝). null이면 지금 그대로(새 세션·SDUI 입력창).
      */
     suggestion: String? = null,
+    /** 롤플레이 OOC 지시(UX-371). null이면 OOC 칩·지시 칸이 없다(그리핀·노바·SDUI). */
+    ooc: OocInput? = null,
 ) {
     val value = text.text
     val busy = files.any { it.uploading }
-    val empty = value.isBlank() && files.isEmpty()
-    val shown = suggestion?.takeIf { enabled && it.isNotBlank() && value.isEmpty() && files.isEmpty() }
+    val hasOoc = ooc != null && ooc.text.text.isNotBlank()
+    // 지시만 있어도 보낼 수 있다(UX-371 — 캐릭터가 그 지시대로 장면을 이어 쓴다)
+    val empty = value.isBlank() && files.isEmpty() && !hasOoc
+    val shown = suggestion?.takeIf { enabled && it.isNotBlank() && value.isEmpty() && files.isEmpty() && !hasOoc }
     val canSend = enabled && (!empty || shown != null) && !busy
     val focusManager = LocalFocusManager.current
+    val field = remember { FocusRequester() }
+    val oocField = remember { FocusRequester() }
+    var oocFocused by remember { mutableStateOf(false) }
     val send = {
         if (canSend) {
             // 빈 입력창의 추천은 입력창에 넣은 뒤 보통 보내기 길로 — 말풍선·대기열이 직접 친 글과 같다
             if (empty && shown != null) onText(TextFieldValue(shown, TextRange(shown.length)))
             // 폰은 보내면 키보드를 내리고 입력창이 바닥으로 접힌다(Claude 앱, LEADER-643). Enter로 보내는 기기는 이어 쓰게 둔다
             if (!enterToSend) focusManager.clearFocus()
+            else if (oocFocused) field.requestFocus() // 보내면 지시 칸이 닫힌다 — 이어 쓸 자리는 대사 칸
             onSend()
         }
     }
     val hasPlus = enabled && (attach || plusMenu != null)
     var plusOpen by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    val field = remember { FocusRequester() }
+    // OOC 칩(UX-371 동작 규칙): 칩 = 커서가 지시 칸에 있음. 켜면 지시 칸을 열고 그 끝으로, 끄면 대사 칸 끝으로(지시가 비었으면 칸을 닫는다).
+    // 칩·✕는 포커스를 받지 않아 누르는 동안 키보드가 닫히지 않는다
+    var oocAsks by remember { mutableStateOf(0) }
+    if (oocAsks > 0) LaunchedEffect(oocAsks) {
+        withFrameNanos { } // 막 연 지시 칸이 자리를 잡은 뒤
+        oocField.requestFocus()
+    }
+    val toDialogue = {
+        onText(text.copy(selection = TextRange(value.length)))
+        field.requestFocus()
+    }
+    val toggleOoc: () -> Unit = {
+        if (ooc != null) {
+            if (oocFocused) {
+                if (!hasOoc) ooc.onOpen(false)
+                toDialogue()
+            } else {
+                ooc.onText(ooc.text.copy(selection = TextRange(ooc.text.text.length)))
+                ooc.onOpen(true)
+                oocAsks++
+            }
+        }
+    }
+    val clearOoc: () -> Unit = {
+        ooc?.onText(TextFieldValue(""))
+        ooc?.onOpen(false)
+        toDialogue()
+    }
     // 폰: 입력창이 포커스를 얻을 때 한 번 추천을 진짜 글로, 전체 골라진 채 넣는다 — 그냥 치면 통째로 바뀌고 한 번 누르면 고칠 자리(UX-267).
     // 누른 자리에 커서를 두는 입력 칸 처리 뒤에 넣어야 고름이 남는다(그래서 다음 프레임의 효과로). 포커스가 있는 동안은 다시 넣지 않는다
     if (!enterToSend) LaunchedEffect(focused) {
@@ -903,13 +939,18 @@ internal fun ChatComposer(
         withTimeoutOrNull(1_000) { snapshotFlow { focused }.first { it } }
         holdOpen = false
     }
-    val stay = holdOpen || files.isNotEmpty()
-    val expanded = focused || stay
-    CollapseWhenKeyboardHides(focused)
+    // 함께 보낼 지시가 있으면 입력창 밖을 눌러도 접지 않는다 — 지시가 숨지 않게(UX-371)
+    val stay = holdOpen || files.isNotEmpty() || (ooc?.open == true && hasOoc)
+    val expanded = focused || oocFocused || stay
+    CollapseWhenKeyboardHides(focused || oocFocused)
     // 펼침 정도 0(한 줄 알약) → 1(두 줄 카드). 펼칠 때·접을 때 둘 다 이 값이 이어서 움직인다(LEADER-545).
     // 화면 키보드가 오르내리는 동안은 키보드 높이를 따라 함께 움직인다(LEADER-782)
     // 아랫줄에 그릴 것([+]·칩)이 없으면 펼치지 않는다 — 보내기만 남은 빈 줄 높이가 생긴다(LEADER-876). 파일은 [+]로만 붙으니 그때 파일도 없다
-    val bar = hasPlus || tools.isNotEmpty()
+    // OOC 칩은 [+] 바로 오른쪽, 모델 칩 왼쪽(UX-371)
+    val chips: List<@Composable (Modifier) -> Unit> = if (ooc == null) tools else listOf<@Composable (Modifier) -> Unit>({ m ->
+        ToolChip("OOC", m, enabled = enabled, selected = oocFocused, tag = "composer-ooc-chip", onClick = toggleOoc)
+    }) + tools
+    val bar = hasPlus || chips.isNotEmpty()
     val open = rememberComposerOpen(expanded && bar, stay && bar)
     val c = MoonletTheme.colors
     // 카드 위 회색 원·알약(Claude 앱 입력창). 라이트는 옅은 테두리에 맞춰 옅게(LEADER-532), 색은 Moonlet 회색 그대로(LEADER-505).
@@ -946,6 +987,20 @@ internal fun ChatComposer(
                     Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted, modifier = Modifier.padding(start = Space.SM, top = Space.XS, end = Space.SM))
                 }
                 if (expanded) AttachmentRow(files, onRemoveFile, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS))
+                // 지시 칸(UX-371): 대사 칸 위, 카드 안. 펼친 동안만 — 지시 글이 있으면 [stay]로 펼친 채다
+                if (ooc != null && ooc.open && expanded) OocField(
+                    value = ooc.text,
+                    onValue = ooc.onText,
+                    focus = oocField,
+                    onFocus = { oocFocused = it },
+                    onClear = clearOoc,
+                    onKey = {
+                        if (!enterToSend || !isSendKey(it)) return@OocField false
+                        if (it.type == KeyEventType.KeyDown) send()
+                        true
+                    },
+                    enabled = enabled,
+                )
                 val textStyle = MaterialTheme.typography.bodyLarge.copy(color = if (enabled) c.text else c.textFaint)
                 // 링크는 칩 라벨로 그린다(LEADER-664). 글·커서 상태는 rememberComposerText — 채운 링크 뒤에 커서
                 val labels = remember(text.text, c.onAccentSoft) { LinkLabels(composerLinks(text.text), c.onAccentSoft) }
@@ -965,7 +1020,11 @@ internal fun ChatComposer(
                             onTextLayout = { layout = it },
                             modifier = Modifier.padding(vertical = FieldPad)
                                 .linkChips(labels, { layout }, c.accentSoft).openLinkChips(labels, { layout }, onOpenLink)
-                                .testTag("composer").focusRequester(field).onFocusChanged { focused = it.isFocused }
+                                .testTag("composer").focusRequester(field).onFocusChanged {
+                                    focused = it.isFocused
+                                    // 대사 칸을 직접 누름 = 칩 꺼짐 — 빈 지시 칸은 닫는다(UX-371)
+                                    if (it.isFocused && ooc != null && ooc.open && !hasOoc) ooc.onOpen(false)
+                                }
                                 .onPreviewKeyEvent {
                                     if (onKey?.invoke(it, send) == true) return@onPreviewKeyEvent true
                                     // Tab = 추천 넣기(키보드 기기, 커서는 글 끝). 추천이 없으면 Tab은 지금 그대로
@@ -1007,13 +1066,13 @@ internal fun ChatComposer(
                             // 칩 하나면 줄이 모자랄 때 말줄임. 둘 이상이면(모델 · 브랜치, DV-608) 제 폭 그대로 두고 칩 줄을 옆으로 밀어 본다
                             // — 말줄임으로는 뒤 칩이 다 사라진다. [tf에 맡기기] 칩은 없앴다(LEADER-625, tf에 맡기기는 대화에서 도구로).
                             CompositionLocalProvider(LocalToolChipColor provides soft) {
-                                if (tools.size >= 2) {
+                                if (chips.size >= 2) {
                                     val scroll = rememberScrollState()
                                     Row(
                                         Modifier.weight(1f, fill = false).fadeEdges(scroll.canScrollBackward, scroll.canScrollForward).horizontalScroll(scroll).testTag("composer-tools"),
                                         horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically,
-                                    ) { tools.forEach { it(Modifier) } }
-                                } else tools.forEach { it(Modifier.weight(1f, fill = false)) }
+                                    ) { chips.forEach { it(Modifier) } }
+                                } else chips.forEach { it(Modifier.weight(1f, fill = false)) }
                             }
                         }
                     },
@@ -1508,15 +1567,87 @@ private fun ToolNode(node: JsonObject, scope: RenderScope, modifier: Modifier = 
  * 글이 바뀌어 폭이 달라지면 한 프레임에 튀지 않고 약 150ms 동안 이어서 바뀐다(UX-268 3, "브랜치" → "main").
  */
 @Composable
-internal fun ToolChip(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = LocalToolChipColor.current, contentColor = MoonletTheme.colors.text,
+internal fun ToolChip(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    /** 켜진 칩(UX-371 OOC) — DS "고른 칩": `text` 면 + `bg` 글 + ✓. */
+    selected: Boolean = false,
+    tag: String = "composer-tool",
+    onClick: () -> Unit,
+) {
+    val c = MoonletTheme.colors
+    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = if (selected) c.text else LocalToolChipColor.current,
+        contentColor = if (selected) c.bg else c.text,
         modifier = modifier.animateContentSize(tween(ToolChipResizeMillis)).heightIn(min = 40.dp).alpha(if (enabled) 1f else 0.6f)
-            .focusProperties { canFocus = false }.testTag("composer-tool")) {
+            .focusProperties { canFocus = false }.testTag(tag).semantics { this.selected = selected }) {
         Box(Modifier.padding(horizontal = Space.LG), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (selected) "✓ $label" else label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+
+/**
+ * 롤플레이 OOC 지시 입력(UX-371): 지시 글 · 지시 칸이 열렸나. [ChatComposer]가 아랫줄 맨 앞 OOC 칩과 대사 칸 위 지시 칸으로 그린다.
+ * 칩 = 커서가 지시 칸에 있음. 켜면 지시 칸(끝)으로, 끄면 대사 칸(끝)으로 — 지시 글이 있으면 칸이 남아 함께 보내진다.
+ */
+internal class OocInput(
+    val text: TextFieldValue,
+    val onText: (TextFieldValue) -> Unit,
+    val open: Boolean,
+    val onOpen: (Boolean) -> Unit,
+)
+
+/**
+ * 지시 칸(UX-371 1절): 대사 칸 위, 카드 안. 높이 44dp(길면 3줄까지), 면 `track`, 모서리 12dp, 머리 글 11sp "OOC · 지시",
+ * 본문 14sp, 안내 글 "다음 장면·줄거리 지시", 오른쪽 ✕(누름 40dp) = 지시 글 지움.
+ */
+@Composable
+private fun OocField(
+    value: TextFieldValue,
+    onValue: (TextFieldValue) -> Unit,
+    focus: FocusRequester,
+    onFocus: (Boolean) -> Unit,
+    onClear: () -> Unit,
+    onKey: (KeyEvent) -> Boolean,
+    enabled: Boolean,
+) {
+    val c = MoonletTheme.colors
+    val body = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, color = c.text)
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = Space.XS).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(c.track)
+            .testTag("composer-ooc-box"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(start = Space.MD, top = Space.XS, bottom = Space.XS)) {
+            Text("OOC · 지시", fontSize = 11.sp, lineHeight = 14.sp, color = oocHeadColor(c.textMuted, c.text, c.track), maxLines = 1)
+            BasicTextField(
+                value = value,
+                onValueChange = onValue,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { onFocus(it.isFocused) }
+                    .onPreviewKeyEvent(onKey).testTag("composer-ooc"),
+                enabled = enabled,
+                textStyle = body,
+                cursorBrush = SolidColor(c.accent),
+                maxLines = 3,
+                decorationBox = { inner ->
+                    Box {
+                        if (value.text.isEmpty()) Text("다음 장면·줄거리 지시", style = body, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        inner()
+                    }
+                },
+            )
+        }
+        Box(Modifier.size(40.dp).focusProperties { canFocus = false }.clickable(onClick = onClear).testTag("composer-ooc-clear"),
+            contentAlignment = Alignment.Center) {
+            Icon(MoonletIcons.Close, contentDescription = "지시 지우기", tint = c.textMuted, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** 지시 칸 머리 글 색: `text_muted`가 `track` 위 4.5:1이 안 되면 `text`(UX-371 수치). */
+internal fun oocHeadColor(muted: Color, text: Color, track: Color): Color =
+    if (com.stellaforge.moonlet.ui.theme.contrastRatio(muted, track) >= 4.5) muted else text
 
 /** 칩 글이 바뀔 때 폭이 따라가는 시간(ms). */
 private const val ToolChipResizeMillis = 150

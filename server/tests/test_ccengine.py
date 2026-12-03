@@ -769,6 +769,32 @@ def test_same_cid_is_taken_once(eng, repo, tmp_path, monkeypatch):
     assert [e["data"]["text"] for e in eng.events(sid) if e["kind"] == "user"][-2:] == ["셋", "셋"]
 
 
+def test_roleplay_ooc_is_kept_apart_and_headed(eng, repo, tmp_path, monkeypatch):
+    """롤플레이 OOC 지시(UX-371): 대사와 따로 대화 줄에 남고, 모델에는 머리를 붙여 대사 앞에 나눠 넣는다(backend 상관없이 같은 글).
+    지시만 와도 보내지고, `!`로 시작해도 명령으로 보지 않는다. sessions read가 지시를 따로 내보낸다."""
+    from moonlet_server.ccengine.runner import OOC_HEAD, OOC_SAID
+
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "시작"})["session"]["id"]
+    eng.wait_idle(sid)
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "\"여기 자리 있어요?\"", "ooc": " 다음 장면은 새벽 정류장 "})
+    eng.wait_idle(sid)
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "", "ooc": "!ls 말고 장면을 이어 써"})
+    eng.wait_idle(sid)
+    users = [(e["data"]["text"], e["data"].get("ooc")) for e in eng.events(sid) if e["kind"] == "user"]
+    assert users == [("시작", None), ("\"여기 자리 있어요?\"", "다음 장면은 새벽 정류장"), ("", "!ls 말고 장면을 이어 써")]
+    prompts = [c["prompt"] for c in fake_calls(tmp_path)]
+    assert prompts[1] == f"{OOC_HEAD}\n다음 장면은 새벽 정류장\n\n{OOC_SAID}\n\"여기 자리 있어요?\""
+    assert prompts[2] == f"{OOC_HEAD}\n!ls 말고 장면을 이어 써"
+    from types import SimpleNamespace
+    monkeypatch.setattr(eng.engine, "_live_turn", lambda s, t: SimpleNamespace(id=t, session_id=s))
+    r = eng.http.post("/v1/hook/sessions", json={"session": sid, "turn": 1, "op": "read", "id": sid},
+                      headers={"Authorization": f"Bearer {HOOK}"}).json()
+    said = [(m["text"], m.get("ooc")) for m in r["messages"] if m["who"] == "집주인"]
+    assert said[1:] == [("\"여기 자리 있어요?\"", "다음 장면은 새벽 정류장"), ("", "!ls 말고 장면을 이어 써")]
+    # 빈 대사 + 빈 지시는 여전히 거절
+    assert eng.http.post(f"/v1/sessions/{sid}/messages", json={"text": "", "ooc": "  "}).status_code == 400
+
+
 def test_waiting_send_now(eng, repo, tmp_path, monkeypatch):
     """대기 말풍선(LEADER-656): [지금 보내기]는 새 claude를 띄우지 않고 도는 턴의 stdin으로 — 그 턴 안에서 답한다."""
     sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#steer"})["session"]["id"]

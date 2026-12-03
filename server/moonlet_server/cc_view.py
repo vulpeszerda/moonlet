@@ -110,6 +110,8 @@ def user_item(d: dict, url) -> dict:
     out = {"type": "user", "text": shown or "", "links": found, "files": [_file(f, url) for f in d.get("files") or [] if f.get("path")]}
     if d.get("cid"):  # 앱이 보낸 말풍선 id — 앱이 이 줄을 보면 그 말풍선을 걷는다(LEADER-775)
         out["cid"] = d["cid"]
+    if d.get("ooc"):  # 롤플레이 OOC 지시(UX-371) — 앱이 대사 말풍선 위 점선 블록으로 그린다
+        out["ooc"] = d["ooc"]
     return out
 
 
@@ -415,7 +417,8 @@ def waiting_data(waiting: dict | None) -> dict | None:
     items = (waiting or {}).get("items") or []
     if not items:
         return None
-    out = {"items": [{"id": w["id"], "text": w.get("text") or "", "files": list(w.get("files") or []), **({"cid": w["cid"]} if w.get("cid") else {})}
+    out = {"items": [{"id": w["id"], "text": w.get("text") or "", "files": list(w.get("files") or []), **({"cid": w["cid"]} if w.get("cid") else {}),
+                      **({"ooc": w["ooc"]} if w.get("ooc") else {})}
                      for w in items],
            "now": bool(waiting.get("now"))}
     if waiting.get("now_note"):  # [지금 보내기] 옆 글 — 멈추고 보내는 엔진(#595, UX-190)
@@ -483,6 +486,9 @@ def slots(s: dict) -> frozenset[str]:
 # 맥락 글(backend·레포·worktree — 상태 글만 남는다). 모델·노력·중지·대기열·다시 받기·[⋮](제목·보관)·첨부는 그리핀 그대로.
 ROLEPLAY_DROP = frozenset({"input.branch", "input.plus", "input.bang", "session.band", "session.chips", "list.schedules",
                            "session.link", "session.place"})
+
+
+OOC_TOOL = {"type": "ooc", "label": "OOC"}  # 롤플레이 입력창 OOC 칩(UX-371) — 옛 앱은 모르는 type이라 action 없는 칩으로 그린다
 
 
 def is_roleplay(s: dict) -> bool:
@@ -686,8 +692,10 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None, hav
 
 
 def native_tools(ctx: UiContext, s: dict, c: frozenset[str]) -> list[dict] | None:
-    """입력창 아랫줄 칩(모델·브랜치). 브랜치는 git 명령을 부르니 칩을 바꾸는 동작 뒤에만 다시 만든다(head)."""
-    tools = (model_tool(ctx, s) if "input.model" in c else None, branch_tool(ctx, s) if "input.branch" in c else None)
+    """입력창 아랫줄 칩(OOC·모델·브랜치). 브랜치는 git 명령을 부르니 칩을 바꾸는 동작 뒤에만 다시 만든다(head).
+    OOC: 롤플레이 세션만 — 앱이 켜고 끄는 칩(지시 칸으로 커서 이동), 서버 동작 없음(UX-371). 자리는 [+] 바로 오른쪽 = 맨 앞."""
+    tools = (OOC_TOOL if is_roleplay(s) else None,
+             model_tool(ctx, s) if "input.model" in c else None, branch_tool(ctx, s) if "input.branch" in c else None)
     return [t for t in tools if t] or None
 
 
@@ -1743,7 +1751,8 @@ TOOL_OPS = {"options", "git", "strict"}
 def _form(name: str, args: dict) -> dict:
     """SDUI 액션이 form에서 읽는 값을 args에서 옮긴다(입력 칸이 화면 노드가 아니라 앱 상태라서)."""
     if name == "send":  # cid: 앱이 띄운 말풍선 id — 응답을 잃고 다시 보내도 한 번만, 서버 줄과 말풍선을 맞춘다(LEADER-775)
-        return {"msg": args.get("text") or "", ui.FILES: args.get("files") or [], "cid": args.get("cid") or ""}
+        return {"msg": args.get("text") or "", ui.FILES: args.get("files") or [], "cid": args.get("cid") or "",
+                "ooc": args.get("ooc") or ""}
     if name == "upload":
         return {ui.FILES: [args.get("file")]}
     if name == "answer" and args.get("free"):

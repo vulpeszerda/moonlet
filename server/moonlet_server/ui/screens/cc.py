@@ -2753,9 +2753,12 @@ def send(ctx: UiContext):
     _member_only(ctx)
     msg, sid = ctx.text("msg"), _sid(ctx)
     files, cid = _file_ids(ctx), ctx.text("cid")
-    if not msg and not files:
+    ooc = ctx.text("ooc")  # 롤플레이 OOC 지시(UX-371) — 네이티브 앱만, 대사와 따로
+    if not msg and not files and not ooc:
         raise UiError("메시지를 적어 주세요")
     extra = {"cid": cid} if cid else {}  # cid: 네이티브 앱만(LEADER-775)
+    if ooc:
+        extra["ooc"] = ooc
     s = _call(_engine(ctx).session, sid)["session"]
     if s.get("scope") != "nova":  # 가족은 자기 노바 대화에만 보낸다(LEADER-1177)
         _owner_only(ctx)

@@ -153,6 +153,31 @@ def test_send_cid_reaches_engine_and_comes_back_on_rows(client):
     assert "cid" not in user_item({"text": "안녕"}, None)
 
 
+def test_roleplay_ooc_chip_send_and_rows(client):
+    """롤플레이 OOC(UX-371): 칩은 롤플레이 세션에만 맨 앞(모델 칩 왼쪽), 지시는 대사와 따로 엔진까지 가고 대화·대기 줄에 실려 온다."""
+    from moonlet_server.cc_view import user_item
+
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    fake.scoped_ = list(fx.RP_CHATS)
+    fake.repos_.append(fx.RP_REPO)
+    rp = fx.RP_PLAY["id"]
+    tools = view(client, owner, rp).json()["composer"]["tools"]
+    assert [t["type"] for t in tools][:2] == ["ooc", "model"] and tools[0]["label"] == "OOC"
+    # 그리핀 대화(claude·grok)에는 없다
+    assert all(t["type"] != "ooc" for sid in (3, 16) for t in view(client, owner, sid).json()["composer"].get("tools") or [])
+    # 대사 + 지시, 지시만 — 둘 다 보내진다. 지시는 대사와 따로
+    assert do(client, owner, rp, "send", text="안녕", files=[], cid="c1", ooc="새벽으로").json() == {}
+    assert ("send", rp, "안녕", [], "c1", {"ooc": "새벽으로"}) in fake.calls
+    assert do(client, owner, rp, "send", text="", ooc="장면을 이어 써").json() == {}
+    assert ("send", rp, "", [], {"ooc": "장면을 이어 써"}) in fake.calls
+    rows = [i for i in view(client, owner, rp).json()["items"] if i.get("type") == "user"]
+    assert rows[0]["ooc"].startswith("다음 장면은 비가 그친 새벽으로")
+    assert "ooc" not in user_item({"text": "안녕"}, None)
+    fake.waiting[rp] = {"items": [{"id": 1, "text": "", "ooc": "새벽"}], "now": False}
+    assert view(client, owner, rp).json()["waiting"]["items"][0]["ooc"] == "새벽"
+
+
 def test_ops_call_the_same_sdui_actions(client):
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()

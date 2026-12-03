@@ -59,6 +59,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import coil3.compose.AsyncImage
 import com.stellaforge.moonlet.core.chat.AskCard
 import com.stellaforge.moonlet.core.chat.ChatFile
@@ -331,7 +338,12 @@ internal fun ChatRow(item: ChatItem, session: ChatSession, open: OpenLink, copy:
         "user" -> Column(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalAlignment = Alignment.End) {
             var zoomed by remember { mutableStateOf<ChatFile?>(null) }
             val base = LocalChatBase.current
-            UserBubble(item, open, base) { zoomed = it }
+            // 롤플레이 OOC 지시(UX-371 2절): 대사 말풍선 위 8dp. 지시만 보냈으면 지시 블록만
+            item.ooc?.takeIf { it.isNotBlank() }?.let { OocBlock(it) }
+            if (item.ooc.isNullOrBlank() || !item.text.isNullOrEmpty() || item.files.isNotEmpty()) {
+                if (!item.ooc.isNullOrBlank()) Spacer(Modifier.height(Space.SM))
+                UserBubble(item, open, base) { zoomed = it }
+            }
             zoomed?.let { f -> ImageViewer(resolveUrl(base, f.url!!), f.name, onOriginal = { open(f.url!!) }, onDismiss = { zoomed = null }) }
         }
         "model" -> Text(item.name, style = type.labelMedium, color = c.textMuted)
@@ -412,7 +424,30 @@ private fun UserBubble(item: ChatItem, open: OpenLink, base: String, onZoom: (Ch
     }
 }
 
-private fun PendingSend.chatItem() = ChatItem(key, "user", text = text, files = files.map { ChatFile(it.name, it.mime.substringAfter('/').uppercase()) })
+/**
+ * OOC 지시 블록(UX-371 2절): 바탕 없음 · 1dp 점선 테두리 `text_muted` · 머리 글 12sp `text_muted` "OOC · 지시" · 본문 15sp `text`.
+ * 대사 말풍선(회색 면)과 다르게 보여, 캐릭터 밖에서 한 말임을 안다.
+ */
+@Composable
+internal fun OocBlock(text: String) {
+    val c = MoonletTheme.colors
+    val shape = RoundedCornerShape(Radius.LG)
+    Column(
+        Modifier.drawBehind {
+            val r = Radius.LG.toPx()
+            val w = 1.dp.toPx()
+            drawRoundRect(c.textMuted, topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w),
+                cornerRadius = CornerRadius(r, r), style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx()))))
+        }.clip(shape).padding(horizontal = Space.MD, vertical = Space.SM).testTag("ooc-block"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text("OOC · 지시", fontSize = 12.sp, lineHeight = 16.sp, color = c.textMuted)
+        Text(text.found(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = c.text)
+    }
+}
+
+private fun PendingSend.chatItem() = ChatItem(key, "user", text = text, files = files.map { ChatFile(it.name, it.mime.substringAfter('/').uppercase()) },
+    ooc = ooc.ifEmpty { null })
 
 /**
  * 새 세션 화면에서 보내기를 누른 내 말풍선(LEADER-741) — [PendingBubble]과 같은 자리·모양. 세션이 열리면 대화 화면이 같은 말풍선을 이어 그린다.

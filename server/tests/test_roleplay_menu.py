@@ -160,7 +160,7 @@ def test_roleplay_session_drops_dev_slots(env):
     _engine(client)
     v = client.get("/api/cc/sessions/338", headers=owner).json()
     assert v["subtitle"] == "내 차례"  # 맥락 글(backend·레포·worktree) 없이 상태만
-    assert [t["type"] for t in v["composer"]["tools"]] == ["model"]  # 브랜치 칩 없음
+    assert [t["type"] for t in v["composer"]["tools"]] == ["ooc", "model"]  # 브랜치 칩 없음 · OOC 칩이 맨 앞(UX-371)
     assert v["composer"]["plus"] == [] and v["composer"]["bang"] is False
     assert v["band"] is None and v["chips"] == []
     assert [m["title"] for m in v["menu"]] == ["제목 바꾸기", "보관하기"]
