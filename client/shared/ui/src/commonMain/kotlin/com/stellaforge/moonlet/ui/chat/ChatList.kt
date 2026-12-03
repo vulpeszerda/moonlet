@@ -540,6 +540,8 @@ internal fun ChatListScreen(
         onBack = onBack,
         leading = onFold?.let { fold -> { IconButton(onClick = fold) { Icon(MoonletIcons.PanelClose, contentDescription = "왼쪽 칸 접기") } } },
         actions = {
+            // 이 목록 전용 노바(UX-375 — 롤플레이 홈 `[노바][보관함]`): 서버가 대상을 줄 때만, 서버 actions 앞에
+            d?.nova?.takeIf { !d.off }?.let { NovaButton(it, onOpen) }
             d?.actions.orEmpty().forEach { a ->
                 IconButton(onClick = { a.action?.let { perform(it, null) } }, modifier = Modifier.testTag("list-action-${a.icon}")) {
                     Icon(MoonletIcons.named(a.icon) ?: MoonletIcons.ChevronRight, contentDescription = a.label)

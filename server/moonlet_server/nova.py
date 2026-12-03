@@ -67,6 +67,10 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if _stock_code(target) is False:
             raise UiError("노바가 없는 메뉴예요")
         return replace(p, menu=str(target))
+    if p is nova_packs.RP_HOME:
+        # 롤플레이 홈(LEADER-1229, UX-375): 집주인만(세션 팩과 같다). 대상은 정확히 `rp`(pack이 가른다), 맥락 줄은 `롤플레이`
+        ui._owner_only(ctx)
+        return p
     if p.menu == nova_packs.RP:
         # 롤플레이(LEADER-1210, UX-366): 집주인만(그리핀과 같다). 대상은 `rp:<롤플레이 레포의 열린 그리핀 세션 번호>`만.
         # 앱 바 아래 줄(label)은 `롤플레이 · <그 세션 제목>` — 이전 대화 목록·새 대화도 같은 줄

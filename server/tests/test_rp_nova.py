@@ -139,7 +139,7 @@ def test_roleplay_nova_new_list_start_and_view(env, tmp_path):
     assert extra["harness"]["tools"] == list(nova_packs.RP_TOOLS + nova_packs.TF_TOOLS)
     assert "1. 이대로 고치기 · 2. 다르게 · 3. 그만" in extra["harness"]["prompt"] and "owner_said" in extra["harness"]["prompt"]
     # 롤플레이가 아닌 세션 · 보관한 세션 · 없는 세션 · 꼴이 틀린 대상은 노바가 없다
-    for bad in ("rp:340", "rp:339", "rp:3", "rp:999", "rp:", "rp:x", "rp:338:1", "rp"):
+    for bad in ("rp:340", "rp:339", "rp:3", "rp:999", "rp:", "rp:x", "rp:338:1"):  # 정확히 `rp`는 홈 팩(UX-375 — 아래 시험)
         assert client.get("/api/cc/new", params={**P, "target": bad}, headers=owner).status_code == 400, bad
         assert client.post("/api/cc/sessions", json={"text": "x", **P, "target": bad}, headers=owner).status_code == 400, bad
 
@@ -262,11 +262,177 @@ def test_mcp_server_relays_tools(monkeypatch):
     seen = []
     monkeypatch.setattr(rp_mcp, "_post", lambda path, body, env: seen.append((path, body)) or {"ok": True})
     listed = rp_mcp.handle({"id": 1, "method": "tools/list"}, {})["result"]["tools"]
-    assert tuple(t["name"] for t in listed) == rp_mcp.OPS
+    assert tuple(t["name"] for t in listed) == rp_mcp.OPS + rp_mcp.HOME_OPS
     out = rp_mcp.handle({"id": 2, "method": "tools/call", "params": {"name": "read_play", "arguments": {}}}, {})
     assert seen == [("/v1/hook/rp", {"op": "read_play", "args": {}})] and "isError" not in out["result"]
+    rp_mcp.handle({"id": 4, "method": "tools/call", "params": {"name": "read_common", "arguments": {}}}, {})
+    assert seen[-1] == ("/v1/hook/rp", {"op": "read_common", "args": {}})
     assert rp_mcp.handle({"id": 3, "method": "tools/call", "params": {"name": "commit"}}, {})["error"]["code"] == -32602
     # 쓰기 도구는 owner_said가 필수 칸
     for t in listed:
-        if t["name"] != "read_play":
+        if t["name"] not in ("read_play", "read_common", "list_plays"):
             assert "owner_said" in t["inputSchema"]["required"], t["name"]
+
+
+# ── 롤플레이 홈 노바(집주인 지시 LEADER-1229, 화면 UX-375): 대상 정확히 `rp` — 롤플레이 전반(공통 파일) ──
+
+HOME_GREETING = ("롤플레이 전체에 쓰이는 규칙·지침을 말로 바꾸거나, 롤플레이 메뉴 개선을 tf에 맡겨요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."
+                 "\ntf에 보내거나 답하기 전엔 먼저 물어봐요")
+
+
+def test_home_and_session_packs_differ():
+    home, play = nova_packs.pack("rp"), nova_packs.pack("rp:12")
+    assert home is nova_packs.RP_HOME and play is nova_packs.PACKS["rp"]
+    assert home.prompt != play.prompt and home.label == play.label == "롤플레이"
+    assert nova_packs.greeting(home) == HOME_GREETING and nova_packs.greeting(play) == GREETING
+    assert home.tools == nova_packs.RP_HOME_TOOLS + nova_packs.TF_TOOLS
+    assert not set(nova_packs.RP_HOME_TOOLS) & set(nova_packs.RP_TOOLS)  # 두 팩의 도구는 겹치지 않는다
+    # 서버 글 이름 = 엔진 이름, 엔진 한도 안
+    assert nova_packs.RP_HOME_TOOLS == profile.RP_HOME_TOOLS == rp_mcp.HOME_TOOLS
+    assert set(home.tools) <= set(profile.of("nova").limit("nova", "rp"))
+    assert nova_packs.place({"scope_target": "rp"}) == "롤플레이"
+    for line in ("1. 이대로 고치기 · 2. 다르게 · 3. 그만", "owner_said", "read_common", "list_plays", '"target": "rp:<번호>"', "tools/rp.py"):
+        assert line in home.prompt, line
+    from moonlet_server.ccengine.api import HarnessIn
+    HarnessIn(prompt=home.prompt, model=nova_packs.MODEL, cwd="/tmp", tools=list(home.tools))
+
+
+def test_roleplay_home_list_carries_nova_but_archive_does_not(env):
+    from test_roleplay_menu import L, _engine
+    client, _ = env
+    owner = login(client, OWNER)
+    _engine(client)
+    d = client.get("/api/cc/list", params=L, headers=owner).json()
+    assert d["nova"] == "rp" and [a["icon"] for a in d["actions"]] == ["archive"]
+    assert "nova" not in client.get("/api/cc/list", params={**L, "archive": 1}, headers=owner).json()
+    # 다른 목록(그리핀 홈·레포 세션 목록)은 그대로
+    assert "nova" not in client.get("/api/cc/list", params={"v": 4}, headers=owner).json()
+    assert "nova" not in client.get("/api/cc/list", params={"r": 1}, headers=owner).json()
+    # SDUI 판(옛 앱)에는 더하지 않는다
+    assert "nova" not in json.dumps(client.post("/api/ui/screen", json={"route": "roleplay", "params": {}}, headers=owner).json())
+    client.app.state.cc.off = True
+    off = client.get("/api/cc/list", params=L, headers=owner).json()
+    assert off["off"] and "nova" not in off
+
+
+def test_roleplay_list_fixture_for_the_app(env):
+    """앱 시험(NovaTest.kt roleplayHomeBar…)이 그리는 롤플레이 홈 목록 데이터는 이 서버 응답 그대로다."""
+    from test_nova import APP_FIXTURES
+    from test_roleplay_menu import L, _engine
+    client, _ = env
+    owner = login(client, OWNER)
+    _engine(client)
+    got = client.get("/api/cc/list", params=L, headers={**owner, "X-Moonlet-UI": "40"}).json()
+    for s in got["sessions"]:
+        s.pop("detail", None)  # 시각 글은 시험마다 다르다
+    assert got["nova"] == "rp"
+    f = APP_FIXTURES / "rp-list.json"
+    if not f.exists():
+        f.write_text(json.dumps(got, ensure_ascii=False, indent=1) + "\n")
+    assert json.loads(f.read_text()) == got
+
+
+def test_roleplay_home_nova_new_start_and_owner_only(env, tmp_path):
+    client, _ = env
+    owner = login(client, OWNER)
+    e = engine(client, _griffin(338, "비 오는 포장마차", rp_repo(tmp_path / "roleplay")), _nova(341, "공통 규칙", "idle", 60, target="rp"),
+               _nova(342, "세션 노바", "idle", 60, target="rp:338"))
+    P = {"scope": "nova", "target": "rp"}
+    d = client.get("/api/cc/new", params=P, headers=owner).json()
+    assert (d["title"], d["subtitle"], d["glyph"], d["start"]) == ("노바", "롤플레이", "nova", P)
+    assert d["greeting"]["note"] == HOME_GREETING
+    # 이전 대화: 홈 노바 대화만(세션 노바 342는 안 섞인다)
+    assert [s["id"] for s in client.get("/api/cc/list", params=P, headers=owner).json()["sessions"]] == [341]
+    assert client.get("/api/cc/sessions/341", headers=owner).json()["subtitle"] == "롤플레이"
+    r = client.post("/api/cc/sessions", json={"text": "모든 롤플레이에서 답을 더 짧게 해 줘", "backend": "claude", **P}, headers=owner)
+    assert r.status_code == 200, r.text
+    [(*_, extra)] = [c for c in e.calls if c[0] == "create_session"]
+    assert (extra["scope"], extra["target"]) == ("nova", "rp")
+    assert extra["harness"]["tools"] == list(nova_packs.RP_HOME_TOOLS + nova_packs.TF_TOOLS)
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
+    kid = login(client, FAMILY)
+    assert client.get("/api/cc/new", params=P, headers=kid).status_code == 403
+    assert client.post("/api/cc/sessions", json={"text": "x", **P}, headers=kid).status_code == 403
+
+
+def test_engine_splits_home_and_session_tools(cfg, tmp_path):  # noqa: F811
+    e = _bare_engine(cfg)
+    home = tmp_path / "home"
+    home.mkdir()
+    assert profile.rp_home_allowed("nova", "rp") and not profile.rp_allowed("nova", "rp")
+    assert profile.rp_allowed("nova", "rp:338") and not profile.rp_home_allowed("nova", "rp:338")
+    for scope, target in (("griffin", "rp"), ("tf_module", "rp"), ("nova", "rp:"), ("nova", "rpx"), ("nova", "")):
+        assert not profile.rp_home_allowed(scope, target), (scope, target)
+    assert e._check_harness(_h(home, profile.RP_HOME_TOOLS), "nova", "rp")["tools"] == list(profile.RP_HOME_TOOLS)
+    # 엇갈려 실으면 거절: 홈 대상에 세션 도구 · 세션 대상에 홈 도구 · 그리핀·tf 모듈에 홈 도구
+    for tools, scope, target in ((profile.RP_TOOLS[:1], "nova", "rp"), (profile.RP_HOME_TOOLS[:1], "nova", "rp:338"),
+                                 (profile.RP_HOME_TOOLS[:1], "griffin", "rp"), (profile.RP_HOME_TOOLS[:1], "tf_module", "rp"),
+                                 (profile.RP_HOME_TOOLS[:1], "nova", "admin.cc")):
+        with pytest.raises(EngineError) as err:
+            e._check_harness(_h(home, tools), scope, target)
+        assert err.value.code == "bad_harness", (tools, scope, target)
+    p = profile.of("nova").with_harness(e._check_harness(_h(home, nova_packs.pack("rp").tools), "nova", "rp"), {})
+    assert p.servers() == ("moonlet_tf", "moonlet_rp", "moonlet_ui") and p.env == profile.MCP_ENV
+
+
+@pytest.fixture
+def home_desk(desk):
+    """desk + 롤플레이 홈 노바 대화(대상 `rp`) + 공통 파일 rules.md."""
+    (desk.root / "rules.md").write_text("# 공통 규칙\n- 답은 900-1200자\n")
+    _git(desk.root, "add", "-A")
+    _git(desk.root, "commit", "-qm", "규칙")
+    desk.home = desk.e.store.add_session(0, "노바", "claude-sonnet-5", None, "claude", scope="nova", target="rp")["id"]
+    return desk
+
+
+def test_home_hook_reads_common_files_and_lists_plays(home_desk):
+    d = home_desk
+    (d.root / ".hidden").mkdir()
+    (d.root / ".hidden" / "x.md").write_text("숨은 글\n")
+    got = _call(d, "read_common", sid=d.home)
+    assert got["ok"] and got["paths"] == ["rules.md", "templates/play.md"], got["paths"]
+    assert "답은 900-1200자" in got["files"]["rules.md"]
+    dump = json.dumps(got, ensure_ascii=False)
+    assert "말투: 존댓말" not in dump and "숨은 글" not in dump and "rp.py" not in dump  # plays/·숨은 폴더·tools/ 밖만
+    plays = _call(d, "list_plays", sid=d.home)
+    assert plays["ok"] and {p["session"] for p in plays["plays"]} == {d.play, d.other_play}
+    mine = next(p for p in plays["plays"] if p["session"] == d.play)
+    assert mine["title"] == "비 오는 포장마차" and mine["nova_target"] == f"rp:{d.play}" and "이름: 서하" in mine["play_head"]
+    assert d.plain not in {p["session"] for p in plays["plays"]}  # 표시 없는 레포 세션은 아니다
+
+
+def test_home_hook_write_common_needs_owner_said_and_stays_in_common(home_desk):
+    d = home_desk
+    new = "# 공통 규칙\n- 답은 600-800자"
+    for said in ("", "1"):  # 확인 말 없음 · 대화에 없는 말
+        got = _call(d, "write_common", {"path": "rules.md", "text": new, "owner_said": said}, sid=d.home)
+        assert got["ok"] is False and "owner_said" in got["error"], said
+    d.e.store.add_event(d.home, None, "user", {"text": "모든 롤플레이에서 답을 더 짧게 해 줘"})
+    d.e.store.add_event(d.home, None, "user", {"text": "1"})
+    got = _call(d, "write_common", {"path": "rules.md", "text": new, "owner_said": "1"}, sid=d.home)
+    assert got["ok"] and (got["done"], got["commit"]) == ("바꿈", "커밋함"), got
+    assert "다음 턴부터 모든 롤플레이" in got["message"] and "600-800자" in (d.root / "rules.md").read_text()
+    assert _git(d.root, "show", "--name-only", "--format=", "HEAD").splitlines() == ["rules.md"]  # 그 파일만 커밋
+    assert _call(d, "write_common", {"path": "templates/새틀.md", "text": "틀", "owner_said": "1"}, sid=d.home)["done"] == "새로 씀"
+    # 빈 글(지우기) · 밖을 가리키는 길 → 거절
+    (d.root / "templates" / "out.md").symlink_to(d.base / "play.md")
+    (d.root / "lnk").symlink_to(d.root / "plays")
+    for path, text in (("rules.md", " "), ("plays/x.md", "x"), (f"plays/{d.play}/play.md", "x"), ("tools/x.md", "x"), (".git/x.md", "x"),
+                       ("../x.md", "x"), ("templates/../../x.md", "x"), ("templates/out.md", "x"), ("lnk/x.md", "x"),
+                       ("a/.h/x.md", "x"), ("rules.txt", "x"), ("/etc/x.md", "x"), ("", "x"), (".md", "x")):
+        got = _call(d, "write_common", {"path": path, "text": text, "owner_said": "1"}, sid=d.home)
+        assert got["ok"] is False, path
+    assert "존댓말" in (d.base / "play.md").read_text() and not (d.root.parent / "x.md").exists()
+    assert not (d.root / "plays" / "x.md").exists() and not (d.root / "tools" / "x.md").exists()
+
+
+def test_hook_refuses_crossed_ops(home_desk):
+    d = home_desk
+    for op in rpdesk.OPS:  # 홈 대화에서 세션 op
+        got = _call(d, op, {"owner_said": "1"}, sid=d.home)
+        assert got["ok"] is False and "read_common" in got["error"], op
+    for op in rpdesk.HOME_OPS:  # 세션 대화에서 홈 op
+        got = _call(d, op, {"owner_said": "1"})
+        assert got["ok"] is False and "read_play" in got["error"], op
+    sid = d.e.store.add_session(0, "x", "claude-sonnet-5", None, "claude", scope="griffin", target="rp")["id"]
+    assert _call(d, "read_common", sid=sid)["ok"] is False  # 그리핀 세션은 여전히 못 쓴다
