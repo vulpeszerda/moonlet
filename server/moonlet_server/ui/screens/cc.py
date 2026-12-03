@@ -168,7 +168,7 @@ def session_link(sid: int) -> str:
 
 
 def copy_link(sid: int) -> dict:
-    return copy(session_link(sid), "대화 링크를 복사했어요")
+    return copy(session_link(sid), app_links.COPY_DONE)
 
 
 def archive_command(s: dict, from_list: bool = False) -> dict:
@@ -392,7 +392,8 @@ def nova_menu(s: dict, version: int, title: str, new: bool = True) -> dict:
     시트를 모르는 앱(렌더러 12 아래)은 이전 대화로 바로 간다."""
     from ... import nova_packs
     items = [m for m in nova_packs.menu(s) if new or m["icon"] == "history"]
-    go = [navigate(m["do"]["route"], **m["do"]["params"]) for m in items]
+    # 대화 링크 복사 줄(세션이 있을 때만, DV-5907)은 이동이 아니라 복사
+    go = [copy_link(s["id"]) if "copy" in m["do"] else navigate(m["do"]["route"], **m["do"]["params"]) for m in items]
     if version < SHEET_RENDERER:
         return go[0]
     return sheet(title, card(*[icon_item(m["title"], m["icon"], supporting=m["note"], action=g) for m, g in zip(items, go)],
@@ -406,10 +407,8 @@ def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
     sid = {"s": s["id"]} if sid_arg else {}
     return [x for x in (
         icon_item("제목 바꾸기", "edit", supporting="목록에 보이는 이름을 고쳐요", action=navigate("admin.cc/rename", s=s["id"])),
-        # 롤플레이 세션(엔진 menu)은 링크 줄이 없다 — 상황극을 개발 대화·tf 티켓으로 옮기는 길이라(UX 명세 DV-5532 2절)
-        None if s.get("menu") == "roleplay" else
-        icon_item("대화 링크 복사", "link", supporting="다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
-                  action=copy_link(s["id"])),
+        # 롤플레이 세션에도 링크 줄을 둔다(집주인 지시 LEADER-1230, UX 명세 DV-5907)
+        icon_item(app_links.COPY_TITLE, "link", supporting=app_links.COPY_NOTE, action=copy_link(s["id"])),
         icon_item("다시 시작", "unarchive", supporting="보관함에서 꺼내 이 대화를 이어 가요", action=call("reopen", **sid)) if closed else
         icon_item("보관하기", "archive", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
                   action=archive_command(s, from_list=sid_arg)),

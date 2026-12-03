@@ -58,8 +58,9 @@ class MainActivity : ComponentActivity() {
             return
         }
         // 이 액티비티는 공개(exported)라 data 링크는 늘 앱 밖에서 온다 — 미리 채우기 값은 뺀다(#829). 앱 안 링크는 인텐트를 거치지 않는다.
+        // 대화 링크는 그 대화가 사는 메뉴(노바·롤플레이·tf 모듈 대화) 탭에서 연다(DV-5907).
         ScreenLink.parse(intent.dataString.orEmpty())?.let {
-            core.openRequests.value = it.fromOutside()
+            core.openFromOutside(it)
             return
         }
         // 화면 extra는 알림이 비공개 진입점(NOTIFICATION_ENTRY, exported=false)으로 보낸 것만 믿는다(#829). 다른 앱이 MainActivity로 직접 보낸 extra는 버린다.

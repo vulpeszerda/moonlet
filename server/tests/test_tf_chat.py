@@ -70,12 +70,12 @@ def test_list_is_griffin_session_list_with_only_module_slots(env):
     assert rows[31]["detail"].startswith("답하는 중 · ") and rows[31]["state"] == "running"
     assert (rows[32]["detail"], rows[32]["state"]) == ("안 읽음 · 2시간 전", "unread")
     assert (rows[35]["detail"], rows[35]["state"]) == ("3일 전", "done")
-    # 줄 ⋮: 제목 바꾸기·보관하기(대화 링크 복사 없음) · 밀어서 보관(답하는 중은 그리핀처럼 밀지 않는다)
-    assert [i["icon"] for i in rows[35]["menu"]] == ["edit", "archive"] and rows[35]["swipe"]["do"]["op"] == "archive"
+    # 줄 ⋮: 제목 바꾸기·대화 링크 복사(LEADER-1230, DV-5907)·보관하기 · 밀어서 보관(답하는 중은 그리핀처럼 밀지 않는다)
+    assert [i["icon"] for i in rows[35]["menu"]] == ["edit", "link", "archive"] and rows[35]["swipe"]["do"]["op"] == "archive"
     assert rows[31]["swipe"] is None and rows[31]["do"] == {"route": "admin.cc/session", "params": {"s": "31"}}
     assert d["topics"] == [cc.scope_topic("tf_module")]
     arch = client.get("/api/cc/list", params={**P, "archive": 1}, headers=owner).json()
-    assert [r["id"] for r in arch["sessions"]] == [33] and [i["icon"] for i in arch["sessions"][0]["menu"]] == ["edit", "unarchive"]
+    assert [r["id"] for r in arch["sessions"]] == [33] and [i["icon"] for i in arch["sessions"][0]["menu"]] == ["edit", "link", "unarchive"]
     # 그리핀 목록·홈에는 나오지 않는다(엔진 목록 기본 griffin)
     home = client.get("/api/cc/list", params={"v": 4}, headers=owner).json()
     assert not {31, 32, 35} & {s["id"] for s in home["sessions"]}
@@ -127,8 +127,8 @@ def test_session_view_fills_only_module_slots_and_send_carries_harness(env):
     c = v["composer"]
     # 입력창: 보내기·중지·대기열 — [+]·칩·`!` 없음
     assert (c["attach"], c["tools"], c["plus"], c["bang"], c["stop"], c["queues"]) == (None, None, [], False, True, True)
-    # ⋮: 제목 바꾸기·보관하기(링크 복사 없음) · 칩 줄·tf 띠 없음
-    assert [i["icon"] for i in v["menu"]] == ["edit", "archive"] and v["chips"] == [] and v["band"] is None
+    # ⋮: 제목 바꾸기·대화 링크 복사(LEADER-1230, DV-5907)·보관하기 · 칩 줄·tf 띠 없음
+    assert [i["icon"] for i in v["menu"]] == ["edit", "link", "archive"] and v["chips"] == [] and v["band"] is None
     r = client.post("/api/cc/sessions/31/op/send", json={"args": {"text": "고마워", "cid": "m1"}}, headers=owner)
     assert r.status_code == 200, r.text
     [send] = [x for x in e.calls if x[0] == "send"]

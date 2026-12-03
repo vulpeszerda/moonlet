@@ -365,7 +365,7 @@ class NovaTest {
                 s.frames(30)
                 s.save("nova-session-menu-open$dark")
             }
-            // [⋮] 바텀시트: 이전 대화(이 메뉴 노바 목록) · 새 대화 — 둘 다 아이콘 있는 같은 꼴 줄
+            // [⋮] 바텀시트: 이전 대화(이 메뉴 노바 목록) · 새 대화 · 대화 링크 복사(LEADER-1230, DV-5907) — 모두 아이콘 있는 같은 꼴 줄
             val ran = mutableListOf<ChatDo>()
             Scene(SHEET_H, mode) { Column { SessionMenuSheet(novaView.title, novaView.menu, run = { ran += it }, close = {}) } }.use { s ->
                 s.save("nova-session-menu$dark")
@@ -376,9 +376,12 @@ class NovaTest {
                 }
             }
             assertEquals(listOf("admin.cc" to params, "admin.cc/new" to params),
-                ran.map { it.route!! to it.params }.distinct(), "$mode: 위에서부터 이전 대화 · 새 대화")
+                ran.filter { it.route != null }.map { it.route!! to it.params }.distinct(), "$mode: 위에서부터 이전 대화 · 새 대화")
+            assertEquals(listOf("moonlet://griffin/${novaView.id}" to "대화 링크를 복사했어요"),
+                ran.filter { it.copy != null }.map { it.copy to it.message }.distinct(), "$mode: 맨 끝 줄은 대화 링크 복사")
+            assertEquals("moonlet://griffin/${novaView.id}", ran.last().copy, "$mode: 링크 줄은 맨 아래(위에서부터 눌러 마지막)")
         }
-        assertEquals(listOf("history", "add"), novaView.menu.map { it.icon })
+        assertEquals(listOf("history", "add", "link"), novaView.menu.map { it.icon })
         assertTrue(novaView.items.any { it.type == "answer" }, "실제 서버 대화 데이터(답 줄)")
         assertEquals("nova", novaView.glyph)
         assertEquals("admin.cc", (novaNew.start["target"])?.jsonPrimitive?.content)

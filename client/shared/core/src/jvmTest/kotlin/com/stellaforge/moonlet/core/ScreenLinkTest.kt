@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.core
 
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -45,5 +46,25 @@ class ScreenLinkTest {
         // LEADER-1101: 다른 앱이 Moonlet 안에 아무 페이지나 띄우지 못하게 u를 뺀다. 기사 번호는 그대로
         assertEquals(mapOf("id" to "3"), ScreenLink.parse("moonlet://news/article?id=3&u=https://e.org")!!.fromOutside().params)
         assertEquals(mapOf("p" to "tech"), ScreenLink.parse("moonlet://news?p=tech")!!.fromOutside().params)  // 다른 메뉴의 p는 그대로
+    }
+
+    @Test
+    fun conversationLinkMovesToTheMenuTheSessionLivesIn() = runBlocking {
+        // DV-5907: 노바·롤플레이·tf 모듈 대화도 같은 주소 moonlet://griffin/<번호> — 서버가 알려 준 메뉴 탭에서 연다
+        val homes = mapOf(41 to "news", 338 to "roleplay", 31 to "tf", 803 to "stock", 3 to "admin.cc")
+        val asked = mutableListOf<Int>()
+        val home: suspend (Int) -> String? = { sid -> asked += sid; homes[sid] }
+        for ((sid, menu) in homes) {
+            assertEquals(ScreenLink(menu, "admin.cc/session", mapOf("s" to "$sid")), ScreenLink.parse("moonlet://griffin/$sid")!!.inHome(home))
+        }
+        // 서버가 모르면(옛 서버·권한 없음·엔진 꺼짐) 지금처럼 그리핀 메뉴
+        assertEquals(ScreenLink("admin.cc", "admin.cc/session", mapOf("s" to "9")), ScreenLink.parse("moonlet://griffin/9")!!.inHome(home))
+        // 대화 링크가 아니면 묻지 않는다
+        asked.clear()
+        val ticket = ScreenLink.parse("moonlet://tf/LEADER-646")!!
+        assertEquals(ticket, ticket.inHome(home))
+        assertEquals(ScreenLink("admin.cc", "admin.cc/new", emptyMap()), ScreenLink("admin.cc", "admin.cc/new", emptyMap()).inHome(home))
+        assertEquals(emptyList(), asked)
+        assertNull(ticket.sessionId)
     }
 }

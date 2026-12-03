@@ -447,6 +447,10 @@ data class SwitchRequest(val branch: String)
 @Serializable
 data class Toasted(val toast: String? = null)
 
+/** 대화가 사는 메뉴(DV-5907, `GET /api/cc/sessions/{sid}/home`) — 노바는 그 노바가 붙은 메뉴, 롤플레이는 롤플레이, tf 모듈 대화는 tf. */
+@Serializable
+data class SessionHome(val menu: String? = null)
+
 /** 레포 추가 몸통(DV-957, `POST /api/cc/repos`). 이름이 비면 폴더 이름. */
 @Serializable
 internal data class RepoRequest(val path: String, val name: String = "")
@@ -895,6 +899,9 @@ interface ChatRepository : ChatBackend {
 
     /** 레포를 그리핀 목록에서 뺀다(DV-957 — 폴더는 그대로). */
     suspend fun deleteRepo(rid: Int): Unit = throw ApiException(404, "레포를 빼지 못했어요")
+
+    /** 대화 [sid]가 사는 메뉴 키(DV-5907). 모르면(이 길이 없는 서버·권한 없음·엔진 꺼짐) null — 부르는 쪽은 그리핀 메뉴로 연다. */
+    suspend fun home(sid: Int): String? = null
 }
 
 class ChatApi(private val api: MoonletApi) : ChatRepository {
@@ -936,6 +943,12 @@ class ChatApi(private val api: MoonletApi) : ChatRepository {
     override suspend fun addRepo(path: String, name: String): AddedRepo = api.griffinAddRepo(RepoRequest(path, name))
 
     override suspend fun deleteRepo(rid: Int) = api.griffinDeleteRepo(rid)
+
+    override suspend fun home(sid: Int): String? = try {
+        api.griffinHome(sid).menu?.takeIf { it.isNotBlank() }
+    } catch (e: ApiException) {
+        null
+    }
 }
 
 @Serializable

@@ -19,6 +19,7 @@ import com.stellaforge.moonlet.core.chat.ChatView
 import com.stellaforge.moonlet.core.chat.OpRequest
 import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.chat.PageFormRequest
+import com.stellaforge.moonlet.core.chat.SessionHome
 import com.stellaforge.moonlet.core.messaging.AckRequest
 import com.stellaforge.moonlet.core.messaging.DeviceRegisterRequest
 import com.stellaforge.moonlet.core.messaging.InboxMessage
@@ -164,6 +165,9 @@ class MoonletApi(
     internal suspend fun griffinSession(sid: Int, pages: Int, since: Int? = null, have: List<String> = emptyList()): ChatView =
         call(HttpMethod.Get, "api/cc/sessions/$sid?pages=$pages" + (since?.let { "&since=$it" } ?: "") +
             (if (since != null && have.isNotEmpty()) "&have=" + have.joinToString(",") else ""))
+
+    /** 대화가 사는 메뉴(DV-5907) — 앱 밖에서 온 대화 링크를 그 메뉴 탭에서 연다. */
+    internal suspend fun griffinHome(sid: Int): SessionHome = call(HttpMethod.Get, "api/cc/sessions/$sid/home")
 
     internal suspend fun griffinOp(sid: Int, name: String, request: OpRequest): OpResult =
         call(HttpMethod.Post, "api/cc/sessions/$sid/op/$name") { setBody(request) }

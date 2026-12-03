@@ -175,9 +175,10 @@ def test_session_view_has_nova_bar_menu_and_send_carries_pack_harness(env):
     # 앱 바: [문양] 대화 제목 / '그리핀'(쉬는 중엔 상태 글 없이), 답하는 중이면 앞에 상태 — 읽기 전용 글은 지웠다(UX-251)
     assert (v["title"], v["subtitle"], v["glyph"]) == ("버튼 색 얘기한 세션 찾아줘", "그리핀", "nova")
     assert client.get("/api/cc/sessions/42", headers=owner).json()["subtitle"] == "답하는 중 · 그리핀"
-    # [⋮]: 이전 대화(이 메뉴 노바 목록) · 새 대화 — 둘 다 아이콘·안내 한 줄
+    # [⋮]: 이전 대화(이 메뉴 노바 목록) · 새 대화 · 대화 링크 복사(맨 끝 — LEADER-1230, DV-5907) — 모두 아이콘·안내 한 줄
     assert [(i["icon"], i["title"], i["do"]) for i in v["menu"]] == [
-        ("history", "이전 대화", {"route": "admin.cc", "params": P}), ("add", "새 대화", {"route": "admin.cc/new", "params": P})]
+        ("history", "이전 대화", {"route": "admin.cc", "params": P}), ("add", "새 대화", {"route": "admin.cc/new", "params": P}),
+        ("link", "대화 링크 복사", {"copy": "moonlet://griffin/41", "message": "대화 링크를 복사했어요"})]
     assert all(i["note"] for i in v["menu"])
     # 입력창: 보내기·대기열·중지 + 아랫줄 모델 칩(그리핀 대화와 같은 칩, 다음 턴부터) · 첨부·[+]·`!`·칩 줄 없음.
     # tf 띠는 이 대화가 보낸 tf 지시가 있을 때만(이 대화는 없다 — 칸은 열려 있다)

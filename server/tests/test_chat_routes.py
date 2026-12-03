@@ -71,7 +71,8 @@ def test_nova_sends_new_names_only_to_apps_that_know_them(env):
         assert not {r for r in routes(new) if r.startswith("admin.cc")}, (path, routes(new))
         assert old == bare and chat_routes.retarget(old, CHAT_NAMES_RENDERER) == new, path
     v = client.get("/api/cc/sessions/41", headers=owner | NEW).json()
-    assert [i["do"] for i in v["menu"]] == [{"route": "chat", "params": NOVA}, {"route": "chat/new", "params": NOVA}]
+    assert [i["do"] for i in v["menu"]] == [{"route": "chat", "params": NOVA}, {"route": "chat/new", "params": NOVA},
+                                            {"copy": "moonlet://griffin/41", "message": "대화 링크를 복사했어요"}]  # 링크는 경로 이름이 아니다
     d = client.get("/api/cc/list", params=NOVA, headers=owner | NEW).json()
     assert d["sessions"][0]["do"] == {"route": "chat/session", "params": {"s": "41"}}
     assert d["topics"] == ["chat:scope:nova"] and cc.scope_topic("nova") == "chat:scope:nova"

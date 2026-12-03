@@ -482,10 +482,42 @@ def slots(s: dict) -> frozenset[str]:
     return p.capabilities - drop
 
 
-# 롤플레이 대화에서 빼는 칸(UX 명세 DV-5532 4절): 브랜치(롤플레이 레포가 흐트러짐)·[+] 작업 위치·`!` 셸·tf 띠·예약·대화 링크(개발 쪽으로 옮기는 길)·
-# 맥락 글(backend·레포·worktree — 상태 글만 남는다). 모델·노력·중지·대기열·다시 받기·[⋮](제목·보관)·첨부는 그리핀 그대로.
+# 롤플레이 대화에서 빼는 칸(UX 명세 DV-5532 4절): 브랜치(롤플레이 레포가 흐트러짐)·[+] 작업 위치·`!` 셸·tf 띠·예약·
+# 맥락 글(backend·레포·worktree — 상태 글만 남는다). 모델·노력·중지·대기열·다시 받기·[⋮](제목·대화 링크·보관)·첨부는 그리핀 그대로.
+# 대화 링크는 집주인 지시로 다시 둔다(LEADER-1230 — 그리핀 대화 화면을 쓰는 모든 대화의 [⋮]에 링크 줄, UX 명세 DV-5907).
 ROLEPLAY_DROP = frozenset({"input.branch", "input.plus", "input.bang", "session.band", "session.chips", "list.schedules",
-                           "session.link", "session.place"})
+                           "session.place"})
+
+# 링크를 앱 밖에서 열 때 고를 메뉴(DV-5907): 노바 대상 → 메뉴 키. 표에 없으면 팩의 menu가 곧 메뉴 키다.
+NOVA_HOME = {nova_packs.ARTICLE: nova_packs.NEWS, nova_packs.RP: ROLEPLAY_MENU}
+GRIFFIN_MENU = "admin.cc"
+TF_MENU = "tf"
+
+
+def home_menu(s: dict) -> str:
+    """세션이 사는 메뉴(DV-5907) — 대화 링크(moonlet://griffin/<번호>)를 앱 밖에서 열 때 그 메뉴 탭에서 연다.
+    그리핀(롤플레이 세션은 롤플레이) · tf 모듈 대화는 tf · 노바는 그 노바가 붙은 메뉴(대상의 팩). 모르는 노바 대상은 그리핀."""
+    scope = chat_plugins.scope_of(s)
+    if scope == chat_plugins.TF_MODULE:
+        return TF_MENU
+    if scope == nova_packs.NOVA:
+        p = nova_packs.pack(s.get("scope_target") or s.get("target"))
+        return NOVA_HOME.get(p.menu, p.menu) if p else GRIFFIN_MENU
+    return ROLEPLAY_MENU if is_roleplay(s) else GRIFFIN_MENU
+
+
+def home_data(ctx: UiContext, sid: int) -> dict:
+    """대화 링크를 열 메뉴(DV-5907, 앱 `GET /api/cc/sessions/{sid}/home`) → {"menu": 메뉴 키}.
+    엔진이 재시작되는 사이에는 대화 화면이 기억한 세션 값으로 본다. 둘 다 없으면 EngineOff."""
+    try:
+        s = ui._engine(ctx).session(sid)["session"]
+    except EngineOff:
+        s = ((ui._recall(ctx, sid) or {}).get("info") or {}).get("session")
+        if s is None:
+            raise
+    from . import nova_guest
+    nova_guest.not_others(ctx, s)  # 남의 기사 토론 대화는 "없는 대화"(LEADER-1177) — 대화 화면과 같다
+    return {"menu": home_menu(s)}
 
 
 OOC_TOOL = {"type": "ooc", "label": "OOC"}  # 롤플레이 입력창 OOC 칩(UX-371) — 옛 앱은 모르는 type이라 action 없는 칩으로 그린다
@@ -606,8 +638,7 @@ def menu_items(s: dict) -> list[dict]:
     closed = s["status"] == "closed"
     archive = (go("admin.cc/close", s=s["id"], **{"from": "session"}) if s.get("worktree_path") else
                op("archive", "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."))
-    link = {"icon": "link", "title": "대화 링크 복사", "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
-            "do": {"copy": ui.session_link(s["id"]), "message": "대화 링크를 복사했어요"}} if "session.link" in slots(s) else None
+    link = app_links.copy_row(s["id"]) if "session.link" in slots(s) else None
     return [x for x in (
         {"icon": "edit", "title": "제목 바꾸기", "note": "목록에 보이는 이름을 고쳐요", "do": go("admin.cc/rename", s=s["id"])},
         link,

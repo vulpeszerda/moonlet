@@ -124,6 +124,15 @@
      "target": "admin.cc"
     }
    }
+  },
+  {
+   "icon": "link",
+   "title": "대화 링크 복사",
+   "note": "다른 그리핀 대화·tf 티켓·메시지에 붙이면 이 대화로 바로 와요",
+   "do": {
+    "copy": "moonlet://griffin/41",
+    "message": "대화 링크를 복사했어요"
+   }
   }
  ],
  "glyph": "nova",
