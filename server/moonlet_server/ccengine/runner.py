@@ -857,22 +857,73 @@ class Engine:
             return None
         return turn if b.live_input(self, turn, prompt) else None
 
-    def _regen_plan(self, sid: int) -> dict:
-        """[다시 받기]를 할 수 없으면 그 이유로 EngineError, 되면 regen.plan."""
+    def _rewind_backend(self, sid: int, what: str, busy_check: bool = True) -> Backend:
+        """[다시 받기]·[✎ 수정]처럼 대화를 되감는 동작이 되는 세션인가 — 아니면 그 이유로 EngineError, 되면 backend."""
         s = self._session(sid)
         if s["status"] == "closed":
             raise EngineError("closed", "끝난 세션이에요", 409)
         b = BACKENDS[s["backend"]]
-        if self.scoped(s):  # 다시 답하기 칸이 없는 소속(#571 3단계) — 화면만 숨기지 않고 여기서도 막는다
-            raise EngineError("bad_option", "이 대화는 다시 받기가 안 돼요", 400)
+        if self.scoped(s):  # 그리핀 밖 소속(#571 3단계) — 화면만 숨기지 않고 여기서도 막는다
+            raise EngineError("bad_option", f"이 대화는 {what}가 안 돼요", 400)
         if not hasattr(b, "regen"):  # bash: 명령을 다시 돌리는 것이라 없다
-            raise EngineError("bad_backend", f"{b.label} 세션은 다시 받기가 안 돼요", 400)
-        if (sid in self.tasks and not self.tasks[sid].done()) or self.pending.get(sid) or self.waiting.get(sid):
-            raise EngineError("busy", "답을 만드는 중이라 끝난 뒤에 다시 받을 수 있어요", 409)
+            raise EngineError("bad_backend", f"{b.label} 세션은 {what}가 안 돼요", 400)
+        if busy_check and ((sid in self.tasks and not self.tasks[sid].done()) or self.pending.get(sid) or self.waiting.get(sid)):
+            raise EngineError("busy", f"답을 만드는 중이라 끝난 뒤에 {what}할 수 있어요", 409)
+        return b
+
+    def _regen_plan(self, sid: int) -> dict:
+        """[다시 받기]를 할 수 없으면 그 이유로 EngineError, 되면 regen.plan."""
+        b = self._rewind_backend(sid, "다시 받기")
         p = regen.plan(self.store.events_of(sid, ("user", "text", "turn_end", "regen")), fork=getattr(b, "regen_fork", False))
         if p is None:
             raise EngineError("no_regen", "다시 받을 답이 없어요", 409)
         return p
+
+    def can_edit(self, sid: int) -> bool:
+        """이 세션에 내 말 [✎ 수정](LEADER-1228)을 띄우나 — 그리핀 소속·되감는 backend·열린 세션. 답 만드는 중은 따로(앱이 흐리게)."""
+        try:
+            self._rewind_backend(sid, "수정", busy_check=False)
+            return True
+        except EngineError:
+            return False
+
+    def edit(self, sid: int, seq: int, text: str, files: list[str] | None = None, ooc: str = "", cid: str | None = None) -> dict:
+        """내 말 [✎ 수정](LEADER-1228·UX-374, regen.plan_edit): 고른 내 말(seq)부터 뒤 대화(내 말·답 모두)를 지우고 고친 말로 새로 잇는다.
+        [다시 받기]와 같은 되감기다 — backend `regen`이 그 말 앞 답 시점에서 잇게 하고(claude 갈라 냄, CLI는 새 대화 + 앞 대화 맥락,
+        OpenRouter는 기록 되감기), 대화 기록은 지우지 않고 `regen` 표지로 가린다. 같은 턴으로 함께 갔던 앞 말들은 다시 보낸다.
+        답 만드는 중이면 409. files: 새로 맡긴 id 또는 이미 이 세션에 올린 파일 이름(고르기 전 말의 첨부를 그대로 다시 붙임)."""
+        if cid and any(e["data"].get("cid") == cid for e in self.store.events_of(sid, ("user",))):
+            return {"ok": True, "fork": False}  # 응답을 잃은 앱이 같은 cid로 다시 보냄 — 이미 고쳐 보냈다(LEADER-775와 같다)
+        b = self._rewind_backend(sid, "수정")
+        ooc = (ooc or "").strip()
+        paths = [self._upload_path(sid, f) for f in files or []]
+        if not text.strip() and not paths and not ooc:
+            raise EngineError("empty", "메시지를 적어 주세요", 400)
+        p = regen.plan_edit(self.store.events_of(sid, ("user", "text", "turn_end", "regen")), seq, fork=getattr(b, "regen_fork", False))
+        if p is None:
+            raise EngineError("no_edit", "이 메시지는 고칠 수 없어요", 409)
+        self.suggestions.pop(sid, None)
+        context = b.regen(self, sid, p)  # 새 대화에 붙일 앞 대화 맥락(없으면 "")
+        self.emit(sid, None, "regen", {"after": p["after"], "fork": p["at"], "edit": seq})
+        data = {"text": text, "queued": False, **({"cid": cid} if cid else {}), **({"ooc": ooc} if ooc else {})}
+        if paths:
+            data["files"] = [{"name": x.name.split("-", 1)[-1], "path": str(x)} for x in paths]
+        self.emit(sid, None, "user", data)
+        prompt, sent = self._resend(sid, b, [*p["messages"], data])
+        self.enqueue(sid, f"{context}\n\n{prompt}" if context else prompt, sent)
+        return {"ok": True, "fork": bool(p["at"])}
+
+    def _resend(self, sid: int, b: Backend, messages: list[dict]) -> tuple[str, list[Path]]:
+        """대화 줄 `user` data들 → 한 턴으로 다시 보낼 글과 붙일 파일(보내기와 같은 꼴 — OOC 지시 머리 포함)."""
+        parts, paths = [], []
+        for m in messages:
+            ps = [x for f in m.get("files") or [] if f.get("path") and (x := Path(f["path"])).is_file()]
+            said = agent_refs(sid, m.get("text") or "")
+            if m.get("ooc"):
+                said = f"{OOC_HEAD}\n{m['ooc']}" + (f"\n\n{OOC_SAID}\n{said}" if said.strip() else "")
+            parts.append(b.message(said, ps))
+            paths += ps
+        return b.joiner.join(parts), paths
 
     def can_regenerate(self, sid: int) -> bool:
         try:
@@ -889,9 +940,7 @@ class Engine:
         p = self._regen_plan(sid)
         context = b.regen(self, sid, p)  # 새 대화에 붙일 앞 대화 맥락(없으면 "")
         self.emit(sid, None, "regen", {"after": p["after"], "fork": p["at"]})
-        msgs = [(m.get("text") or "", [Path(f["path"]) for f in m.get("files") or [] if f.get("path")]) for m in p["messages"]]
-        paths = [x for _, ps in msgs for x in ps if x.is_file()]
-        prompt = b.joiner.join(b.message(agent_refs(sid, t),[x for x in ps if x.is_file()]) for t, ps in msgs)
+        prompt, paths = self._resend(sid, b, p["messages"])
         self.enqueue(sid, f"{context}\n\n{prompt}" if context else prompt, paths)
         return {"ok": True, "fork": bool(p["at"])}
 
@@ -1882,7 +1931,8 @@ class Engine:
                         "answer": {"m": answer, "text": text}}
             if s["id"] != sid:  # 자기 세션 읽기는 경계를 넘지 않아 줄을 남기지 않는다(UX-307)
                 self._peer_notice(sid, turn_id, ("read", s["id"]), f"세션 #{s['id']} 대화를 읽었어요: {title}", {"peer": s["id"]})
-            evs = [e for e in self.store.session_events(s["id"], None, 200) if e["kind"] in ("user", "text")]
+            # [다시 받기]·[✎ 수정]으로 지운 대화는 빼고(LEADER-1228) — 롤플레이 rp turn이 이 길로 직전 대화를 읽는다
+            evs = [e for e in regen.shown(self.store.session_events(s["id"], None, 200)) if e["kind"] in ("user", "text")]
             msgs = [{"seq": e["seq"], "at": e["at"],
                      "who": ORIGIN_WHO.get(e["data"].get("origin"), "집주인") if e["kind"] == "user" else "Claude",
                      "text": (e["data"].get("text") or "")[:PEER_TEXT],

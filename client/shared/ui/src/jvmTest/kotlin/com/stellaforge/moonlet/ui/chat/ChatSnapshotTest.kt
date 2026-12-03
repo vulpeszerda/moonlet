@@ -98,7 +98,10 @@ class ChatSnapshotTest {
                     File(out, "$name.snackbar.native.${suffix}phone.png").writeBytes(png(draw(toast, WIDTH, PHONE_HEIGHT, mode)))
                 }
             }
-            if (name == "roleplay-chat") drawRoleplayComposer(name, session, out)
+            if (name == "roleplay-chat") {
+                drawRoleplayComposer(name, session, out)
+                drawRoleplayEdit(name, session, out)
+            }
         }
         // 목록·보관함(griffin/list/<이름>.json — 서버 GET /api/cc/list, DV-804): SDUI 그림 <이름>.phone.png 옆에
         for (file in File(dir, "griffin/list").listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }) {
@@ -247,6 +250,23 @@ class ChatSnapshotTest {
                 assertTrue(oocBox(after, track) != null, "누른 뒤에도 지시 칸이 보여야 해요($name $scene $mode)")
                 File(out, "$name.$scene.native.${suffix}phone.png").writeBytes(png(image))
             }
+        }
+    }
+
+    /**
+     * 내 말 [✎ 수정](LEADER-1228·UX-374 안 C) — 답이 달린 둘째 내 말(대사 + OOC 지시)을 고른다:
+     *   <이름>.edit-pick.native.{phone,dark.phone}.png — 말풍선을 눌러 아래 [✎ 수정]이 뜬 모습
+     *   <이름>.edit-on.native.{phone,dark.phone}.png — [✎ 수정]을 누른 뒤: 입력창에 원문(대사·지시 칸), 위 띠, 고치는 말 테두리, 아래 대화 흐림
+     */
+    private fun drawRoleplayEdit(name: String, session: () -> ChatSession, out: File) {
+        fun target(s: ChatSession) = s.view!!.items.filter { it.type == "user" }.let { it.getOrNull(1) ?: it.last() }
+        val picked = { session().also { s -> s.pick(target(s).key) } }
+        val editing = { session().also { s -> s.startEdit(target(s)) } }
+        for ((suffix, mode) in listOf("" to ThemeMode.LIGHT, "dark." to ThemeMode.DARK)) {
+            File(out, "$name.edit-pick.native.${suffix}phone.png")
+                .writeBytes(png(draw({ Phone { SessionScreen(remember { picked() }) } }, WIDTH, PHONE_HEIGHT, mode)))
+            File(out, "$name.edit-on.native.${suffix}phone.png")
+                .writeBytes(png(draw({ Phone { SessionScreen(remember { editing() }) } }, WIDTH, PHONE_HEIGHT, mode)))
         }
     }
 

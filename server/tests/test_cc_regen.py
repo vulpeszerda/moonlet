@@ -31,14 +31,14 @@ def test_plan_forks_at_answer_before_last_question():
     events = [ev(1, "user", text="첫 질문"), a(2, "첫 답", "u-2"), ev(3, "turn_end", status="ok"),
               ev(4, "user", text="둘째 질문"), ev(5, "tool", name="Read"), a(6, "둘째 답", "u-6"), ev(7, "turn_end", status="ok")]
     assert regen.plan(events) == {"after": 4, "first": 4, "at": "u-2", "session": "S1", "messages": [{"text": "둘째 질문"}],
-                                  "answered": True}
+                                  "answered": True, "answers": ["둘째 답"]}
 
 
 def test_plan_first_turn_and_queued_questions():
     # 첫 턴: 앞 답이 없으니 새 대화로. 도는 중 줄 선 질문(한 턴으로 간 것)은 함께 다시 보낸다
     events = [ev(1, "user", text="가"), ev(2, "user", text="나", queued=True), a(3, "답", "u-3")]
     assert regen.plan(events) == {"after": 2, "first": 1, "at": None, "session": None,
-                                  "messages": [{"text": "가"}, {"text": "나", "queued": True}], "answered": True}
+                                  "messages": [{"text": "가"}, {"text": "나", "queued": True}], "answered": True, "answers": ["답"]}
 
 
 def test_plan_refuses_without_answer_or_uuid():
@@ -51,7 +51,7 @@ def test_plan_without_fork_ignores_uuid():
     # grok·Codex·Kimi Code·OpenCode·OpenRouter 답에는 uuid가 없다 — 갈라 내지 않으니 막지 않는다(LEADER-642)
     events = [ev(1, "user", text="첫"), a(2, "첫 답"), ev(3, "user", text="둘째"), a(4, "둘째 답")]
     assert regen.plan(events, fork=False) == {"after": 3, "first": 3, "at": None, "session": None, "messages": [{"text": "둘째"}],
-                                              "answered": True}
+                                              "answered": True, "answers": ["둘째 답"]}
     assert regen.plan(events) is None  # claude라면 갈라 낼 자리를 몰라 막는다
 
 
@@ -62,7 +62,7 @@ def test_shown_hides_replaced_answer_and_regen_again():
     assert shown_events(events) == regen.shown(events)  # 서버 화면 쪽 사본도 같은 규칙
     # 또 누르면 앞 답(첫 답)은 옛 대화 S1에 있다 — 그 대화에서 다시 갈라 낸다
     assert regen.plan(events) == {"after": 3, "first": 3, "at": "u-2", "session": "S1", "messages": [{"text": "둘째"}],
-                                  "answered": True}
+                                  "answered": True, "answers": ["새 답"]}
 
 
 def test_chat_icon_only_on_last_answer_next_to_copy():
@@ -199,7 +199,7 @@ def test_plan_after_failed_turn():
     tries = [*failed, ev(6, "regen", after=4, fork="u-2"), ev(7, "turn_end", status="error", error="boom")]
     assert regen.plan(tries) == p
     tries += [ev(8, "regen", after=4, fork="u-2"), a(9, "새 답", "u-9", "S2"), ev(10, "turn_end", status="ok")]
-    assert {**regen.plan(tries), "answered": False} == p
+    assert {**regen.plan(tries), "answered": False, "answers": []} == p
     assert [e["seq"] for e in regen.shown(tries)] == [1, 2, 3, 4, 9, 10]  # 실패한 시도의 오류는 가려진다
     # 화면: 실패한 마지막 턴은 오류 줄 바로 아래에 [다시 받기]만, 앞 답 [복사]에는 없다
     out = chat(regen.shown(failed + []), regen=call("regen"))

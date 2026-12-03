@@ -145,6 +145,15 @@ class MessageIn(BaseModel):
     ooc: str = Field(default="", max_length=4000)  # 롤플레이 OOC 지시(UX-371) — 대사와 따로 남기고 모델에는 머리를 붙여 넘긴다
 
 
+class EditIn(BaseModel):
+    """내 말 [✎ 수정](LEADER-1228): 고른 내 말 seq와 고친 글(보내기와 같은 칸)."""
+    seq: int
+    text: str = Field(default="", max_length=20000)
+    files: list[str] = Field(default_factory=list, max_length=MAX_FILES)
+    cid: str | None = Field(default=None, max_length=64)
+    ooc: str = Field(default="", max_length=4000)
+
+
 class UploadIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     mime: str = Field(default="", max_length=200)
@@ -413,7 +422,9 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         e.live_trace.get(sid, e.turns.get(sid))  # 답 흘림 디버그 기록(LEADER-878)
         # regen: 마지막 답에 [다시 받기]를 붙일 수 있나(LEADER-641) — 대화 하나를 열 때만 센다(목록에는 없음)
         # waiting: 답하는 중에 보낸 대기 메시지와 [지금 보내기]가 되나(LEADER-656)
-        return {"session": {**e.summary(s), "regen": e.can_regenerate(sid)}, "live": e.live_frame(sid), "asks": e.store.open_asks(sid),
+        # edit: 내 말에 [✎ 수정]을 띄우나(LEADER-1228) — 답 만드는 중이어도 true(앱이 흐리게)
+        return {"session": {**e.summary(s), "regen": e.can_regenerate(sid), "edit": e.can_edit(sid)},
+                "live": e.live_frame(sid), "asks": e.store.open_asks(sid),
                 "waiting": e.waiting_of(sid)}
 
     @app.get("/v1/sessions/{sid}/events")
@@ -484,6 +495,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def regenerate(request: Request, sid: int):
         """마지막 답 [다시 받기](LEADER-641) → {ok, fork}. fork = 앞 답에서 갈라 냄, 아니면 첫 턴이라 새 대화."""
         return eng(request).regenerate(sid)
+
+    @app.post("/v1/sessions/{sid}/edit")
+    async def edit(request: Request, sid: int, body: EditIn):
+        """내 말 [✎ 수정](LEADER-1228) → {ok, fork}: 그 말부터 뒤 대화를 가리고 고친 말로 새로 잇는다. 답 만드는 중이면 409."""
+        return eng(request).edit(sid, body.seq, body.text, body.files, ooc=body.ooc, cid=body.cid)
 
     @app.post("/v1/sessions/{sid}/jobs/{job_id}/stop")
     async def stop_job(request: Request, sid: int, job_id: str):

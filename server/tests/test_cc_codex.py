@@ -339,6 +339,23 @@ def test_regenerate_starts_fresh_thread_with_earlier_talk(ceng, crepo, tmp_path)
     assert calls(tmp_path)[-1]["resume"] == new_id and calls(tmp_path)[-1]["prompt"] == "셋째"
 
 
+def test_edit_starts_fresh_thread_without_deleted_talk(ceng, crepo, tmp_path):
+    """내 말 [✎ 수정](LEADER-1228): 되감기는 [다시 받기]와 같다 — 새 thread에 고른 말 앞 대화만 맥락으로, 지운 말·답은 없다."""
+    sid = new(ceng, crepo, "첫 질문")
+    send(ceng, sid, "이름은 토리야")
+    send(ceng, sid, "셋째 질문")
+    seq = [e for e in ceng.events(sid) if e["kind"] == "user"][1]["seq"]
+    assert ceng.post(f"/v1/sessions/{sid}/edit", {"seq": seq, "text": "이름은 비밀이야"}) == {"ok": True, "fork": False}
+    ceng.wait(lambda: len(ends(ceng, sid)) >= 4, what="턴 끝 4개")
+    ceng.wait_idle(sid)
+    c = calls(tmp_path)[-1]
+    assert c["resume"] is None and c["prompt"].endswith("\n\n이름은 비밀이야")
+    assert "<지난 대화>\n[집주인] 첫 질문\n\n[Codex] Codex 답: 첫 질문\n</지난 대화>" in c["prompt"]
+    assert "토리" not in c["prompt"] and "셋째" not in c["prompt"]
+    shown = [e["data"]["text"] for e in regen.shown(ceng.events(sid)) if e["kind"] in ("user", "text")]
+    assert shown == ["첫 질문", "Codex 답: 첫 질문", "이름은 비밀이야", "Codex 답: 이름은 비밀이야"]
+
+
 # ── 진짜 codex(이 맥) ──
 
 @pytest.mark.live

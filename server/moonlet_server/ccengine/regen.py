@@ -10,6 +10,9 @@
 
 대화 기록은 지우지 않는다. 엔진이 `regen` 표지 이벤트({"after": 마지막 질문 seq})를 남기면, 화면은 그 질문 뒤부터 표지까지의
 옛 답을 빼고 그린다(`shown`) — 질문 말풍선은 그대로, 그 아래 새 답.
+
+내 말 [✎ 수정](LEADER-1228, `plan_edit`)도 같은 길이다: 표지의 after를 고른 내 말 바로 앞으로 두어 그 말부터 뒤 대화를 가리고,
+backend `regen`이 같은 방법으로 그 말 앞 답 시점에서 잇게 한 뒤 고친 말을 새 내 말로 보낸다.
 """
 
 
@@ -46,4 +49,35 @@ def plan(events: list[dict], fork: bool = True) -> dict | None:
     start = 0 if anchor is None else anchor + 1
     # 앞 답 뒤에 쌓인 질문들(도는 중 줄 서서 한 턴으로 간 것)을 모두 다시 보낸다
     return {"after": ev[last]["seq"], "first": ev[start]["seq"], "at": mark.get("uuid"), "session": mark.get("session"),
-            "messages": [e.get("data") or {} for e in ev[start:last + 1]], "answered": answered}
+            "messages": [e.get("data") or {} for e in ev[start:last + 1]], "answered": answered,
+            "answers": _answers(seen, ev[last]["seq"])}
+
+
+def _answers(seen: list[dict], after: int) -> list[str]:
+    """seq `after` 뒤에 보이는 답 글(턴마다 이어 붙임, 순서대로) — OpenRouter가 기록 끝의 답과 맞춰 되감을 쌍 수를 센다."""
+    turns: dict = {}
+    for e in seen:
+        if e.get("kind") == "text" and (e.get("seq") or 0) > after:
+            turns.setdefault(e.get("turn") or e.get("seq"), []).append(((e.get("data") or {}).get("text") or "").strip())
+    return ["\n\n".join(x for x in t if x) for t in turns.values()]
+
+
+def plan_edit(events: list[dict], target: int, fork: bool = True) -> dict | None:
+    """내 말 [✎ 수정](LEADER-1228·UX-374): 고른 내 말(seq `target`)과 그 뒤 대화를 지우고 고친 말로 다시 잇는 계획.
+    [다시 받기](plan)의 "그 앞 답 시점으로 되감기"를 고른 말 바로 앞까지로 넓힌 것이다 — 돌려주는 꼴도 같다:
+    {"after": target-1(표지가 target부터 가린다), "first": 다시 보낼 첫 질문 seq, "at"·"session": 갈라 낼 앞 답(claude),
+    "messages": 고른 말 앞, 앞 답 뒤에 남는 질문 data(한 턴으로 같이 간 것 — 다시 보낸다), "answered", "answers": 지워질 답 글}.
+    None = 고칠 수 없다(보이는 내 말이 아님 · `!` 명령 · 갈라 내야 하는데 앞 답 uuid가 없는 옛 기록)."""
+    seen = shown(events)
+    ev = [e for e in seen if e.get("kind") == "text" or (e.get("kind") == "user" and not (e.get("data") or {}).get("shell"))]
+    idx = next((i for i, e in enumerate(ev) if e["kind"] == "user" and e.get("seq") == target), None)
+    if idx is None:
+        return None
+    anchor = max((i for i in range(idx) if ev[i]["kind"] == "text"), default=None)
+    mark = (ev[anchor].get("data") or {}) if anchor is not None and fork else {}
+    if fork and anchor is not None and not (mark.get("uuid") and mark.get("session")):
+        return None
+    start = 0 if anchor is None else anchor + 1
+    answers = _answers(seen, target)
+    return {"after": target - 1, "first": ev[start]["seq"], "at": mark.get("uuid"), "session": mark.get("session"),
+            "messages": [e.get("data") or {} for e in ev[start:idx]], "answered": bool(answers), "answers": answers}

@@ -269,12 +269,25 @@ class OpenRouterBackend:
 
     def regen(self, engine, sid: int, p: dict) -> str:
         """[다시 받기](LEADER-642): 대화 기록이 엔진 파일이라 그대로 되감는다 — 끝의 질문·답 한 쌍을 빼면 다음 요청은 그 앞 대화 위에 같은 질문이다.
-        답 없이 끝난 턴(오류·빈 답, 실패한 다시 받기 — LEADER-657)은 기록에 붙지 않았으니 되감지 않는다(앞 턴 한 쌍을 지우게 된다)."""
+        답 없이 끝난 턴(오류·빈 답, 실패한 다시 받기 — LEADER-657)은 기록에 붙지 않았으니 되감지 않는다(앞 턴 한 쌍을 지우게 된다).
+        [✎ 수정](LEADER-1228)은 지워질 답이 여럿일 수 있어, 기록 끝의 답들이 지워질 답(p["answers"])과 같을 때만 그 쌍들을 뺀다.
+        다르면(긴 대화 요약으로 접힘 등) 기록을 비우고 그 앞 대화 글을 맥락으로 붙인다 — 지운 대화가 모델에 남지 않게."""
         hist = self.history(engine)
         msgs = hist.load(sid)
-        if p["answered"] and len(msgs) >= 2 and (msgs[-2]["role"], msgs[-1]["role"]) == ("user", "assistant"):
-            hist.replace(sid, msgs[:-2])
-        return ""
+        answers = p.get("answers") or []
+        n = len(answers)
+        if not p["answered"] or n == 0:
+            return ""
+        tail = msgs[-2 * n:] if len(msgs) >= 2 * n else []
+        if tail and all(m["role"] == ("user", "assistant")[i % 2] for i, m in enumerate(tail)) \
+                and [m["content"].strip() for m in tail[1::2]] == answers:
+            hist.replace(sid, msgs[:-2 * n])
+            return ""
+        if n == 1 and len(msgs) >= 2 and (msgs[-2]["role"], msgs[-1]["role"]) == ("user", "assistant"):
+            hist.replace(sid, msgs[:-2])  # [다시 받기] 그대로 — 마지막 한 쌍(답 글이 기록과 조금 달라도)
+            return ""
+        hist.replace(sid, [])
+        return engine._history(sid, before=p["first"], who=self.label)
 
     # ── 한 턴 ──
     def _attachments(self, engine, sid: int, files: list[Path], vision: bool, limit: int) -> tuple[list[str], list[dict], list[str]]:

@@ -86,6 +86,88 @@ class ChatSessionTest {
         assertTrue(repo.views >= 1) // 보낸 뒤 데이터를 다시 받는다
     }
 
+    /** [✎ 수정](LEADER-1228·UX-374): 고를 내 말(답이 달린 앞 말) — 링크 칩으로 뺀 원문·OOC 지시·이미 올린 첨부. */
+    private val sent = ChatItem("ev:4", "user", text = "이름은 토리야", src = "[답 · 고양이](moonlet://griffin/3?m=2) 이름은 토리야",
+        ooc = "장면: 비 오는 밤", files = listOf(com.stellaforge.moonlet.core.chat.ChatFile("cat.png", "PNG", image = true, id = "0001-cat.png")))
+    private val editable = ChatView(id = 3, edit = true, items = listOf(ChatItem("ev:1", "user", text = "첫"), sent, ChatItem("ev:9", "user", text = "셋째")))
+
+    @Test
+    fun editFillsTheComposerWithTheOriginalAndKeepsTheDraftAside() = runBlocking {
+        val repo = Repo(editable)
+        val s = session(repo)
+        s.load()
+        s.text = TextFieldValue("쓰던 글")
+        s.files += ComposerFile("k1", "b.png", "image/png", fileId = "st_9")
+        s.pick("ev:4")
+        assertEquals("ev:4", s.picked) // 누르면 [✎ 수정]이 뜬다(한 번에 하나)
+        s.pick("ev:9")
+        assertEquals("ev:9", s.picked)
+        s.pick("ev:9")
+        assertEquals(null, s.picked) // 같은 말풍선을 다시 누르면 닫힌다
+        s.startEdit(sent)
+        assertEquals(null, s.picked)
+        assertEquals(sent.src, s.text.text) // 원문 그대로(링크 칩 포함)
+        assertEquals("장면: 비 오는 밤", s.ooc.text)
+        assertTrue(s.oocOpen)
+        assertEquals(listOf("0001-cat.png"), s.files.map { it.fileId })
+        assertEquals(4, s.editing?.seq)
+        s.cancelEdit() // ✕: 대화는 그대로, 쓰던 글이 돌아온다
+        assertEquals(null, s.editing)
+        assertEquals("쓰던 글", s.text.text)
+        assertEquals("", s.ooc.text)
+        assertEquals(listOf("st_9"), s.files.map { it.fileId })
+        assertTrue(repo.ops.isEmpty())
+    }
+
+    @Test
+    fun sendingAnEditCallsEditWithTheSeqAndRestoresTheDraft() = runBlocking {
+        val repo = Repo(editable)
+        val s = session(repo)
+        s.load()
+        s.text = TextFieldValue("쓰던 글")
+        s.startEdit(sent)
+        s.text = TextFieldValue("이름은 비밀이야")
+        s.send()
+        val (name, args) = repo.ops.single()
+        assertEquals("edit", name) // 확인 창 없이 바로
+        assertEquals(4, args["seq"]!!.jsonPrimitive.content.toInt())
+        assertEquals("이름은 비밀이야", args["text"]!!.jsonPrimitive.content)
+        assertEquals("장면: 비 오는 밤", args["ooc"]!!.jsonPrimitive.content)
+        assertEquals("0001-cat.png", (args["files"] as JsonArray).single().jsonObject["file_id"]!!.jsonPrimitive.content)
+        assertEquals(null, s.editing)
+        assertEquals("쓰던 글", s.text.text) // 보낸 뒤 쓰던 글을 되돌린다
+        assertTrue(s.pending.isEmpty()) // 보통 보내기 말풍선은 띄우지 않는다 — 서버가 대화를 다시 그린다
+    }
+
+    @Test
+    fun failedEditStaysInEditMode() = runBlocking {
+        val repo = Repo(editable).apply { fail = "답을 만드는 중이라 끝난 뒤에 수정할 수 있어요" }
+        val s = session(repo)
+        s.load()
+        s.text = TextFieldValue("쓰던 글")
+        s.startEdit(sent)
+        s.text = TextFieldValue("고친 글")
+        s.send()
+        assertEquals(4, s.editing?.seq) // 고친 글을 잃지 않는다
+        assertEquals("고친 글", s.text.text)
+        s.cancelEdit()
+        assertEquals("쓰던 글", s.text.text)
+    }
+
+    @Test
+    fun editIsBlockedWhileAnswering() = runBlocking {
+        val s = session(Repo(editable.copy(stoppable = true)))
+        s.load()
+        s.pick("ev:4")
+        assertTrue(s.editBlocked) // [✎ 수정]은 흐리게 — 눌러도 아무 일 없다
+        s.startEdit(sent)
+        assertEquals(null, s.editing)
+        val off = session(Repo(editable.copy(edit = false)))
+        off.load()
+        off.pick("ev:4")
+        assertEquals(null, off.picked) // 그리핀 밖·bash·옛 서버: 말풍선을 눌러도 뜨지 않는다
+    }
+
     @Test
     fun sentTextShowsAtOnceAndLeavesWhenTheServerHasIt() {
         val gate = CompletableDeferred<Unit>()

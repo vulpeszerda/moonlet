@@ -424,6 +424,15 @@ RP_EVENTS = [  # 세션 350: rp turn을 부르는 셸 줄 · 캐릭터 답(대�
                             "\"…서연이? 너 맞지?\"\n\n*그가 어색하게 웃으며 옆 의자의 빗물을 소매로 훔친다.*\n\n"
                             "\"앉아. 십 년 만인데, 우산 하나는 여전히 작은 걸로 들고 다니네.\""}, 350),
     _ev(6, "turn_end", {"status": "ok", "duration_ms": 240000}, 350),
+    # 둘째·셋째 턴 — 답이 달린 앞 말을 [✎ 수정]으로 고치는 장면(LEADER-1228·UX-374)
+    _ev(7, "user", {"text": "\"우동 어때요? 국물이 끝내줘요.\"", "ooc": "손님이 우산을 두고 가게 해 줘"}, 350),
+    _ev(8, "turn_start", {"model": "grok-4.7", "claude_session_id": "g350"}, 350),
+    _ev(9, "text", {"text": "*그는 고개를 끄덕이고 젖은 우산을 의자에 기대 놓았다.*\n\n\"우동 좋지. 너도 하나 할래?\""}, 350),
+    _ev(10, "turn_end", {"status": "ok", "duration_ms": 90000}, 350),
+    _ev(11, "user", {"text": "\"저는 어묵 하나만요. 근데… 우산 두고 가실 거예요?\""}, 350),
+    _ev(12, "turn_start", {"model": "grok-4.7", "claude_session_id": "g350"}, 350),
+    _ev(13, "text", {"text": "*그가 우산을 힐끗 보더니 웃는다.*\n\n\"들켰네. 다음에 돌려받으러 올 핑계.\""}, 350),
+    _ev(14, "turn_end", {"status": "ok", "duration_ms": 80000}, 350),
 ]
 # 노바 대화(LEADER-889, UX-232): 세션 41 — 그리핀 팩 읽기 도구(MCP moonlet_nova) 줄 · 글 흐름 안의 세션 링크가 든 답
 NOVA_EVENTS = [
@@ -609,7 +618,9 @@ class FakeEngine:
         live = (BG_LIVE if sid == BG_SESSION["id"] else LIVE) if s["status"] == "running" else None
         # regen: 엔진이 센 [다시 받기] 가능 여부(LEADER-641·642) — 가짜는 bash가 아닌 쉬는 세션이면 된다고 본다
         regen = s["status"] == "idle" and s.get("backend") != "bash"
-        return {"session": {**s, "regen": regen}, "live": live, "asks": ASKS.get(sid, []),
+        # edit: 내 말 [✎ 수정](LEADER-1228) — 그리핀·bash 아님·열린 세션(답 만드는 중이어도 true, 앱이 흐리게)
+        edit = s["status"] != "closed" and s.get("backend") != "bash" and (s.get("scope") or "griffin") == "griffin"
+        return {"session": {**s, "regen": regen, "edit": edit}, "live": live, "asks": ASKS.get(sid, []),
                 "waiting": self.waiting.get(sid)}  # 답하는 중에 보낸 대기 말풍선(LEADER-656)
 
     def send_now(self, sid):
@@ -701,6 +712,10 @@ class FakeEngine:
 
     def regenerate(self, sid):
         self._go("regenerate", sid)
+        return {"ok": True, "fork": True}
+
+    def edit(self, sid, seq, text, files=None, ooc="", cid=""):
+        self._go("edit", sid, seq, text, list(files or []), ooc, cid)
         return {"ok": True, "fork": True}
 
     def stop_job(self, sid, job_id):

@@ -61,6 +61,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -338,11 +343,20 @@ internal fun ChatRow(item: ChatItem, session: ChatSession, open: OpenLink, copy:
         "user" -> Column(Modifier.fillMaxWidth().padding(start = Space.XXL), horizontalAlignment = Alignment.End) {
             var zoomed by remember { mutableStateOf<ChatFile?>(null) }
             val base = LocalChatBase.current
+            // [✎ 수정](LEADER-1228·UX-374 안 C): 말풍선·지시 블록을 짧게 한 번 누르면 아래에 뜬다. 끌어 고르기·사진 확대·링크는 그대로
+            val tap = if (session.view?.edit == true) Modifier.tapOnce { session.pick(item.key) } else Modifier
+            // 고치는 중인 말은 primary 1dp 테두리
+            val mark = if (session.editing?.key == item.key) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(Radius.LG))
+            else Modifier
             // 롤플레이 OOC 지시(UX-371 2절): 대사 말풍선 위 8dp. 지시만 보냈으면 지시 블록만
-            item.ooc?.takeIf { it.isNotBlank() }?.let { OocBlock(it) }
+            item.ooc?.takeIf { it.isNotBlank() }?.let { OocBlock(it, mark.then(tap)) }
             if (item.ooc.isNullOrBlank() || !item.text.isNullOrEmpty() || item.files.isNotEmpty()) {
                 if (!item.ooc.isNullOrBlank()) Spacer(Modifier.height(Space.SM))
-                UserBubble(item, open, base) { zoomed = it }
+                UserBubble(item, open, base, mark.then(tap)) { zoomed = it }
+            }
+            if (session.picked == item.key) DisableSelection {
+                Spacer(Modifier.height(Space.XS))
+                EditButton(enabled = !session.editBlocked) { session.startEdit(item) }
             }
             zoomed?.let { f -> ImageViewer(resolveUrl(base, f.url!!), f.name, onOriginal = { open(f.url!!) }, onDismiss = { zoomed = null }) }
         }
@@ -392,13 +406,44 @@ internal fun ChatRow(item: ChatItem, session: ChatSession, open: OpenLink, copy:
     }
 }
 
+/**
+ * 내 말풍선 아래 [✎ 수정](LEADER-1228·UX-374 안 C): 연필 `IconSize.M` + "수정"(`labelMedium`, `textMuted`), 누르는 칸 높이 40dp.
+ * 답을 만드는 중이면 흐리게(`textFaint`) 안 눌린다([다시 받기]와 같다).
+ */
+@Composable
+internal fun EditButton(enabled: Boolean, onClick: () -> Unit) {
+    val c = MoonletTheme.colors
+    val tint = if (enabled) c.textMuted else c.textFaint
+    Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(Radius.SM)).clickable(enabled = enabled, onClick = onClick)
+        .padding(horizontal = Space.XS).testTag("edit-message"),
+        horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
+        Icon(MoonletIcons.Edit, contentDescription = null, tint = tint, modifier = Modifier.size(IconSize.M))
+        Text("수정", style = MaterialTheme.typography.labelMedium, color = tint)
+    }
+}
+
+/**
+ * 짧게 한 번 누름만 [onTap](길게 누름은 글 고르기 몫이라 치지 않는다). 안쪽 사진 확대·링크처럼 이미 쓴 누름과 스크롤은 치지 않는다.
+ * 쓴 누름은 소비해, 목록의 "다른 곳 누름"(닫기)이 같은 누름을 다시 보지 않게 한다.
+ */
+internal fun Modifier.tapOnce(onTap: () -> Unit): Modifier = pointerInput(onTap) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() }
+        if (up != null) {
+            up.consume()
+            onTap()
+        }
+    }
+}
+
 /** 내 말 말풍선 한 덩이(글 · 사진 · 파일 칩). 사진을 누르면 [onZoom] — 앱 안에서 크게 본다(LEADER-724 2), 브라우저는 그 안 [원본]으로. */
 @Composable
-private fun UserBubble(item: ChatItem, open: OpenLink, base: String, onZoom: (ChatFile) -> Unit) {
+private fun UserBubble(item: ChatItem, open: OpenLink, base: String, modifier: Modifier = Modifier, onZoom: (ChatFile) -> Unit) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
     // 회색 면 + 본문 글자색(LEADER-472). 라이트 surface_raised는 바탕과 같은 흰색이라 surface_container_high(LEADER-505)
-    Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
+    Column(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(Radius.LG))
         .padding(horizontal = Space.MD, vertical = Space.SM).testTag("user-bubble"), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
         if (!item.text.isNullOrEmpty()) {
             val underline = LocalLinkUnderline.current
@@ -429,11 +474,11 @@ private fun UserBubble(item: ChatItem, open: OpenLink, base: String, onZoom: (Ch
  * 대사 말풍선(회색 면)과 다르게 보여, 캐릭터 밖에서 한 말임을 안다.
  */
 @Composable
-internal fun OocBlock(text: String) {
+internal fun OocBlock(text: String, modifier: Modifier = Modifier) {
     val c = MoonletTheme.colors
     val shape = RoundedCornerShape(Radius.LG)
     Column(
-        Modifier.drawBehind {
+        modifier.drawBehind {
             val r = Radius.LG.toPx()
             val w = 1.dp.toPx()
             drawRoundRect(c.textMuted, topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w),

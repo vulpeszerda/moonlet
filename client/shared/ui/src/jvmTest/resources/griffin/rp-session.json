@@ -153,6 +153,7 @@
  "offline": false,
  "reconnecting": null,
  "chips": [],
+ "edit": true,
  "more": false,
  "pages": 1,
  "seq": 9,

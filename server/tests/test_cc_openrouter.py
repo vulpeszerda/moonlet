@@ -267,6 +267,39 @@ def test_regenerate_rewinds_history_one_pair(eng, fake):
     assert [m["content"] for m in _hist(eng, sid)] == ["첫", "안녕하세요", "둘째", "안녕하세요"]  # 옛 쌍 대신 새 쌍
 
 
+def test_edit_rewinds_history_to_before_the_message(eng, fake):
+    """내 말 [✎ 수정](LEADER-1228): 고른 말부터 뒤의 질문·답 쌍을 모두 빼고 고친 말을 그 앞 대화 위에 보낸다."""
+    sid = _new(eng, text="첫")
+    eng.wait_idle(sid)
+    for t in ("이름은 토리야", "셋째"):
+        eng.post(f"/v1/sessions/{sid}/messages", {"text": t})
+        eng.wait_idle(sid)
+    seq = [e for e in eng.events(sid) if e["kind"] == "user"][1]["seq"]
+    assert eng.post(f"/v1/sessions/{sid}/edit", {"seq": seq, "text": "이름은 비밀이야"}) == {"ok": True, "fork": False}
+    eng.wait(lambda: len(_ends(eng, sid)) >= 4, what="턴 끝 4개")
+    eng.wait_idle(sid)
+    assert [m["content"] for m in fake.calls[-1]["body"]["messages"][1:]] == ["첫", "안녕하세요", "이름은 비밀이야"]
+    assert [m["content"] for m in _hist(eng, sid)] == ["첫", "안녕하세요", "이름은 비밀이야", "안녕하세요"]
+
+
+def test_edit_with_folded_history_starts_over_with_earlier_talk(eng, fake):
+    """기록이 화면과 맞지 않으면(긴 대화 요약으로 접힘 등) 기록을 비우고 고른 말 앞 대화를 글로 붙인다 — 지운 대화가 남지 않게."""
+    sid = _new(eng, text="첫")
+    eng.wait_idle(sid)
+    for t in ("이름은 토리야", "셋째"):
+        eng.post(f"/v1/sessions/{sid}/messages", {"text": t})
+        eng.wait_idle(sid)
+    orb.History(eng.cfg.data_dir / "openrouter").replace(sid, [{"role": "user", "content": "요약: 토리 얘기"},
+                                                             {"role": "assistant", "content": "알겠어요"}])
+    seq = [e for e in eng.events(sid) if e["kind"] == "user"][1]["seq"]
+    eng.post(f"/v1/sessions/{sid}/edit", {"seq": seq, "text": "이름은 비밀이야"})
+    eng.wait(lambda: len(_ends(eng, sid)) >= 4, what="턴 끝 4개")
+    eng.wait_idle(sid)
+    sent = fake.calls[-1]["body"]["messages"][1:]
+    assert len(sent) == 1 and "토리" not in sent[0]["content"] and sent[0]["content"].endswith("이름은 비밀이야")
+    assert "[집주인] 첫" in sent[0]["content"]
+
+
 def test_regenerate_after_failure_does_not_rewind_twice(eng, fake):
     """[다시 받기]가 실패하면(LEADER-657) 기록에 쌍이 붙지 않는다 — 또 누를 때 앞 턴 쌍을 지우지 않고 같은 자리에서 다시 보낸다.
     보통 턴이 답 없이 실패한 것도 같은 길로 다시 받는다."""

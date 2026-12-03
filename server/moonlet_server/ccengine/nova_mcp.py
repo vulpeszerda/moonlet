@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import menus
+from . import menus, regen
 from .permission_mcp import _text
 from .store import GRIFFIN, Store
 
@@ -108,7 +108,8 @@ class Reader:
             return {"error": f"그리핀 세션 {sid}이 없어요"}
         limit = max(1, min(int(limit or READ_LIMIT), READ_LIMIT))
         word = str(query or "").strip().lower()
-        said = [e for e in self.store.events_of(sid, ("user", "text")) if isinstance(e["data"].get("text"), str)]
+        said = [e for e in regen.shown(self.store.events_of(sid, ("user", "text", "regen")))  # 지운 대화는 빼고(LEADER-1228)
+                if e["kind"] in ("user", "text") and isinstance(e["data"].get("text"), str)]
         if word:
             said = [e for e in said if word in e["data"]["text"].lower()]
         said = said[-limit:]
