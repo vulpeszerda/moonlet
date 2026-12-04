@@ -1,10 +1,13 @@
+import asyncio
 import json
+import logging
 import sys
 
 import pytest
 from fastapi.testclient import TestClient
 
-from moonlet_server.claude_login import merge_credentials
+from moonlet_server import claude_login
+from moonlet_server.claude_login import _auth_url, merge_credentials
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 from moonlet_server.security import GoogleIdentity, InvalidToken
@@ -12,19 +15,32 @@ from moonlet_server.security import GoogleIdentity, InvalidToken
 OWNER = "owner@example.com"
 GOOD_CODE = "goodcode123#state456"
 
+OLD_URL = "https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=abc"
+# CLI 2.1.331이 실제로 찍는 꼴(DV-6314, `dvops.py claude-login-probe`로 본 출력 — 토큰 45자는 가짜 값).
+NEW_URL = "https://claude.ai/oauth/authorize?Kx3vQ9pL2mN8rT5wY7zA1bC4dE6fG0hJ-kM_nP3qR5sT7"
+# 옛 CLI는 "visit: " 뒤에 URL을 같은 줄에, 2.1.331은 다음 줄에 찍는다.
+OLD_SEP, NEW_SEP = " ", "\r\n"
+
 # 실제 CLI처럼 OSC 하이퍼링크로 URL을 찍고 PTY에서 코드를 받는 가짜 claude.
 FAKE_CLAUDE = r'''
 import json, os, sys
 state = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "state.json")
 args = sys.argv[1:]
-if args[:2] == ["auth", "status"]:
+if args == ["--version"]:
+    print("2.1.331 (Claude Code)")
+elif args[:2] == ["auth", "status"]:
     logged = os.path.exists(state)
     print(json.dumps({"loggedIn": logged, "authMethod": "claude.ai" if logged else "none",
                       **({"email": "owner@example.com", "subscriptionType": "pro"} if logged else {})}))
 elif args[:2] == ["auth", "login"]:
     assert sys.stdin.isatty()
-    url = "https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=abc"
-    sys.stdout.write("Opening browser to sign in…\r\nIf the browser didn't open, visit: "
+    url = os.environ.get("FAKE_CLAUDE_URL", "OLD_URL")
+    sep = os.environ.get("FAKE_CLAUDE_SEP", " ")
+    if url == "none":
+        print("visit: https://claude.ai/login?next=abc")
+        print("Error: unexpected output")
+        sys.exit(1)
+    sys.stdout.write("Opening browser to sign in…\r\nIf the browser didn't open, visit:" + sep +
                      f"\x1b]8;;{url}\x07\x1b[94m{url}\x1b[39m\x1b]8;;\x07\r\nPaste code here if prompted > ")
     sys.stdout.flush()
     code = sys.stdin.readline().strip()
@@ -34,7 +50,7 @@ elif args[:2] == ["auth", "login"]:
     else:
         print("Login failed: Request failed with status code 400")
         sys.exit(1)
-'''.replace('"GOOD"', repr(GOOD_CODE))
+'''.replace('"GOOD"', repr(GOOD_CODE)).replace('"OLD_URL"', repr(OLD_URL))
 
 
 class FakeGoogle:
@@ -69,14 +85,17 @@ def login(client, email: str) -> dict:
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def test_login_flow_with_code(client):
+@pytest.mark.parametrize("url,sep", [(OLD_URL, OLD_SEP), (NEW_URL, NEW_SEP)], ids=["old", "2.1.331"])
+def test_login_flow_with_code(client, monkeypatch, url, sep):
+    monkeypatch.setenv("FAKE_CLAUDE_URL", url)
+    monkeypatch.setenv("FAKE_CLAUDE_SEP", sep)
     owner = login(client, OWNER)
     status = client.get("/api/claude/status", headers=owner).json()
     assert status["logged_in"] is False and status["pending"] is None
 
     r = client.post("/api/claude/login", headers=owner)
     assert r.status_code == 200, r.text
-    assert r.json()["url"] == "https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=abc"
+    assert r.json()["url"] == url
     assert client.get("/api/claude/status", headers=owner).json()["pending"]["url"] == r.json()["url"]
 
     r = client.post("/api/claude/login/code", json={"code": f"  {GOOD_CODE}\n"}, headers=owner)
@@ -133,6 +152,51 @@ def test_claude_is_owner_only_even_for_other_captains(client):
     assert "files" not in {p["key"] for p in client.get("/api/admin/permissions", headers=owner).json()}
     assert client.patch("/api/admin/roles/crew", json={"permissions": ["home", "files"]}, headers=owner).status_code == 400
     assert client.get("/api/files/targets", headers=mate).json()["error"] == "not_owner"
+
+
+def test_auth_url_prefers_manual_code_url():
+    assert _auth_url(f"visit:\n{NEW_URL}\nPaste code here if prompted > ") == NEW_URL
+    # 옛 CLI가 두 URL을 함께 찍어도 휴대폰용 code=true를 고른다.
+    both = f"https://claude.ai/oauth/authorize?client_id=x&redirect_uri=http://localhost:5555\n{OLD_URL}"
+    assert _auth_url(both) == OLD_URL
+    assert _auth_url("https://claude.ai/login?next=x") is None
+
+
+def test_missing_url_is_logged_with_cli_version(client, monkeypatch, caplog):
+    monkeypatch.setenv("FAKE_CLAUDE_URL", "none")
+    owner = login(client, OWNER)
+    with caplog.at_level(logging.ERROR, logger="moonlet_server.claude_login"):
+        r = client.post("/api/claude/login", headers=owner)
+    assert r.status_code == 502 and "unexpected output" in r.text
+    [record] = [r for r in caplog.records if "URL을 출력에서 찾지 못했습니다" in r.getMessage()]
+    assert "2.1.331" in record.getMessage() and "next=abc" not in record.getMessage()
+
+
+def test_status_syncs_keychain_when_only_file_has_new_login(tmp_path, monkeypatch):
+    # 앱 밖(tmux)에서 로그인해 새 인증이 파일에만 있으면, 상태를 볼 때 키체인을 맞춰 로그인으로 보여야 한다.
+    fake = tmp_path / "claude"
+    fake.write_text(f"#!{sys.executable}\n{FAKE_CLAUDE}")
+    fake.chmod(0o755)
+    config_dir = tmp_path / "claude-config"
+    config_dir.mkdir()
+    synced = []
+
+    def sync():  # 키체인에 옮기면 CLI가 로그인으로 본다
+        synced.append(1)
+        (config_dir / "state.json").write_text("{}")
+        return True
+
+    monkeypatch.setattr(claude_login, "_sync_keychain_from_file", sync)
+    manager = claude_login.ClaudeLoginManager(str(fake), str(config_dir))
+    try:
+        manager.keychain_sync = False
+        assert asyncio.run(manager.status()).logged_in is False and not synced
+        manager.keychain_sync = True
+        assert asyncio.run(manager.status()).logged_in is True and synced == [1]
+        # 이미 로그인이면 키체인을 건드리지 않는다.
+        assert asyncio.run(manager.status()).logged_in is True and synced == [1]
+    finally:
+        manager.close()
 
 
 def test_merge_credentials_only_when_file_is_newer():

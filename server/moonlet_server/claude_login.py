@@ -27,8 +27,11 @@ log = logging.getLogger(__name__)
 
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 _ANSI = re.compile(r"\x1b\][^\x07]*\x07|\x1b\[[0-?]*[ -/]*[@-~]")
-# 휴대폰에서 열 수동 승인 URL(code=true). 브라우저용 localhost 콜백 URL은 쓰지 않는다.
-_AUTH_URL = re.compile(r"https://\S+?/oauth/authorize\?\S*code=true\S*")
+# 휴대폰에서 열 수동 승인 URL. 옛 CLI는 `…/oauth/authorize?code=true&client_id=…`를,
+# 2.1.331부터는 `https://claude.ai/oauth/authorize?<짧은 토큰>`을 찍는다(DV-6314). code=true가 있으면 그것을 먼저 고른다.
+_AUTH_URL_MANUAL = re.compile(r"https://\S+?/oauth/authorize\?\S*code=true\S*")
+_AUTH_URL = re.compile(r"https://\S+?/oauth/authorize\?\S+")
+_QUERY = re.compile(r"\?\S+")
 _CODE = re.compile(r"[A-Za-z0-9_\-#.~]{8,1024}")
 
 
@@ -90,6 +93,16 @@ class ClaudeLoginManager:
         return p
 
     async def status(self) -> ClaudeStatus:
+        status = await self._status_once()
+        # 앱 밖(키체인에 못 쓰는 tmux 등)에서 로그인해 새 인증이 파일에만 있으면 키체인의 낡은 값이 먼저 읽혀
+        # 로그아웃으로 보인다. 그때만 파일이 더 새것인지 보고 키체인을 맞춘다(DV-6314).
+        if not status.logged_in and not status.error and self.keychain_sync \
+                and await asyncio.to_thread(_sync_keychain_from_file):
+            log.info("Claude 인증을 .credentials.json에서 키체인으로 옮겼습니다")
+            status = await self._status_once()
+        return status
+
+    async def _status_once(self) -> ClaudeStatus:
         try:
             code, out = await self._run("auth", "status")
         except (OSError, asyncio.TimeoutError) as e:
@@ -98,6 +111,13 @@ class ClaudeLoginManager:
 
     def status_now(self) -> ClaudeStatus:
         """status와 같은 `claude auth status`를 이 스레드에서(SDUI 화면 — AI 사용량 Claude 카드)."""
+        status = self._status_now_once()
+        if not status.logged_in and not status.error and self.keychain_sync and _sync_keychain_from_file():
+            log.info("Claude 인증을 .credentials.json에서 키체인으로 옮겼습니다")
+            status = self._status_now_once()
+        return status
+
+    def _status_now_once(self) -> ClaudeStatus:
         try:
             done = subprocess.run([self.claude_bin, "auth", "status"], stdin=subprocess.DEVNULL, capture_output=True,
                                   env=self._env(), timeout=20)
@@ -128,12 +148,18 @@ class ClaudeLoginManager:
             now = time.time()
             pending = PendingLogin("", now, now + self.ttl_seconds, process, master, slave, bytearray())
             self._pending = pending
-            text = await self._read_until(pending, lambda t: _AUTH_URL.search(t) and "Paste code" in t, timeout=30)
-            match = _AUTH_URL.search(text)
-            if match is None:
+            text = await self._read_until(pending, lambda t: _auth_url(t) and "Paste code" in t, timeout=30)
+            url = _auth_url(text)
+            if url is None:
                 self._discard()
+                # CLI 출력 형식이 또 바뀌면 바로 알 수 있게 버전과 출력(쿼리는 가림)을 남긴다(Sentry로 간다).
+                version = "?"
+                with contextlib.suppress(OSError, asyncio.TimeoutError):
+                    version = (await self._run("--version", timeout=10))[1].strip()
+                log.error("Claude 로그인 URL을 출력에서 찾지 못했습니다(claude %s): %s",
+                          version, _QUERY.sub("?…", text)[-1500:])
                 raise ClaudeLoginError(_last_line(text) or "로그인 URL을 받지 못했습니다")
-            pending.url = match.group(0)
+            pending.url = url
             return pending
 
     async def submit(self, code: str) -> LoginResult:
@@ -154,11 +180,8 @@ class ClaudeLoginManager:
         message = _last_line(text)
         if exit_code != 0:
             return LoginResult(False, message or "로그인에 실패했습니다", await self.status())
+        # CLI가 키체인에 못 쓰고 파일에만 저장했으면 status()가 키체인을 맞춘다.
         status = await self.status()
-        if not status.logged_in and self.keychain_sync and await asyncio.to_thread(_sync_keychain_from_file):
-            # CLI가 키체인에 못 쓰고 파일에만 저장한 경우, 키체인의 낡은 값이 우선 읽혀 로그아웃으로 보인다.
-            log.info("Claude 인증을 .credentials.json에서 키체인으로 옮겼습니다")
-            status = await self.status()
         if not status.logged_in:
             return LoginResult(False, "로그인은 끝났지만 상태 확인에서 로그인으로 보이지 않습니다", status)
         return LoginResult(True, message or "로그인했습니다", status)
@@ -246,6 +269,11 @@ def _clean(raw: bytes | bytearray) -> str:
     return _ANSI.sub("", bytes(raw).decode(errors="replace")).replace("\r", "")
 
 
+def _auth_url(text: str) -> str | None:
+    match = _AUTH_URL_MANUAL.search(text) or _AUTH_URL.search(text)
+    return match.group(0) if match else None
+
+
 def _last_line(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return lines[-1][:300] if lines else ""
@@ -276,16 +304,21 @@ def _sync_keychain_from_file() -> bool:
     if not path.exists():
         return False
     account = getpass.getuser()
-    found = subprocess.run(
-        ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"],
-        capture_output=True, text=True,
-    )
+    # 상태 화면에서도 불리니, 키체인이 허락 창을 띄워 멈추면 기다리지 않고 포기한다.
     try:
+        found = subprocess.run(
+            ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"],
+            capture_output=True, text=True, timeout=10,
+        )
         merged = merge_credentials(found.stdout.strip() if found.returncode == 0 else None, path.read_text())
-    except (OSError, json.JSONDecodeError):
+        if merged is None:
+            return False
+        # 비밀값이 프로세스 인자(ps)에 보이지 않도록 security 대화형 모드에 stdin으로 넘긴다.
+        command = f'add-generic-password -U -a "{account}" -s "{KEYCHAIN_SERVICE}" -X {merged.encode().hex()}\n'
+        done = subprocess.run(["security", "-i"], input=command, capture_output=True, text=True, timeout=10)
+    except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
         return False
-    if merged is None:
+    if done.returncode != 0:
+        log.warning("키체인에 Claude 인증을 쓰지 못했습니다(security 종료 %s)", done.returncode)
         return False
-    # 비밀값이 프로세스 인자(ps)에 보이지 않도록 security 대화형 모드에 stdin으로 넘긴다.
-    command = f'add-generic-password -U -a "{account}" -s "{KEYCHAIN_SERVICE}" -X {merged.encode().hex()}\n'
-    return subprocess.run(["security", "-i"], input=command, capture_output=True, text=True).returncode == 0
+    return True
