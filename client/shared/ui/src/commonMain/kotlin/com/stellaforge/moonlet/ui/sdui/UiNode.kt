@@ -602,6 +602,13 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     }
 }
 
+/** 칩이 낸 call에 붙이는 앱 안 표시(서버로 가지 않는다) — 진행 중에 다른 칸을 또 고르면 버리지 않고 마지막 값으로 한 번 더 보낸다(LEADER-1245). */
+internal const val LATEST_WINS = "latest_wins"
+
+/** 칩 고르기의 call 명령에 [LATEST_WINS]를 단다. 버튼 누름(주문 등)은 달지 않아 지금처럼 진행 중 같은 호출을 버린다. */
+internal fun latestWins(commands: List<JsonObject>): List<JsonObject> =
+    commands.map { if (it.type == "call") JsonObject(it + (LATEST_WINS to JsonPrimitive(true))) else it }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
@@ -620,7 +627,7 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
             selected.firstOrNull(),
             onSelect = { value ->
                 scope.onEdit(id, JsonPrimitive(value))
-                scope.onCommands(node.commands("action"))
+                scope.onCommands(latestWins(node.commands("action")))
             },
             modifier = modifier.common(node, scope),
         )
@@ -635,7 +642,7 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
             JsonPrimitive(value)
         }
         scope.onEdit(id, next)
-        scope.onCommands(node.commands("action"))
+        scope.onCommands(latestWins(node.commands("action")))
     }
     if (node.str("style") == "scroll") {
         ScrollChipRow(options, selected, arrangement, modifier.common(node, scope), ::pick)
