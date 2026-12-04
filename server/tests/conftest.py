@@ -93,6 +93,9 @@ def _no_real_agent_clis(monkeypatch, tmp_path):
         monkeypatch.setattr(agent_usage, name, fake / name.lower())
     monkeypatch.setattr(agent_usage, "http_get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("진짜 한도 조회")))
     monkeypatch.setattr(ClaudeLoginManager, "status_now", lambda self: ClaudeStatus(True))
+    # 로그아웃으로 보이면 status()가 ~/.claude 인증 파일을 진짜 키체인에 옮기려 한다(DV-6314) — 시험에서는 막는다.
+    from moonlet_server import claude_login
+    monkeypatch.setattr(claude_login, "_sync_keychain_from_file", lambda: False)
     # 업데이트 대기 파일(agent_updates.py) 기본값은 releases_dir 옆(이 체크아웃의 server/data) — 시험마다 임시 파일로
     monkeypatch.setenv("MOONLET_AGENT_UPDATE_FILE", str(tmp_path / "agent-updates.json"))
     agent_usage.forget()
