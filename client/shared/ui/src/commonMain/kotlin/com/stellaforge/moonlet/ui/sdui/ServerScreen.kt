@@ -448,6 +448,12 @@ internal class ServerScreenViewModel(
     private val calling = mutableMapOf<Triple<UiEntry, String, JsonObject>, Boolean>()
 
     /**
+     * 칩 고르기([LATEST_WINS])가 진행 중인 같은 호출에 뒤따랐을 때 그 마지막 폼(LEADER-1245). 버리지 않고 두었다가,
+     * 앞 호출이 끝나면 그 응답(이제 옛 값)은 그리지 않고 이 폼으로 한 번 더 보낸다 — 마지막 누름이 이긴다.
+     */
+    private val again = mutableMapOf<Triple<UiEntry, String, JsonObject>, Map<String, JsonElement>>()
+
+    /**
      * 넓은 창의 두 칸(DV-655 → 집주인 지시 LEADER-691): 켜져 있으면 맨 위 화면이 오른쪽 칸, 그 바로 아래(직전 화면)가 왼쪽 칸이다.
      * 한 칸씩 밀린다 — A → B → C로 열면 `A` → `A | B` → `B | C`, 뒤로 가면 `A | B`. 왼쪽 칸에서 연 화면은 오른쪽 칸을 바꾼다(쌓지 않음).
      * 화면 틀이 폭을 재어 정한다. 스택은 한 칸일 때와 같아 창을 좁히면 맨 위 화면이 그대로 보인다.
@@ -807,9 +813,14 @@ internal class ServerScreenViewModel(
         val entry = origin
         val args = command.obj("args") ?: JsonObject(emptyMap())
         val key = Triple(entry, name, args)
-        if (key in calling) return false
+        if (key in calling) {
+            // 같은 버튼을 또 누르면 버린다(두 번 보내지 않게). 칩을 또 고른 것만 끝난 뒤 마지막 값으로 다시 보낸다(LEADER-1245).
+            if (command.bool(LATEST_WINS) == true) again[key] = form
+            return false
+        }
         calling[key] = quiet
         if (!quiet) loading = true
+        var newer: Map<String, JsonElement>? = null
         val result = try {
             repo.action(entry.route, entry.params, name, args, form)
         } catch (e: ApiException) {
@@ -818,10 +829,13 @@ internal class ServerScreenViewModel(
             return false
         } finally {
             calling.remove(key)
+            newer = again.remove(key)
             loading = calling.values.any { !it }
         }
         // 호출하는 동안 다른 화면으로 옮겨 갔으면(그 화면이 안 보이면) 결과를 엉뚱한 화면에 덮어쓰지 않는다.
         if (!isShown(entry)) return true
+        // 그사이 칩을 다른 값으로 또 골랐으면 이 응답(옛 값의 화면)은 그리지 않는다 — 그리면 칩이 앞 칸으로 돌아간다.
+        newer?.takeIf { it != form }?.let { return call(command, quiet, entry, it) }
         execute(result.effects, quiet, entry, answered = entry)
         return true
     }
