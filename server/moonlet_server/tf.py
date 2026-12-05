@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from .cc import EngineError, EngineOff
 from .messaging import record_notice
 from .models import Device, Record, User
-from .notices import RESOLVED, TF_ASK
+from .notices import NOTICE, RESOLVED, TF_ASK
 from .push import PushLane, PushSender
 
 log = logging.getLogger(__name__)
@@ -44,6 +44,10 @@ log = logging.getLogger(__name__)
 ACCESS_COLLECTION = "tf_access"
 NOTIFIED_COLLECTION = "tf_notified"  # 노드마다 의견 요청 알림을 보낸 티켓(#55)
 NOTICE_KIND = "tf"  # 앱 안 알림 목록(messages 표)에 남기는 의견 요청의 kind
+# 로그인 끊김 알림(UP-378 B): 노드마다 "보냄" 한 줄 — 서버를 다시 켜도 같은 끊김에 두 번 울리지 않게
+LOGIN_COLLECTION = "tf_login_alert"
+LOGIN_ATTEMPT = 6  # 쉼 1·2·4·8·16·30분 — 끊김 약 31분째(맥 알림 훅 backoff-alert.py와 같은 값, DV-6912)
+LOGIN_STALL = "Claude 로그인이 끊겨 못 해요 · 맥에서 다시 로그인해 주세요"
 DEFAULT_NODES_FILE = Path.home() / ".config" / "taskforce" / "nodes.toml"
 TICKET_ID = re.compile(r"^(?:[a-z0-9][a-z0-9_-]*\.)?[A-Z][A-Z0-9_]*-\d+$")  # 인스턴스 접두어 허용(tf #326, links.py와 같은 꼴)
 MODULE_ADDR = re.compile(r"^/?[A-Za-z0-9_-]{1,32}$")
@@ -618,7 +622,14 @@ class TfWatcher:
         # 루트 노드마다(그리핀은 세션 레포의 tf로 보낸다, LEADER-688)
         self.griffin_new: dict[str, dict[str, tuple[str, str]]] = {}  # 새 사람 앞 티켓 → (trace, 종류)
         self.griffin_done: dict[str, set[str]] = {}  # 끝난 티켓(연결된 뿌리면 '지시가 끝남')
+        self.login_events: dict[str, tuple[Node, list[dict]]] = {}  # 노드 → 쉼·정상 종료 사건(로그인 끊김 알림)
         self._main: asyncio.Task | None = None
+        if db is None:
+            return
+        with db.open() as session:  # 다시 켜도 "보냄" 상태를 이어 간다 — 화면의 멈춤 이유 줄도 이것을 본다
+            LOGIN_OUT.clear()
+            LOGIN_OUT.update({r.data["node"]: r.data for r in session.scalars(
+                select(Record).where(Record.collection == LOGIN_COLLECTION)) if r.data.get("node")})
 
     def start(self) -> None:
         self._main = asyncio.create_task(self._loop())
@@ -690,6 +701,8 @@ class TfWatcher:
             self.inbox_changed[node.id] = node
         if self.cc is not None and node.is_root:
             self._collect_griffin(node, event)
+        if is_login_event(event):
+            self.login_events.setdefault(node.id, (node, []))[1].append(event)
 
     def _collect_griffin(self, node: Node, event: dict) -> None:
         """그리핀으로 돌려보낼 후보(AR-32 4.2-1): 사람 앞 새 티켓, 끝난 티켓(집주인이 직접 끝낸 것은 빼고 — 4.3).
@@ -711,6 +724,61 @@ class TfWatcher:
         for node in changed.values():
             board, linked = await self.notify_griffin(node)
             await self.notify_asks(node, board, skip=linked)
+        login, self.login_events = self.login_events, {}
+        for node, events in login.values():
+            await self.notify_login(node, events)
+
+    async def notify_login(self, node: Node, events: list[dict]) -> None:
+        """Claude 로그인 끊김을 집주인 안드로이드 기기에 한 끊김에 한 번 알린다(UP-378 B).
+        claude 모듈들은 한 로그인을 같이 쓰니 거의 같은 때 6번째 쉼에 닿는다 — 노드마다 "보냄" 상태를 두고, 서 있으면 더 보내지 않는다.
+        claude 실행이 정상으로 끝나면(로그인 복구) 상태를 풀고 기기의 알림을 지운다. 사용량 한도로 쉬는 것은 로그인 끊김이 아니라 빼고,
+        보낸 것으로 치지 않는다(화면 _stall과 같은 판단)."""
+        for event in events:
+            out = node.id in LOGIN_OUT
+            if event.get("type") == "run.ended":
+                if out:
+                    await self._login_back(node)
+                continue
+            if out or event.get("attempt") != LOGIN_ATTEMPT:
+                continue
+            try:
+                board = await asyncio.to_thread(self.cli.board, node)
+            except TfError as e:  # 한도인지 못 가리면 보내지 않는다 — 다른 모듈의 6번째 쉼에서 다시 본다
+                log.warning("로그인 끊김 확인용 tf board를 읽지 못했습니다 %s: %s", node.id, e)
+                continue
+            if ((board.get("claude_quota") or {}).get("limited_until") or 0) > time.time():
+                log.info("tf %s 6번째 쉼 — Claude 사용량 한도라 로그인 끊김 알림을 보내지 않아요", node.id)
+                continue
+            await self._login_out(node, str(event.get("module") or ""))
+
+    async def _login_out(self, node: Node, module: str) -> None:
+        payload = login_payload(node)
+        with self.db.open() as session:
+            owners = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
+            data = {"node": node.id, "module": module, "at": time.time()}
+            session.add(Record(collection=LOGIN_COLLECTION, data=data))
+            link = {k: payload[k] for k in ("menu", "route", "params")}
+            record_notice(session, owners, NOTICE_KIND, payload["title"], payload["body"], link)  # 앱 안 알림 목록
+            session.commit()
+            tokens = list(session.scalars(select(Device.push_token).where(
+                Device.user_id.in_(owners), Device.platform == "android", Device.push_token.is_not(None))))
+        LOGIN_OUT[node.id] = data
+        log.info("tf %s Claude 로그인 끊김 알림(%s 6번째 쉼)", node.id, module)
+        if self.notices is not None:
+            payload = self.notices.record(payload, owners)
+        for token in tokens:
+            self.push.submit(token, payload, label=f"tf 로그인 끊김 알림 {node.id}")
+
+    async def _login_back(self, node: Node) -> None:
+        with self.db.open() as session:
+            for r in session.scalars(select(Record).where(Record.collection == LOGIN_COLLECTION)):
+                if r.data.get("node") == node.id:
+                    session.delete(r)
+            session.commit()
+        LOGIN_OUT.pop(node.id, None)
+        log.info("tf %s Claude 로그인 복구 — 끊김 알림을 지워요", node.id)
+        if self.notices is not None:
+            await self.notices._clear(self.notices.settle(NOTICE, [login_tag(node)], RESOLVED))
 
     async def notify_griffin(self, node: Node) -> tuple[dict | None, set[str]]:
         """모은 후보 중 그리핀이 맡긴 지시(linked_root)에서 나온 것을 그 대화로 넘긴다. → (읽은 board, 그리핀이 맡은 티켓).
@@ -835,6 +903,36 @@ CLOSED_STATUSES = ("done", "dropped", "cancelled")
 OPEN_COLUMNS = ("todo", "doing", "blocked")
 # 노드마다 tf 사건을 마지막으로 받은 시각 — 화면이 기억한 board가 이보다 오래면 다시 읽는다(진행 띠가 늦지 않게, LEADER-582)
 CHANGED_AT: dict[str, float] = {}
+# 노드마다 Claude 로그인 끊김 알림을 보낸 상태(DB LOGIN_COLLECTION의 거울) — 화면이 멈춤 이유 줄을 그린다(UP-378 B)
+LOGIN_OUT: dict[str, dict] = {}
+
+
+def is_login_event(event: dict) -> bool:
+    """로그인 끊김 알림이 볼 사건: 쉼(module.backoff), claude가 실제로 돌아 정상으로 끝난 실행.
+    쉬는 중 사전 확인([gates])만 돈 실행·할 일 없음 실행도 0으로 끝나지만 claude를 안 띄워(summary에 backend 없음) 복구가 아니다."""
+    typ = event.get("type")
+    if typ == "module.backoff":
+        return True
+    summary = event.get("summary")
+    return typ == "run.ended" and event.get("exit_code") == 0 and isinstance(summary, dict) \
+        and summary.get("backend") == "claude"
+
+
+def login_tag(node: "Node") -> str:
+    return f"tf-login:{node.id}"
+
+
+def login_payload(node: "Node") -> dict[str, str]:
+    """로그인 끊김 범용 알림(type=notice — 앱이 이미 그린다). 누르면 그 tf 화면(tf/node)."""
+    return {
+        "type": "notice",
+        "title": f"Claude 로그인이 끊겼어요 · {node.instance}",
+        "body": "30분 넘게 tf가 일을 못 하고 있어요. 맥에서 Claude에 다시 로그인해 주세요.",
+        "menu": "tf",
+        "route": "tf/node",
+        "params": json.dumps({"node": node.id}),
+        "tag": login_tag(node),
+    }
 
 
 def trace_root(trace) -> str | None:

@@ -382,6 +382,9 @@ def _stall(board: dict, names: dict[str, str], members: list[tuple[dict, dict | 
         return "tf가 멈춰 있어요"  # 인스턴스 멈춤(UX-243) — 엔진은 떠 있다
     if node is not None and not node.alive:
         return f"엔진이 꺼져 있어요 · 신호 {_ago(node.alive_at)}"
+    # Claude 로그인 끊김 알림을 보낸 노드(UP-378 B) — 한도면 알림 상태를 세우지 않으니 아래 한도 줄과 같이 서지 않는다
+    if node is not None and node.id in tf.LOGIN_OUT:
+        return tf.LOGIN_STALL
     # 차례 모듈이 일시 실패(종료 코드 75)로 쉬는 중이고 Claude 사용량 한도가 걸려 있으면 한도가 풀릴 때까지 못 띄운다
     until = (board.get("claude_quota") or {}).get("limited_until") or 0
     if x["status"] == "todo" and m and m.get("backoff_until") and until > time.time():

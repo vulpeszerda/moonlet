@@ -762,8 +762,8 @@ def test_stall_causes_engine_off_and_quota():
     dv["backoff_until"] = "2026-11-18T01:00:59+0900"
     board = _mine_board([dv], [])
     members = [(dv["todo"][0], dv)]
-    on = SimpleNamespace(alive=True, paused=False, alive_at=time.time())
-    off = SimpleNamespace(alive=False, paused=False, alive_at=time.time() - 600)
+    on = SimpleNamespace(id="tftf:/", alive=True, paused=False, alive_at=time.time())
+    off = SimpleNamespace(id="tftf:/", alive=False, paused=False, alive_at=time.time() - 600)
     assert _step_from(board, members, on)["stalled"] is None  # 한도 값이 없으면 쉼은 엔진이 곧 다시 시도하는 정상 대기
     board["claude_quota"] = {"windows": {}, "limited_until": until}
     assert _step_from(board, members, on)["stalled"] == f"사용량 한도에 걸려 못 해요 · {_hm(until)}에 풀려요"
@@ -2328,6 +2328,98 @@ def test_griffin_off_falls_back_to_tf_push(env):
     assert list(watcher.griffin_new) == ["other:/"]
     asyncio.run(watcher.notify_griffin(other))
     assert cc.notified == [] and watcher.griffin_new == {}  # 연결(LEADER-9)은 tftf:/ 것이라 other:/ 소식은 넘기지 않는다
+
+
+# ---- Claude 로그인 끊김 알림(UP-378 B) ----
+
+
+def _backoff(module, attempt):
+    return {"type": "module.backoff", "module": module, "attempt": attempt, "seconds": 60, "failure": "auth"}
+
+
+def _ended(module, backend="claude", code=0):
+    return {"type": "run.ended", "run": "R-1", "module": module, "exit_code": code,
+            "summary": {"handled": [], "note": "", **({"backend": backend} if backend else {})}}
+
+
+def test_login_out_pushes_owner_once_and_clears_on_recovery(env):
+    """끊김 약 31분(6번째 쉼)에 집주인 안드로이드에만 한 번. 다른 모듈의 6번째·7번째 쉼, 서버 재시작 뒤에도 다시 안 보낸다.
+    claude 실행이 정상으로 끝나면 알림을 지우고, 다음 끊김에서 다시 보낸다. 사용량 한도면 보내지 않는다."""
+    client, bin_dir = env
+    owner = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    assert action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"},
+                  form={f"{kid_id}:tftf": True}).status_code == 200  # 가족도 이 tf를 본다 — 그래도 알림은 집주인만
+    for headers, token in [(owner, "tok-owner"), (kid, "tok-kid")]:
+        body = {"device_id": f"android-{token}", "platform": "android", "push_token": token}
+        assert client.put("/api/devices", json=body, headers=headers).status_code == 204
+    app = client.app
+    root = next(n for n in load_nodes(app.state.settings) if n.id == "tftf:/")
+    push = _FakePush()
+    board = NoticeBoard(app.state.db, push)
+
+    def feed(watcher, *events):
+        for ev in events:
+            watcher._collect(root, ev)
+        asyncio.run(watcher._flush())
+
+    try:
+        watcher = TfWatcher(app.state.settings, app.state.db, app.state.hub, push, notices=board)
+        feed(watcher, _backoff("Leader", 5))
+        assert push.sent == []  # 5번째 쉼(약 15분) — 아직
+        feed(watcher, _backoff("Leader", 6))
+        assert [t for t, _ in push.sent] == ["tok-owner"]  # 집주인만
+        payload = {k: v for k, v in push.sent[0][1].items() if k not in ("rev", "expires")}
+        assert payload == {
+            "type": "notice", "title": "Claude 로그인이 끊겼어요 · tftf",
+            "body": "30분 넘게 tf가 일을 못 하고 있어요. 맥에서 Claude에 다시 로그인해 주세요.",
+            "menu": "tf", "route": "tf/node", "params": json.dumps({"node": "tftf:/"}), "tag": "tf-login:tftf:/"}
+        assert push.sent[0][1]["rev"].isdigit()
+        notices = client.get("/api/messages", headers=owner).json()  # 앱 안 알림 목록 — 눌러도 같은 화면
+        assert [(m["title"], m["route"], m["params"]) for m in notices] == [(payload["title"], "tf/node", payload["params"])]
+        assert client.get("/api/messages", headers=kid).json() == []
+
+        # 같은 끊김: 다른 모듈의 6번째 쉼, 7번째 쉼, 사전 확인만 돈 실행(backend 없음)·실패 실행 → 더 없음
+        feed(watcher, _backoff("AU", 6), _backoff("LN", 6), _backoff("UX", 7), _ended("AU", backend=None),
+             _ended("LN", code=75))
+        assert len(push.sent) == 1
+        # 서버 재시작(상태를 DB에서 다시 읽음) 뒤 같은 끊김의 6번째 쉼 → 다시 안 보냄
+        tf.LOGIN_OUT.clear()
+        watcher = TfWatcher(app.state.settings, app.state.db, app.state.hub, push, notices=board)
+        assert "tftf:/" in tf.LOGIN_OUT
+        feed(watcher, _backoff("Leader", 6))
+        assert len(push.sent) == 1
+
+        # 멈춘 흐름에 같은 이유가 한 줄로 보인다(가족 화면으로 본다 — 집주인이 열면 기존 seen 규칙으로 알림이 읽음 처리된다)
+        page = json.dumps(screen(client, kid, "tf/node", node="tftf:/").json(), ensure_ascii=False)
+        assert "Claude 로그인이 끊겨 못 해요 · 맥에서 다시 로그인해 주세요" in page
+
+        # 로그인 복구: claude 모듈 하나가 정상으로 끝남 → 집주인 기기의 알림 지우기, 화면 줄도 사라짐
+        feed(watcher, _ended("UX"))
+        assert [(t, d["type"], d["tag"]) for t, d in push.sent[1:]] == [("tok-owner", "notice_clear", "tf-login:tftf:/")]
+        assert "tftf:/" not in tf.LOGIN_OUT
+        page = json.dumps(screen(client, owner, "tf/node", node="tftf:/").json(), ensure_ascii=False)
+        assert "Claude 로그인이 끊겨" not in page
+        feed(watcher, _ended("Leader"))
+        assert len(push.sent) == 2  # 두 번 지우지 않는다
+
+        # 다음 끊김: 사용량 한도가 걸려 있으면 보내지 않고 "보냄"으로 치지도 않는다
+        data = json.loads((bin_dir / "data.json").read_text())
+        data["board"]["claude_quota"] = {"windows": {}, "limited_until": time.time() + 1800}
+        (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+        feed(watcher, _backoff("Leader", 6))
+        assert len(push.sent) == 2 and "tftf:/" not in tf.LOGIN_OUT
+        page = json.dumps(screen(client, owner, "tf/node", node="tftf:/").json(), ensure_ascii=False)
+        assert "Claude 로그인이 끊겨" not in page
+        # 한도가 풀린 뒤 6번째 쉼(로그인 끊김) → 다시 한 번
+        data["board"]["claude_quota"] = {"windows": {}, "limited_until": None}
+        (bin_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False))
+        feed(watcher, _backoff("AU", 6))
+        assert [(t, d["type"]) for t, d in push.sent[2:]] == [("tok-owner", "notice")]
+    finally:
+        tf.LOGIN_OUT.clear()
 
 
 def _v(client, headers, route, version, **params):
