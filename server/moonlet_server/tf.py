@@ -48,6 +48,19 @@ NOTICE_KIND = "tf"  # 앱 안 알림 목록(messages 표)에 남기는 의견 �
 LOGIN_COLLECTION = "tf_login_alert"
 LOGIN_ATTEMPT = 6  # 쉼 1·2·4·8·16·30분 — 끊김 약 31분째(맥 알림 훅 backoff-alert.py와 같은 값, DV-6912)
 LOGIN_STALL = "Claude 로그인이 끊겨 못 해요 · 맥에서 다시 로그인해 주세요"
+# 모듈 오래 쉼 알림(집주인 지시 LEADER-1257): 노드·모듈마다 "보냄" 한 줄 — 한 멈춤에 한 번
+BACKOFF_COLLECTION = "tf_backoff_alert"
+BACKOFF_ATTEMPT = 8  # 쉼 1·2·4·8·16·30·30분 뒤 8번째 — 약 1.5시간째
+# 실행 요약의 failure(tf SDK claude.FAILURE_KINDS) → 알림 글. "…로 오래 쉬고 있음"에 맞게 받침 없는(또는 ㄹ) 말로 끝낸다.
+# busy(실행 자리가 다 차 30초씩 기다림)는 고장이 아니고 8번이어도 몇 분이라 알리지 않는다.
+BACKOFF_FAILURES = {
+    "auth": "로그인 만료",
+    "quota": "사용량 한도",
+    "network": "네트워크 오류",
+    "stall": "응답 시간 초과",
+    "crash": "실행 오류",
+    "other": "기타 오류",
+}
 DEFAULT_NODES_FILE = Path.home() / ".config" / "taskforce" / "nodes.toml"
 TICKET_ID = re.compile(r"^(?:[a-z0-9][a-z0-9_-]*\.)?[A-Z][A-Z0-9_]*-\d+$")  # 인스턴스 접두어 허용(tf #326, links.py와 같은 꼴)
 MODULE_ADDR = re.compile(r"^/?[A-Za-z0-9_-]{1,32}$")
@@ -624,12 +637,15 @@ class TfWatcher:
         self.griffin_done: dict[str, set[str]] = {}  # 끝난 티켓(연결된 뿌리면 '지시가 끝남')
         self.login_events: dict[str, tuple[Node, list[dict]]] = {}  # 노드 → 쉼·정상 종료 사건(로그인 끊김 알림)
         self._main: asyncio.Task | None = None
+        self.backoff_out: set[tuple[str, str]] = set()  # 오래 쉼 알림을 보낸 (노드, 모듈) — DB BACKOFF_COLLECTION의 거울
         if db is None:
             return
         with db.open() as session:  # 다시 켜도 "보냄" 상태를 이어 간다 — 화면의 멈춤 이유 줄도 이것을 본다
             LOGIN_OUT.clear()
             LOGIN_OUT.update({r.data["node"]: r.data for r in session.scalars(
                 select(Record).where(Record.collection == LOGIN_COLLECTION)) if r.data.get("node")})
+            self.backoff_out = {(r.data["node"], r.data["module"]) for r in session.scalars(
+                select(Record).where(Record.collection == BACKOFF_COLLECTION)) if r.data.get("node") and r.data.get("module")}
 
     def start(self) -> None:
         self._main = asyncio.create_task(self._loop())
@@ -727,6 +743,58 @@ class TfWatcher:
         login, self.login_events = self.login_events, {}
         for node, events in login.values():
             await self.notify_login(node, events)
+            await self.notify_backoff(node, events)
+
+    async def notify_backoff(self, node: Node, events: list[dict]) -> None:
+        """tf 모듈이 오래 쉬면(module.backoff의 attempt ≥ 8) 그 노드·모듈에 대해 집주인 안드로이드 기기에 한 번 알린다(LEADER-1257).
+        로그인 끊김 알림(노드 단위, 6번째)과 따로 간다 — 집주인 지시 "둘 다".
+        다시 보내도 되는 때는 그 모듈이 실제로 되살아났을 때다: claude가 돌아 정상으로 끝난 실행(run.ended), 또는 쉼 횟수가
+        처음부터 다시 센 쉼(attempt < 8). module.backoff_ended는 쉼 한 번(최대 30분)이 끝날 때마다 오는 재시도 신호라
+        여기서 풀면 30분마다 다시 울린다 — 풀지 않는다. 풀 때 기기 알림도 지운다."""
+        for event in events:
+            module = str(event.get("module") or "")
+            if not module:
+                continue
+            key = (node.id, module)
+            if event.get("type") == "run.ended" or (event.get("type") == "module.backoff"
+                                                     and int(event.get("attempt") or 0) < BACKOFF_ATTEMPT):
+                if key in self.backoff_out:
+                    await self._backoff_back(node, module)
+                continue
+            if key in self.backoff_out or int(event.get("attempt") or 0) < BACKOFF_ATTEMPT or event.get("failure") == "busy":
+                continue
+            await self._backoff_out(node, module, event.get("failure"))
+
+    async def _backoff_out(self, node: Node, module: str, failure) -> None:
+        payload = backoff_payload(node, module, failure)
+        with self.db.open() as session:
+            owners = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
+            session.add(Record(collection=BACKOFF_COLLECTION,
+                               data={"node": node.id, "module": module, "failure": failure, "at": time.time()}))
+            link = {k: payload[k] for k in ("menu", "route", "params")}
+            record_notice(session, owners, NOTICE_KIND, payload["title"], payload["body"], link)  # 앱 안 알림 목록
+            session.commit()
+            tokens = list(session.scalars(select(Device.push_token).where(
+                Device.user_id.in_(owners), Device.platform == "android", Device.push_token.is_not(None))))
+        self.backoff_out.add((node.id, module))
+        log.info("tf %s /%s 오래 쉼 알림(%s)", node.id, module, failure)
+        if self.push is None:
+            return
+        if self.notices is not None:
+            payload = self.notices.record(payload, owners)
+        for token in tokens:
+            self.push.submit(token, payload, label=f"tf 오래 쉼 알림 {node.id} /{module}")
+
+    async def _backoff_back(self, node: Node, module: str) -> None:
+        with self.db.open() as session:
+            for r in session.scalars(select(Record).where(Record.collection == BACKOFF_COLLECTION)):
+                if r.data.get("node") == node.id and r.data.get("module") == module:
+                    session.delete(r)
+            session.commit()
+        self.backoff_out.discard((node.id, module))
+        log.info("tf %s /%s 다시 돎 — 오래 쉼 알림을 지워요", node.id, module)
+        if self.notices is not None:
+            await self.notices._clear(self.notices.settle(NOTICE, [backoff_tag(node, module)], RESOLVED))
 
     async def notify_login(self, node: Node, events: list[dict]) -> None:
         """Claude 로그인 끊김을 집주인 안드로이드 기기에 한 끊김에 한 번 알린다(UP-378 B).
@@ -932,6 +1000,28 @@ def login_payload(node: "Node") -> dict[str, str]:
         "route": "tf/node",
         "params": json.dumps({"node": node.id}),
         "tag": login_tag(node),
+    }
+
+
+def backoff_tag(node: "Node", module: str) -> str:
+    return f"tf-backoff:{node.id}:{module}"
+
+
+def backoff_payload(node: "Node", module: str, failure) -> dict[str, str]:
+    """모듈 오래 쉼 범용 알림(type=notice — 앱이 이미 그린다). 누르면 그 tf 화면(tf/node).
+    글 꼴은 지시 원문: "<인스턴스> /<모듈>이 <failure>로 오래 쉬고 있음"."""
+    if not failure:
+        why = "알 수 없는 이유"
+    else:
+        why = BACKOFF_FAILURES.get(str(failure), f"'{failure}' 오류")
+    return {
+        "type": "notice",
+        "title": f"{node.instance} /{module}이 {why}로 오래 쉬고 있음",
+        "body": "1시간 반 넘게 이 모듈이 일을 못 하고 있어요. 다시 돌면 이 알림은 저절로 지워져요.",
+        "menu": "tf",
+        "route": "tf/node",
+        "params": json.dumps({"node": node.id}),
+        "tag": backoff_tag(node, module),
     }
 
 

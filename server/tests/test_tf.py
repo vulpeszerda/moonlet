@@ -2422,6 +2422,84 @@ def test_login_out_pushes_owner_once_and_clears_on_recovery(env):
         tf.LOGIN_OUT.clear()
 
 
+# ---- 모듈 오래 쉼 알림(LEADER-1257) ----
+
+
+def test_backoff_long_pushes_owner_once_per_module_until_it_runs_again(env):
+    """attempt 8에 그 노드·모듈마다 집주인 안드로이드에만 한 번. 쉼 한 번이 끝나는 module.backoff_ended·9번째 쉼·서버 재시작에도
+    다시 안 보낸다. claude 실행이 정상으로 끝나거나 쉼을 처음부터 다시 세면(attempt < 8) 기기 알림을 지우고 다음 멈춤에 다시 보낸다.
+    로그인 끊김 알림(6번째, 노드 하나)과 따로 간다 — 사용량 한도여도 failure 글로 보낸다. busy(자리 대기)는 보내지 않는다."""
+    client, _ = env
+    owner = login(client, OWNER)
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    for headers, token in [(owner, "tok-owner"), (kid, "tok-kid")]:
+        body = {"device_id": f"android-{token}", "platform": "android", "push_token": token}
+        assert client.put("/api/devices", json=body, headers=headers).status_code == 204
+    app = client.app
+    root = next(n for n in load_nodes(app.state.settings) if n.id == "tftf:/")
+    push = _FakePush()
+    board = NoticeBoard(app.state.db, push)
+
+    def feed(watcher, *events):
+        for ev in events:
+            watcher._collect(root, ev)
+        asyncio.run(watcher._flush())
+
+    def long(module, attempt, failure="auth"):
+        return {**_backoff(module, attempt), "failure": failure, "until": "2026-12-05T10:00:00+09:00"}
+
+    def backoff_sent():
+        return [(t, d) for t, d in push.sent if str(d.get("tag", "")).startswith("tf-backoff:")]
+
+    try:
+        watcher = TfWatcher(app.state.settings, app.state.db, app.state.hub, push, notices=board)
+        feed(watcher, _backoff("Leader", 6))  # 로그인 끊김 알림(노드) — 그대로 간다
+        assert [d["tag"] for _, d in push.sent] == ["tf-login:tftf:/"]
+        feed(watcher, long("Leader", 7))
+        assert backoff_sent() == []  # 7번째 — 아직
+        feed(watcher, long("Leader", 8), long("AU", 10))
+        sent = backoff_sent()
+        assert [t for t, _ in sent] == ["tok-owner", "tok-owner"]  # 집주인만, 모듈마다 하나
+        payload = {k: v for k, v in sent[0][1].items() if k not in ("rev", "expires")}
+        assert payload == {
+            "type": "notice", "title": "tftf /Leader이 로그인 만료로 오래 쉬고 있음",
+            "body": "1시간 반 넘게 이 모듈이 일을 못 하고 있어요. 다시 돌면 이 알림은 저절로 지워져요.",
+            "menu": "tf", "route": "tf/node", "params": json.dumps({"node": "tftf:/"}), "tag": "tf-backoff:tftf:/:Leader"}
+        titles = [m["title"] for m in client.get("/api/messages", headers=owner).json()]
+        assert "tftf /AU이 로그인 만료로 오래 쉬고 있음" in titles  # 앱 안 알림 목록에도
+        assert client.get("/api/messages", headers=kid).json() == []
+
+        # 같은 멈춤: 쉼 한 번이 끝남(backoff_ended — 재시도 신호), 9번째 쉼, 사전 확인만 돈 실행, 서버 재시작 → 더 없음
+        feed(watcher, {"type": "module.backoff_ended", "module": "Leader", "attempt": 8}, long("Leader", 9),
+             _ended("Leader", backend=None))
+        watcher = TfWatcher(app.state.settings, app.state.db, app.state.hub, push, notices=board)
+        feed(watcher, long("Leader", 10), long("AU", 11))
+        assert len(backoff_sent()) == 2
+
+        # Leader가 다시 돎 → Leader 알림만 지움(두 번 지우지 않음). 다음 멈춤의 8번째에서 다시 보낸다
+        n = len(push.sent)
+        feed(watcher, _ended("Leader"), _ended("Leader"))  # 로그인 끊김 알림도 이때 함께 지워진다(기존 동작)
+        assert [(d["type"], d["tag"]) for _, d in push.sent[n:]] == [
+            ("notice_clear", "tf-login:tftf:/"), ("notice_clear", "tf-backoff:tftf:/:Leader")]
+        feed(watcher, long("Leader", 8, failure="quota"))
+        assert backoff_sent()[-1][1]["title"] == "tftf /Leader이 사용량 한도로 오래 쉬고 있음"
+
+        # AU는 실행 없이 쉼 횟수가 처음부터(정상 종료가 claude 밖이었음) → 지우고, 다음 8번째에 다시
+        n = len(push.sent)
+        feed(watcher, long("AU", 1))
+        assert [d["tag"] for _, d in push.sent[n:]] == ["tf-backoff:tftf:/:AU"]
+        feed(watcher, long("AU", 8, failure=None))
+        assert backoff_sent()[-1][1]["title"] == "tftf /AU이 알 수 없는 이유로 오래 쉬고 있음"
+
+        # 자리 대기(busy)는 8번째여도 몇 분 — 보내지 않는다
+        n = len(push.sent)
+        feed(watcher, long("UX", 8, failure="busy"))
+        assert push.sent[n:] == []
+    finally:
+        tf.LOGIN_OUT.clear()
+
+
 def _v(client, headers, route, version, **params):
     return client.post("/api/ui/screen", json={"route": route, "params": params},
                        headers=headers | {"X-Moonlet-UI": str(version)}).json()
