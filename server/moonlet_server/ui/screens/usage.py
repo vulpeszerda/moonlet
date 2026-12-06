@@ -7,10 +7,11 @@
 """
 
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ... import agent_updates as upd
 from ... import agent_usage as au
+from ... import claude_token
 from ...cc import EngineError
 from ...claude_quota import KST
 from ...news import ai_choice
@@ -23,6 +24,7 @@ LOGIN_ROUTE = "admin.usage/claude"  # 앱 화면(Claude 로그인) — 서버 �
 QUOTA_CARDS = (("claude", "Claude"), ("codex", "Codex"), ("kimi", "Kimi Code"))
 VERSION_ONLY = ("opencode", "grok")
 WEEKDAYS = "월화수목금토일"
+TOKEN_DAYS = 365  # 자동 실행 토큰(`claude setup-token`)의 유효 기간
 # 받침 없는 끝 글자로 읽히는 이름(을/를). 글자 끝이 영어라 소리로 정해 둔다
 OBJ = {"claude": "를", "codex": "를", "kimi": "를", "opencode": "를", "grok": "을"}
 
@@ -70,11 +72,13 @@ def _login(ctx: UiContext) -> dict:
     return navigate(LOGIN_ROUTE) if ctx.client_version >= USAGE_RENDERER else open_menu("admin.claude")
 
 
-def _quota_rows(ctx: UiContext, key: str, q: dict, now: float) -> list:
+def _quota_rows(ctx: UiContext, key: str, q: dict, now: float, has_token: bool = False) -> list:
+    """has_token: 자동 실행 토큰 파일이 있다 — 로그인 만료를 "터미널 로그인 만료"로 적는다(자동 실행은 토큰으로 돌므로, UX-386)."""
     if q["fail"]:
         expired = q["fail"] == au.LOGIN
+        login = "터미널 로그인 만료 — 한도를 받지 못함" if has_token else "로그인 만료 — 한도를 받지 못함"
         return [
-            text("로그인 만료 — 한도를 받지 못함" if expired else "지금 한도를 받지 못함", style="body_medium", color="text_muted"),
+            text(login if expired else "지금 한도를 받지 못함", style="body_medium", color="text_muted"),
             expired and key == "claude" and button("Claude 다시 로그인", _login(ctx), variant="tonal", icon="key", width="fill"),
         ]
     return [_window(w, now) for w in q["windows"]] or [text("지금 한도를 받지 못함", style="body_medium", color="text_muted")]
@@ -175,6 +179,31 @@ def _news_line(used: dict[str, list[str]], agent: str, named: bool = False):
     return text(f"{ai_choice.AGENTS[agent]} · {line}" if named else line, style="body_small", color="text_muted")
 
 
+def token_line(state: str, written_at: float | None, now: float) -> tuple[str, str, str | None]:
+    """자동 실행 토큰 줄(UX-386, UP-379 가): (오른쪽 글, 색, 아래 줄 또는 None). 같은 색을 아래 줄에도 쓴다.
+    만료 예정일 = 파일을 쓴 날(KST) + 365일(`claude setup-token` 토큰은 1년). 남은 날 31↑ text_muted · 1~30 warning · 0↓ danger."""
+    if state == claude_token.UNREADABLE:
+        return "확인 못 함", "text_muted", None
+    if state != claude_token.PRESENT or written_at is None:
+        return "없음", "text_muted", "브리핑·그리핀은 터미널 로그인으로 실행"
+    expires = datetime.fromtimestamp(written_at, KST).date() + timedelta(days=TOKEN_DAYS)
+    left = (expires - datetime.fromtimestamp(now, KST).date()).days
+    if left <= 0:
+        return "만료됨", "danger", "브리핑·그리핀이 멈출 수 있어요"
+    if left <= 30:
+        return f"{left}일 뒤 만료 ({expires:%m/%d})", "warning", None
+    return f"{expires:%Y-%m-%d}까지", "text_muted", None
+
+
+def _token_rows(state: str, written_at: float | None, now: float) -> list:
+    right, color, below = token_line(state, written_at, now)
+    return [
+        row(text("자동 실행 토큰", style="body_medium"), text(right, style="body_small", color=color),
+            arrange="space_between", align="center", width="fill"),
+        below and text(below, style="body_small", color=color),
+    ]
+
+
 @ui_screen(ROUTE)
 def usage(ctx: UiContext) -> dict:
     _owner_only(ctx)
@@ -182,8 +211,11 @@ def usage(ctx: UiContext) -> dict:
     data = au.read_all(state.settings, state.tf, _logged_in(ctx))
     versions, now = data["versions"], time.time()
     used = ai_choice.in_use(ai_choice.load(ai_choice.ai_path(state.settings)))
+    token, written_at = claude_token.file_state(state.settings.claude_token_file)
     cards = [
-        card(text(title, style="title_medium"), *_quota_rows(ctx, key, data["quota"][key], now), _news_line(used, key),
+        card(text(title, style="title_medium"),
+             *_quota_rows(ctx, key, data["quota"][key], now, has_token=key == "claude" and token == claude_token.PRESENT),
+             _news_line(used, key), *(_token_rows(token, written_at, now) if key == "claude" else []),
              *_version_rows(versions[key], False, *_pending(ctx, key)), variant="filled", spacing="md")
         for key, title in QUOTA_CARDS
     ]

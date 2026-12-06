@@ -35,6 +35,25 @@ def env(path: str | os.PathLike | None) -> dict[str, str]:
     return {ENV: token} if token else {}
 
 
+MISSING, PRESENT, UNREADABLE = "missing", "present", "unreadable"
+
+
+def file_state(path: str | os.PathLike | None) -> tuple[str, float | None]:
+    """화면용 상태(UX-386): (MISSING|PRESENT|UNREADABLE, 파일을 쓴 시각 — PRESENT일 때만). 빈 파일은 MISSING.
+    UNREADABLE은 파일은 있는데 권한 등으로 못 읽는 경우다. 토큰 원문은 돌려주지 않는다."""
+    if not path:
+        return MISSING, None
+    p = Path(path).expanduser()
+    try:
+        has = bool(p.read_text().strip())
+        written_at = p.stat().st_mtime
+    except FileNotFoundError:
+        return MISSING, None
+    except (OSError, UnicodeDecodeError):
+        return UNREADABLE, None
+    return (PRESENT, written_at) if has else (MISSING, None)
+
+
 def status(path: str | os.PathLike | None) -> dict:
     """자동 실행 토큰 상태: present(쓸 수 있는 토큰이 있나) · written_at(파일을 마지막으로 쓴 시각, 유닉스 초 — 1년 만료의 기준)."""
     present = read(path) is not None

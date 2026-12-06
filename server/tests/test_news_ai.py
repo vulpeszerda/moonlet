@@ -701,7 +701,9 @@ def test_usage_screen_says_who_collects_news(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(agent_usage, "read_all", lambda *a: {"quota": quota, "versions": versions})
 
     def lines():
-        return [[t for t in _texts(c) if "브리핑" in t] for c in _screen(client, owner, "admin.usage")["body"] if c["type"] == "card"]
+        # 자동 실행 토큰 줄의 설명("브리핑·그리핀은 …", UX-386)은 기사 모음 줄이 아니라 뺀다
+        return [[t for t in _texts(c) if "브리핑" in t and "그리핀" not in t]
+                for c in _screen(client, owner, "admin.usage")["body"] if c["type"] == "card"]
     assert lines() == [["브리핑 기사 모음에 쓰는 중"], [], [], []]
     ai_choice.update(path, "cluster", ai_choice.fresh("codex"))
     ai_choice.update(path, "write", ai_choice.fresh("openrouter"))
