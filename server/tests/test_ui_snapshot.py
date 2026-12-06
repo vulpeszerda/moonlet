@@ -9,6 +9,7 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from moonlet_server.ui.nodes import (
@@ -324,6 +325,8 @@ SNAPSHOTS = [
     # AI 사용량(UX-236 안 A): 지시 LEADER-895·897에 적힌 이 맥의 값 — Kimi 토큰 만료 · 로그인이 풀린 Claude(카드 큰 버튼, UP-261) + grok 업데이트 실패
     ("admin-usage", "admin.usage", {}),
     ("admin-usage-logout", "admin.usage", {}),
+    ("admin-usage-token-none", "admin.usage", {}),  # 자동 실행 토큰 없음 → 줄 아래 [자동 실행 토큰 만들기](UX-387)
+    ("admin-usage-token-wait", "admin.usage", {}),  # 토큰 만들기 승인 대기 → 인증 코드 칸·버튼 셋(UX-387)
     # 비밀 토큰(AR-38, DV-535): 목록 · 추가 · 서버가 쓰는 값 수정(경고). 렌더러 12 앱은 추가·수정을 같은 내용의 바텀시트로 연다
     ("admin-secrets", "admin.secrets", {}),
     ("admin-secrets-add", "admin.secrets/edit", {}),
@@ -683,9 +686,12 @@ SHOW_ANSWERED = {**SHOW_FULL, "id": "UP-9", "title": "알림 묶기 방식", "st
 
 
 @contextlib.contextmanager
-def usage_fakes(logged_in: bool):
-    """AI 사용량 장면의 한도·버전(진짜 CLI·토큰 대신). 값은 지시 LEADER-895·897의 이 맥 실제 값(2026-11-18)."""
+def usage_fakes(logged_in: bool, token: str | None = None):
+    """AI 사용량 장면의 한도·버전(진짜 CLI·토큰 대신). 값은 지시 LEADER-895·897의 이 맥 실제 값(2026-11-18).
+    token(UX-387): "none" = 토큰 파일 없음 · "wait" = 없음 + 토큰 만들기 승인 대기 중."""
     now = time.time()
+    state = (claude_token.MISSING, None) if token else (claude_token.PRESENT, now - 10 * 86400)
+    flow = SimpleNamespace(url="https://claude.ai/oauth/authorize?snapshot", expires_at=now + 600) if token == "wait" else None
     claude_lines = claude_quota.quota_lines([], now=now, usage={
         "five_hour": {"utilization": 0.37, "resets_at": now + 2 * 3600 + 13 * 60 + 30, "at": now},
         "seven_day": {"utilization": 0.50, "resets_at": now + 2 * 86400 + 19 * 3600 + 30, "at": now}})
@@ -704,8 +710,9 @@ def usage_fakes(logged_in: bool):
                 agent_usage.window("이번 주", 64, now + 5 * 86400 + 2 * 3600 + 30)])), \
             mock.patch.object(agent_usage, "kimi", lambda: agent_usage.quota(fail=agent_usage.LOGIN)), \
             mock.patch.object(agent_usage, "version", version), \
-            mock.patch.object(claude_token, "file_state", lambda path: (claude_token.PRESENT, now - 10 * 86400)):
-        # 자동 실행 토큰은 두 장면 모두 '있음'(UX-386) — 로그아웃 장면은 "터미널 로그인 만료" 문구를 보인다
+            mock.patch.object(claude_token, "file_state", lambda path: state), \
+            mock.patch.object(ClaudeLoginManager, "pending_of", lambda self, kind: flow if kind == "setup-token" else None):
+        # 자동 실행 토큰은 기본 두 장면에서 '있음'(UX-386) — 로그아웃 장면은 "터미널 로그인 만료" 문구를 보인다
         agent_usage.forget()
         yield
 
@@ -840,7 +847,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         if name in SCENE_BOARDS:  # 이 장면만 다른 board — 다른 tf 화면(흐름·모듈 목록)은 그대로 둔다
             kept = (bin_dir / "data.json").read_text()
             (bin_dir / "data.json").write_text(json.dumps({**json.loads(kept), "board": SCENE_BOARDS[name]}, ensure_ascii=False))
-        with usage_fakes(logged_in=name != "admin-usage-logout") if route == "admin.usage" else contextlib.nullcontext(), \
+        with usage_fakes(logged_in=name != "admin-usage-logout", token={"admin-usage-token-none": "none", "admin-usage-token-wait": "wait"}.get(name)) if route == "admin.usage" else contextlib.nullcontext(), \
                 node_scene(bin_dir, NODE_SCENES.get(name)), \
                 news_ai_scene(client, NEWS_AI.get(name), news["failed"]), \
                 stock_scene(client.app, name, stock_ids), \

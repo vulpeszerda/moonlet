@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from .. import claude_quota, claude_token
-from ..claude_login import ClaudeLoginError, ClaudeLoginManager, ClaudeStatus, PendingLogin
+from ..claude_login import LOGIN, ClaudeLoginError, ClaudeLoginManager, ClaudeStatus, PendingLogin
 from ..deps import OwnerUser
 
 router = APIRouter(prefix="/api/claude", tags=["claude"])
@@ -83,7 +83,8 @@ def _status_out(s: ClaudeStatus, manager: ClaudeLoginManager) -> StatusOut:
         auth_method=s.auth_method,
         subscription=s.subscription,
         error=s.error,
-        pending=_pending_out(manager.pending),
+        # 앱 로그인 화면은 로그인만 본다 — setup-token(AI 사용량 카드, UX-387)이 기다리는 중이면 "없음"
+        pending=_pending_out(manager.pending_of(LOGIN)),
     )
 
 
@@ -131,5 +132,5 @@ async def submit_code(body: CodeRequest, _: OwnerUser, manager: Manager) -> Logi
 
 @router.delete("/login", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_login(_: OwnerUser, manager: Manager) -> Response:
-    await manager.cancel()
+    await manager.cancel(LOGIN)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

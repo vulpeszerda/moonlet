@@ -52,7 +52,22 @@ elif args[:2] == ["auth", "login"]:
     else:
         print("Login failed: Request failed with status code 400")
         sys.exit(1)
-'''.replace('"GOOD"', repr(GOOD_CODE)).replace('"OLD_URL"', repr(OLD_URL))
+elif args == ["setup-token"]:
+    assert sys.stdin.isatty()
+    sys.stdout.write("Opening browser to sign in…\r\nIf the browser didn't open, visit:\r\n"
+                     f"\x1b]8;;{NEW}\x07{NEW}\x1b]8;;\x07\r\nPaste code here if prompted > ")
+    sys.stdout.flush()
+    code = sys.stdin.readline().strip()
+    if code == "GOOD":
+        print("\r\n✓ Long-lived authentication token created successfully!\r\n\r\nYour OAuth token (valid for 1 year):\r\n\r\n"
+              "@@TOKEN@@\r\n\r\nStore this token securely. You won't be able to see it again.")
+    else:
+        print("OAuth error: bad code (leaked @@TOKEN@@)")
+        sys.exit(1)
+'''
+SETUP_TOKEN = "sk-ant-oat01-" + "Ab3_-" * 20 + "QQ"  # 가짜 값
+FAKE_CLAUDE = FAKE_CLAUDE.replace('"GOOD"', repr(GOOD_CODE)).replace('"OLD_URL"', repr(OLD_URL)) \
+    .replace("{NEW}", NEW_URL).replace("@@TOKEN@@", SETUP_TOKEN)
 
 
 class FakeGoogle:
@@ -145,6 +160,73 @@ def test_code_format_and_cancel(client):
     assert client.post("/api/claude/login/code", json={"code": "has space; rm"}, headers=owner).status_code == 400
     assert client.delete("/api/claude/login", headers=owner).status_code == 204
     assert client.get("/api/claude/status", headers=owner).json()["pending"] is None
+
+
+def _usage_action(client, headers, action: str, **form):
+    r = client.post("/api/ui/action", json={"route": "admin.usage", "params": {}, "action": action, "form": form, "args": {}},
+                    headers=headers)
+    assert r.status_code == 200, r.text
+    return r
+
+
+def test_setup_token_flow_writes_0600_file_and_never_shows_token(client, caplog):
+    """UX-387: [자동 실행 토큰 만들기] → 승인 페이지 열기 → 코드 → 토큰 파일 0600. 토큰 글자는 응답·로그 어디에도 없다.
+    기다리는 동안 앱 로그인 API는 '기다리는 로그인 없음'(pending 없음, 코드 409)."""
+    owner = login(client, OWNER)
+    token_file = Path(os.environ["MOONLET_CLAUDE_TOKEN_FILE"])
+    assert not token_file.exists()
+    with caplog.at_level(logging.DEBUG):
+        r = _usage_action(client, owner, "token_start")
+        assert r.json()["effects"] == [{"type": "open_url", "url": NEW_URL}, {"type": "reload"}]
+        manager = client.app.state.claude_login
+        assert manager.pending_of(claude_login.SETUP_TOKEN).url == NEW_URL
+        # 앱 로그인 화면에는 안 보이고, 그 화면에서 코드를 보내도 토큰 흐름에 들어가지 않는다
+        assert client.get("/api/claude/status", headers=owner).json()["pending"] is None
+        assert client.post("/api/claude/login/code", json={"code": GOOD_CODE}, headers=owner).status_code == 409
+        assert client.delete("/api/claude/login", headers=owner).status_code == 204  # 로그인 취소는 토큰 흐름을 끊지 않는다
+        assert manager.pending_of(claude_login.SETUP_TOKEN) is not None
+
+        r = _usage_action(client, owner, "token_code", token_code=f" {GOOD_CODE}\n")
+    effects = r.json()["effects"]
+    assert effects[0]["type"] == "toast" and effects[0]["message"].startswith("자동 실행 토큰을 만들었어요 (")
+    assert effects[0]["message"].endswith("까지)") and effects[1] == {"type": "reload"}
+    assert token_file.read_text().strip() == SETUP_TOKEN
+    assert token_file.stat().st_mode & 0o777 == 0o600
+    assert manager.pending is None
+    assert SETUP_TOKEN not in r.text and "sk-ant-" not in caplog.text
+    assert not list(token_file.parent.glob(".*.tmp"))  # 임시 파일이 남지 않는다
+
+
+def test_setup_token_failure_redacts_and_cancel(client, caplog):
+    owner = login(client, OWNER)
+    token_file = Path(os.environ["MOONLET_CLAUDE_TOKEN_FILE"])
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text("sk-ant-oat01-old\n")
+    # 형식이 틀린 코드는 흐름을 끊지 않고 알려 준다
+    _usage_action(client, owner, "token_start")
+    r = _usage_action(client, owner, "token_code", token_code="has space; rm")
+    assert r.json()["effects"] == [{"type": "toast", "message": "코드 형식이 올바르지 않아요. 승인 페이지에 나온 코드를 그대로 붙여 주세요"}]
+    manager = client.app.state.claude_login
+    assert manager.pending_of(claude_login.SETUP_TOKEN) is not None
+    # CLI가 실패하며 토큰처럼 생긴 글을 찍어도 가린다. 있던 파일은 그대로
+    with caplog.at_level(logging.DEBUG):
+        r = _usage_action(client, owner, "token_code", token_code="wrongcode#state")
+    toast_ = r.json()["effects"][0]
+    assert toast_["message"] == "토큰을 만들지 못했어요: OAuth error: bad code (leaked sk-ant-…)"
+    assert SETUP_TOKEN not in r.text and SETUP_TOKEN not in caplog.text
+    assert token_file.read_text() == "sk-ant-oat01-old\n"
+    # 취소
+    _usage_action(client, owner, "token_start")
+    assert _usage_action(client, owner, "token_cancel").json()["effects"] == [{"type": "reload"}]
+    assert manager.pending is None
+    # 로그인 흐름을 새로 시작하면 기다리던 토큰 흐름은 버려진다(한 번에 하나)
+    _usage_action(client, owner, "token_start")
+    client.post("/api/claude/login", headers=owner)
+    assert manager.pending_of(claude_login.SETUP_TOKEN) is None and manager.pending_of(claude_login.LOGIN) is not None
+
+
+def test_last_line_redacts_token_like_text():
+    assert claude_login._last_line(f"a\n{SETUP_TOKEN} done\n") == "sk-ant-… done"
 
 
 def test_claude_is_owner_only_even_for_other_captains(client):
