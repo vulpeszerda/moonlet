@@ -6,6 +6,7 @@
 
 import base64
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -553,14 +554,20 @@ def test_turn_resume_and_env(eng, repo, tmp_path):
     summary = eng.session(sid)["session"]
     assert summary["last_line"] == "README를 읽었어요" and summary["title"] == "#tool 읽어 줘"
 
+    # UP-379 가: 자동 실행용 1년 토큰 파일이 생기면 다음 턴부터(엔진 재시작 없이) 그 값 하나만 claude에 넘어간다
+    token_file = Path(os.environ["MOONLET_CC_CLAUDE_TOKEN_FILE"])
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text("sk-ant-oat01-engine\n")
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "이어서"})
     eng.wait_idle(sid)
     first, second = fake_calls(tmp_path)
     assert first["argv"][first["argv"].index("--name") + 1] == f"moonlet-{sid}"
     assert "--resume" not in first["argv"]
     assert second["argv"][second["argv"].index("--resume") + 1] == f"moonlet-{sid}"
+    assert not [k for k in first["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))]  # 파일 없음 → 지금처럼(키체인 사본)
+    assert [k for k in second["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))] == ["CLAUDE_CODE_OAUTH_TOKEN"]
+    assert second["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat01-engine"
     for call in (first, second):
-        assert not [k for k in call["env"] if k.startswith(("CLAUDE", "ANTHROPIC"))]
         assert call["env"]["MOONLET_CC_SESSION"] == str(sid)
         assert call["cwd"] == repo["path"]
         assert call["argv"][call["argv"].index("--permission-mode") + 1] == "acceptEdits"

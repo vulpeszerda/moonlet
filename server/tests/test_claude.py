@@ -1,7 +1,9 @@
 import asyncio
 import json
 import logging
+import os
 import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,7 +31,7 @@ args = sys.argv[1:]
 if args == ["--version"]:
     print("2.1.331 (Claude Code)")
 elif args[:2] == ["auth", "status"]:
-    logged = os.path.exists(state)
+    logged = os.path.exists(state) or "CLAUDE_CODE_OAUTH_TOKEN" in os.environ  # 진짜 CLI도 이 토큰이 있으면 로그인으로 본다
     print(json.dumps({"loggedIn": logged, "authMethod": "claude.ai" if logged else "none",
                       **({"email": "owner@example.com", "subscriptionType": "pro"} if logged else {})}))
 elif args[:2] == ["auth", "login"]:
@@ -106,6 +108,24 @@ def test_login_flow_with_code(client, monkeypatch, url, sep):
     assert body["status"]["logged_in"] is True
     assert body["status"]["email"] == OWNER
     assert body["status"]["pending"] is None
+
+
+def test_status_shows_terminal_login_and_auto_token_apart(client, monkeypatch):
+    """UP-379 가: 로그인 화면의 `auth status`는 자동 실행용 1년 토큰을 받지 않는다(서버 환경에 있어도) — 터미널 쪽 로그인만 보인다.
+    토큰은 따로 auto_token(있음/없음·쓴 시각)으로만 내고, 원문은 응답에 없다."""
+    owner = login(client, OWNER)
+    token_file = Path(os.environ["MOONLET_CLAUDE_TOKEN_FILE"])  # conftest가 가리킨 시험용 자리
+    status = client.get("/api/claude/status", headers=owner).json()
+    assert status["auto_token"] == {"present": False, "written_at": None}
+
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-env")
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text("sk-ant-oat01-file\n")
+    r = client.get("/api/claude/status", headers=owner)
+    status = r.json()
+    assert status["logged_in"] is False  # 토큰이 넘어갔다면 가짜 CLI가 로그인으로 답했다
+    assert status["auto_token"]["present"] is True and status["auto_token"]["written_at"]
+    assert "sk-ant-oat01" not in r.text
 
 
 def test_wrong_code_ends_login(client):
@@ -197,6 +217,18 @@ def test_status_syncs_keychain_when_only_file_has_new_login(tmp_path, monkeypatc
         assert asyncio.run(manager.status()).logged_in is True and synced == [1]
     finally:
         manager.close()
+
+
+def test_auto_token_file_default_is_same_for_server_and_engine(monkeypatch):
+    """UP-379 가: 토큰 파일 자리는 코드 기본값 하나(~/.secrets 밑) — 서버(브리핑·주식 위임)와 그리핀 엔진이 같은 파일을 본다."""
+    from moonlet_server import claude_token
+    from moonlet_server.ccengine.config import EngineConfig
+
+    monkeypatch.delenv("MOONLET_CLAUDE_TOKEN_FILE")
+    monkeypatch.delenv("MOONLET_CC_CLAUDE_TOKEN_FILE")
+    expected = str(Path.home() / ".secrets" / "claude-code-oauth-token")
+    assert claude_token.DEFAULT_FILE == expected
+    assert Settings(_env_file=None).claude_token_file == expected == str(EngineConfig().claude_token_file)
 
 
 def test_merge_credentials_only_when_file_is_newer():

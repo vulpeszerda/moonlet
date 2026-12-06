@@ -9,6 +9,7 @@ OpenRouter는 채팅 완성 API다(쓴 만큼 요금). `NewsAi`가 단계마다 
 - 기사 글은 바깥에서 온 글이라 "이 파일을 읽어라" 같은 말이 섞일 수 있다. 에이전트마다 도구를 모두 막고(아래 클래스),
   시키는 문장을 넣은 글로 실행되지 않음을 확인한 것만 고를 수 있다(docs/chat-core.md "브리핑 기사 모음 백엔드").
 - 자식 환경은 ENV_KEEP만 넘긴다(TF_*·MOONLET_*·ANTHROPIC_*·비밀 값 없음 — 키가 있으면 구독 대신 키로 과금되기도 한다).
+  예외는 Claude의 자동 실행용 1년 토큰 하나 — 파일에 있으면 claude 자식에만 넣는다(claude_token.py, UP-379 가).
   빈 임시 폴더에서 돌고, 시간을 넘기면 자식까지 끊고, 세션 기록을 남기지 않는다(옵션이 없는 grok·Kimi는 이 호출의 기록 폴더를 지운다).
 - 쓴 토큰·호출 수·요금·실제 쓴 모델은 `Tally`에 단계별로 모아 회차 기록(`news_runs`)에 남긴다.
 - 실패는 `AiError(agent, why)` — 까닭(WHY)이 피드의 실패 줄이 된다(feed.fail_text). 오류 원문은 회차 기록·로그에만 남긴다.
@@ -35,6 +36,8 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import httpx
+
+from .. import claude_token
 
 TIMEOUT = 420.0  # 호출 하나(초) — 넘으면 그 회차를 못 만든다. 노력 시트의 "7분"
 LIMIT_WORDS = re.compile(r"usage limit|rate limit|limit reached|out of extra usage|hit your (?:[\w-]+ )?limit|5-hour limit|overloaded", re.I)
@@ -239,9 +242,11 @@ class ClaudeCli(Cli):
 
     agent = "claude"
 
-    def __init__(self, claude_bin: str = "claude", config_dir: str = "", timeout: float = TIMEOUT, tally: Tally | None = None):
+    def __init__(self, claude_bin: str = "claude", config_dir: str = "", timeout: float = TIMEOUT, tally: Tally | None = None,
+                 token_file: str = ""):
         super().__init__(claude_bin, timeout, tally)
         self.config_dir = config_dir
+        self.token_file = token_file  # 자동 실행용 1년 토큰 파일(claude_token.py, UP-379 가) — 없으면 키체인 사본
 
     def argv(self, model: str, system: str, effort: str = "") -> list[str]:
         return [*shlex.split(self.bin), "-p", "--output-format", "json", "--model", model,
@@ -249,7 +254,7 @@ class ClaudeCli(Cli):
                 "--disable-slash-commands", "--no-session-persistence", *(["--effort", effort] if effort else [])]
 
     def env(self) -> dict:
-        return child_env(**({"CLAUDE_CONFIG_DIR": self.config_dir} if self.config_dir else {}))
+        return child_env(**({"CLAUDE_CONFIG_DIR": self.config_dir} if self.config_dir else {}), **claude_token.env(self.token_file))
 
     def command(self, cwd, base, model, system, prompt, effort):
         return self.argv(model, system, effort), prompt, self.env()
@@ -508,7 +513,7 @@ class NewsAi:
         t = Tally()
         s = settings
         return cls({
-            "claude": ClaudeCli(s.claude_bin, s.claude_config_dir, tally=t),
+            "claude": ClaudeCli(s.claude_bin, s.claude_config_dir, tally=t, token_file=s.claude_token_file),
             "codex": CodexCli(s.news_codex_bin, tally=t),
             "kimi": KimiCli(s.news_kimi_bin, s.news_kimi_sessions, tally=t),
             "grok": GrokCli(s.news_grok_bin, s.news_grok_sessions, tally=t),

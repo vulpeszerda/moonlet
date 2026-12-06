@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .. import claude_token
 from . import bang, cron, menus, profile, regen, worker, workspace
 from . import files as filestore
 from . import screen as screenlink
@@ -1407,6 +1408,8 @@ class Engine:
                 "MOONLET_CC_TF_GUARD": os.pathsep.join(tf_guards(str(self.cfg.tf_state_dir.parent), repo["path"], cwd)),
             })
             argv = self._argv(s, resume, turn.fork)
+        # 물려받은 CLAUDE*는 위에서 모두 뺐다. 자동 실행용 1년 토큰만 파일에서 읽어 claude 턴에 넣는다(UP-379 가) — 없으면 키체인 사본
+        env.update(claude_token.env(self.cfg.claude_token_file))
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv, cwd=cwd, env=env, start_new_session=True, limit=_STDOUT_LIMIT,

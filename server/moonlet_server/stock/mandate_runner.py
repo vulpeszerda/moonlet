@@ -65,7 +65,7 @@ def slot_of(now: datetime) -> str:
 def claude_ask(settings, model: str) -> Callable[[str, str], Any]:
     """집주인 Claude 구독으로 도구 없는 한 번(브리핑 회차와 같은 호출). 돌려주는 것: 답 JSON."""
     from ..news.ai import ClaudeCli
-    cli = ClaudeCli(settings.claude_bin, settings.claude_config_dir, timeout=AI_TIMEOUT)
+    cli = ClaudeCli(settings.claude_bin, settings.claude_config_dir, timeout=AI_TIMEOUT, token_file=settings.claude_token_file)
 
     def ask(system: str, prompt: str) -> Any:
         out = cli.ask("mandate", model, system, prompt)

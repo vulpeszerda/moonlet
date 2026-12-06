@@ -147,6 +147,21 @@ def test_child_env_is_only_what_is_needed(tmp_path, monkeypatch):
     assert cli.tally.used["cluster"]["model"] == "claude-haiku-5-5"
 
 
+def test_claude_gets_auto_token_from_file_only(tmp_path, monkeypatch):
+    """UP-379 가: 자동 실행용 1년 토큰은 파일에 있을 때만 claude 자식에 넣는다. 환경에 떠도는 같은 이름 값은 여전히 빠진다."""
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "환경 값은 새면 안 됨")
+    cmd, seen = recorder(tmp_path, "print(json.dumps({'result': '{\"ok\": 1}', 'usage': {}}))")
+    token = tmp_path / "token"
+    ClaudeCli(cmd, token_file=str(token)).ask("cluster", "haiku", "s", "p")
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen()["env"]  # 파일 없음 → 지금처럼 키체인 사본
+    token.write_text("sk-ant-oat01-시험\n")
+    ClaudeCli(cmd, token_file=str(token)).ask("cluster", "haiku", "s", "p")
+    assert seen()["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat01-시험"
+    token.write_text("  \n")  # 빈 파일도 없음과 같다
+    ClaudeCli(cmd, token_file=str(token)).ask("cluster", "haiku", "s", "p")
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen()["env"]
+
+
 def test_codex_call(tmp_path):
     cmd, seen = recorder(tmp_path, "print(json.dumps({'type': 'item.completed', 'item': {'type': 'error', 'message': '개발 중 기능'}}))\n"
                          "print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': '{\"ok\": 1}'}}))\n"

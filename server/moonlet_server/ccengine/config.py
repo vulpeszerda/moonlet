@@ -5,6 +5,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import claude_token
+
 HOME = Path.home()
 
 
@@ -30,6 +32,9 @@ class EngineConfig:
     # 그리핀 사용자 덮어쓰기(context.md·skills/·plugins/·mcp/, DV-436). 없으면 <data_dir>/worker.
     worker_dir: Path | None = None
     claude_bin: str = "claude"
+    # 자동 실행용 Claude 1년 토큰 파일(UP-379 가, moonlet_server/claude_token.py). 있으면 claude 턴에만 CLAUDE_CODE_OAUTH_TOKEN으로
+    # 넣고, 없으면 지금처럼 키체인 사본. 턴마다 읽는다. 시험이 진짜 파일을 읽지 않게 기본값도 환경 변수를 먼저 본다.
+    claude_token_file: Path = field(default_factory=lambda: _path("MOONLET_CC_CLAUDE_TOKEN_FILE", Path(claude_token.DEFAULT_FILE)))
     max_running: int = 3
     turn_timeout: float = 2 * 60 * 60
     # 답 뒤 백그라운드 명령(local_bash·모르는 종류)을 기다리는 상한과, 멈추기 요청 뒤 끝 줄을 기다리는 시간(AR-35 4.5, Leader 결정).

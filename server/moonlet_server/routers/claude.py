@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
-from .. import claude_quota
+from .. import claude_quota, claude_token
 from ..claude_login import ClaudeLoginError, ClaudeLoginManager, ClaudeStatus, PendingLogin
 from ..deps import OwnerUser
 
@@ -38,6 +38,11 @@ class QuotaOut(BaseModel):
     at: datetime | None  # tf가 값을 받은 시각
 
 
+class AutoTokenOut(BaseModel):
+    present: bool  # 토큰 파일이 있고 비지 않음
+    written_at: datetime | None  # 파일을 마지막으로 쓴 시각 — 1년 만료의 기준
+
+
 class StatusOut(BaseModel):
     logged_in: bool
     email: str | None
@@ -47,6 +52,8 @@ class StatusOut(BaseModel):
     pending: PendingOut | None
     # 사용량 — tf 홈과 같은 계산(claude_quota). tf가 값을 안 주면 없음
     quota: QuotaOut | None = None
+    # 자동 실행(브리핑·주식 위임·그리핀) 쪽 1년 토큰(UP-379 가, claude_token.py). 위 logged_in은 터미널 쪽 로그인만 보인다
+    auto_token: AutoTokenOut | None = None
 
 
 class CodeRequest(BaseModel):
@@ -95,7 +102,10 @@ def _quota_out(q: dict | None) -> QuotaOut | None:
 async def claude_status(request: Request, _: OwnerUser, manager: Manager) -> StatusOut:
     state = request.app.state
     quota = await asyncio.to_thread(claude_quota.read_quota, state.settings, state.tf)
-    return _status_out(await manager.status(), manager).model_copy(update={"quota": _quota_out(quota)})
+    token = claude_token.status(state.settings.claude_token_file)
+    auto = AutoTokenOut(present=token["present"],
+                        written_at=datetime.fromtimestamp(token["written_at"], UTC) if token["written_at"] else None)
+    return _status_out(await manager.status(), manager).model_copy(update={"quota": _quota_out(quota), "auto_token": auto})
 
 
 @router.post("/login")
