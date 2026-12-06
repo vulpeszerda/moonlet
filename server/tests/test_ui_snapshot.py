@@ -291,7 +291,10 @@ SNAPSHOTS = [
     ("tf-node-paused", "tf/node", {"node": "tftf:/"}),
     ("tf-resume-failed", "tf", {}),
     ("tf-resuming", "tf", {}),
-    ("tf-module", "tf/module", {"node": "tftf:/", "addr": "/DV"}),
+    # 흐름 멈춤 이유 줄 견주기(LEADER-1253, PR #989): Claude 로그인 끊김 알림을 보낸 노드(tf.LOGIN_OUT) · 사용량 한도(LIMIT_BOARD)
+    ("tf-node-login-out", "tf/node", {"node": "tftf:/"}),
+    ("tf-node-limit", "tf/node", {"node": "tftf:/"}),
+    ("tf-module","tf/module", {"node": "tftf:/", "addr": "/DV"}),
     # 모듈 상세(LEADER-733): 설정·프롬프트 · 글 하나(플레이북) · 대화(처음 연 모습 / 답 둘 + 셋째 질문을 기다리는 중)
     # 에이전트 줄 → 바텀시트(-agentsheet, 쓸 수 있는 칩만 · 못 쓰는 것은 회색 줄로 한 번 — issue #705) · 모델 · 노력 줄 → 바텀시트(-modelsheet, 종류별 모델 안내 포함)
     ("tf-module-info", "tf/module/info", {"node": "tftf:/", "addr": "/DV"}),
@@ -667,6 +670,13 @@ def with_chains(modules):
 
 AWAIT_BOARD = {**BOARD_FULL, "modules": with_chains(BOARD_FULL["modules"])}
 SCENE_BOARDS = {name: AWAIT_BOARD for name in ("tf-ticket-await", "tf-ticket-two-blockers", "tf-ticket-long-chain", "tf-ticket-idle")}
+# 사용량 한도 멈춤(LEADER-879): 차례인 /AR이 일시 실패로 쉬는 중 + 한도가 2시간 뒤 풀림 → AR-7 흐름에 '사용량 한도에 걸려 못 해요' 줄
+LIMIT_BOARD = {**BOARD_FULL,
+               "modules": [{**m, "backoff_until": "2099-01-01T00:00:00+0900"} if m["address"] == "/AR" else m for m in BOARD_FULL["modules"]],
+               "claude_quota": {**BOARD_FULL["claude_quota"], "limited_until": time.time() + 2 * 3600}}
+SCENE_BOARDS["tf-node-limit"] = LIMIT_BOARD
+# 멈춤 이유 줄 장면마다 그 줄에 나와야 할 글(test_snapshot_screens_render가 본다)
+STALL_LINES = {"tf-node-login-out": tf_mod.LOGIN_STALL, "tf-node-limit": "사용량 한도에 걸려 못 해요"}
 
 # 그리핀 대화에서 답한 결정(AR-32 결정 카드의 "답함" 줄)
 SHOW_ANSWERED = {**SHOW_FULL, "id": "UP-9", "title": "알림 묶기 방식", "status": "done", "result": "채택 — 같은 종류는 묶어 주세요"}
@@ -698,7 +708,8 @@ def usage_fakes(logged_in: bool):
         yield
 
 
-NODE_SCENES = {"tf-paused": "paused", "tf-node-paused": "paused", "tf-resume-failed": "failed", "tf-resuming": "resuming"}
+NODE_SCENES = {"tf-paused": "paused", "tf-node-paused": "paused", "tf-resume-failed": "failed", "tf-resuming": "resuming",
+               "tf-node-login-out": "login_out"}
 
 
 @contextlib.contextmanager
@@ -716,12 +727,15 @@ def node_scene(bin_dir, kind: str | None):
         tf_mod.RESUME_FAILED["tftf:/"] = "tf가 제때 응답하지 않았어요"
     if kind == "resuming":
         tf_mod.RESUMING["tftf:/"] = time.time()
+    if kind == "login_out":  # Claude 로그인 끊김 알림을 보낸 노드(UP-378 B) — 엔진은 그대로 떠 있다
+        tf_mod.LOGIN_OUT["tftf:/"] = {"node": "tftf:/"}
     try:
         yield
     finally:
         nodes.write_text(kept)
         tf_mod.RESUME_FAILED.pop("tftf:/", None)
         tf_mod.RESUMING.pop("tftf:/", None)
+        tf_mod.LOGIN_OUT.pop("tftf:/", None)
 
 
 def _post(client, headers, route, params, ui=UI):
@@ -1207,6 +1221,9 @@ def test_snapshot_screens_render(env):
             blocked += len(stops)
         for _, title in ROW_SHEETS.get(name, ()):
             assert row_sheet_screen(r.json(), title)["body"], (name, title)  # 그 줄이 시트를 연다
+        if name in STALL_LINES:  # 멈춤 이유 줄이 기존 멈춤 줄 색(status_blocked_text)으로 나온다(LEADER-1253)
+            assert [n for n in walk(r.json()["body"]) if n.get("type") == "text" and n.get("text", "").startswith(STALL_LINES[name])
+                    and n.get("color") == "status_blocked_text"], name
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
             if name == "calc-result-loan":  # 상환표 펼친 모습(UX-297 5절)
