@@ -23,7 +23,9 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-log = logging.getLogger(__name__)
+from . import claude_token
+
+log =logging.getLogger(__name__)
 
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 _ANSI = re.compile(r"\x1b\][^\x07]*\x07|\x1b\[[0-?]*[ -/]*[@-~]")
@@ -199,7 +201,8 @@ class ClaudeLoginManager:
     # ---- 내부 ----
 
     def _env(self) -> dict[str, str]:
-        env = dict(os.environ)
+        # 자동 실행용 1년 토큰(claude_token.py)은 넘기지 않는다 — 넘기면 `auth status`가 터미널 쪽 로그인 대신 그 토큰을 보인다(UP-379 가)
+        env = {k: v for k, v in os.environ.items() if k != claude_token.ENV}
         env["PATH"] = self._stub_dir + os.pathsep + env.get("PATH", "")
         env["BROWSER"] = str(Path(self._stub_dir) / "open")
         env.setdefault("TERM", "xterm-256color")

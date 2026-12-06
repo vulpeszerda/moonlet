@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from . import secret_store
+from . import claude_token, secret_store
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
 # 레포에 공개된 개발용 서명 키. 운영(dev_auth 꺼짐)에서 이 값이나 짧은 키로는 시작하지 않는다(issue #818).
@@ -84,6 +84,8 @@ class Settings(BaseSettings):
     cc_engine_url: str = "http://127.0.0.1:8793"
     cc_token_file: str = str(Path.home() / "srv" / "moonlet" / "secrets" / "cc-engine.token")
     cc_watch: bool = True
+    # 자동 실행용 Claude 1년 토큰 파일(UP-379 가, claude_token.py). 있으면 브리핑·주식 위임의 `claude`에만 넣는다. 없으면 키체인 사본.
+    claude_token_file: str = claude_token.DEFAULT_FILE
     # 브리핑 회차 작업(news/scheduler.py, LEADER-987): 정해진 시각마다 뉴스를 받아 집주인이 고른 에이전트(기본 Claude 구독, claude_bin)로
     # 고른다(news/ai.py). 시험은 끈다.
     news_watch: bool = True

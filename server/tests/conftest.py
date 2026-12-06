@@ -43,6 +43,9 @@ def _no_real_cc_engine(monkeypatch, tmp_path):
 def _no_real_vault(monkeypatch, tmp_path):
     # 이 맥에는 진짜 비밀 토큰 저장소(~/.secrets/vault.json)가 있다. 시험이 읽거나 쓰지 않게 임시 폴더를 가리킨다.
     monkeypatch.setenv("SECRETS_VAULT_FILE", str(tmp_path / "secrets" / "vault.json"))
+    # 자동 실행용 Claude 1년 토큰 파일(~/.secrets/claude-code-oauth-token, UP-379 가)도 — 서버·엔진 모두 없는 파일을 가리킨다
+    monkeypatch.setenv("MOONLET_CLAUDE_TOKEN_FILE", str(tmp_path / "secrets" / "no-claude-token"))
+    monkeypatch.setenv("MOONLET_CC_CLAUDE_TOKEN_FILE", str(tmp_path / "secrets" / "no-claude-token"))
 
 
 @pytest.fixture(autouse=True)
