@@ -264,7 +264,7 @@ def test_screen_cards_bars_and_versions(client, fake_clis, monkeypatch):
     assert [(b["label"], b["variant"], b["action"]["args"]["a"]) for b in update] == [("업데이트", "text", "opencode"), ("업데이트", "text", "grok")]
     assert update[0]["action"]["confirm"] == "맥의 OpenCode를 1.19.6으로 업데이트할까요?"
     assert update[1]["action"]["confirm"] == "맥의 grok을 최신 버전으로 업데이트할까요?"
-    claude_update = next(b for b in walk(claude) if b.get("type") == "button")
+    claude_update = next(b for b in walk(claude) if b.get("type") == "button" and b["label"] == "업데이트")
     assert claude_update["action"]["confirm"] == "맥의 Claude Code를 2.1.326으로 업데이트할까요?"
     # ⋮ 하나: 새로고침 · Claude 다시 로그인(렌더러 28 → 앱 화면, 27 → 옛 'Claude' 메뉴)
     (more,) = data["actions"]
@@ -344,6 +344,87 @@ def test_token_row_on_screen_and_secret_never_shown(client, fake_clis, monkeypat
         assert texts(row)[1] == "확인 못 함"
     finally:
         token_file.chmod(0o600)
+
+
+def test_token_button_label_states_and_boundaries():
+    """UX-387 2-1: 없음 → 만들기 · 30일 이하·만료 → 다시 만들기 · 31일↑·확인 못 함 → 버튼 없음(⋮에만)."""
+    day = 86400
+    now = datetime(2026, 12, 6, 10, 0, tzinfo=claude_quota.KST).timestamp()
+    label = usage_screen.token_button_label
+    assert label("missing", None, now) == "자동 실행 토큰 만들기"
+    assert label("unreadable", None, now) is None
+    assert label("present", now - 334 * day, now) is None  # 남은 31일
+    assert label("present", now - 335 * day, now) == "자동 실행 토큰 다시 만들기"  # 남은 30일
+    assert label("present", now - 365 * day, now) == "자동 실행 토큰 다시 만들기"  # 만료
+    assert label("present", now, now) is None
+
+
+def _token_buttons(claude):
+    return [b for b in walk(claude) if b.get("type") == "button" and "자동 실행 토큰" in b["label"]]
+
+
+def _menu_token_item(data):
+    (more,) = data["actions"]
+    return next(n for n in walk(more) if n.get("type") == "list_item" and n["headline"] == "자동 실행 토큰 만들기")
+
+
+def test_token_button_and_menu_on_screen(client, fake_clis, monkeypatch):
+    """카드: 토큰 줄 바로 아래 큰 버튼(조건부) · ⋮: 늘 '자동 실행 토큰 만들기', 토큰이 있으면 확인 창(UX-387)."""
+    import os
+    from pathlib import Path
+    _with_quota(monkeypatch)
+    owner = login(client, OWNER)
+    token_file = Path(os.environ["MOONLET_CLAUDE_TOKEN_FILE"])
+    data = screen(client, owner)
+    claude = data["body"][0]
+    (btn,) = _token_buttons(claude)
+    assert (btn["label"], btn["variant"], btn["width"], btn["action"]) == \
+        ("자동 실행 토큰 만들기", "tonal", "fill", {"type": "call", "name": "token_start", "args": {}})
+    assert btn["icon"]  # key 아이콘(다시 로그인 버튼과 같은 모양)
+    # 카드 순서: 토큰 줄 → 버튼 → 버전 줄
+    order = [n.get("text") or n.get("label") for n in walk(claude) if n.get("type") in ("text", "button")]
+    assert order.index("없음") < order.index("자동 실행 토큰 만들기") < order.index("버전 2.1.281 · 새 버전 2.1.326")
+    item = _menu_token_item(data)
+    assert item["action"] == {"type": "call", "name": "token_start", "args": {}}  # 토큰이 없으면 확인 창 없이
+    heads = [n["headline"] for n in walk(data["actions"]) if n.get("type") == "list_item"]
+    assert heads == ["새로고침", "Claude 다시 로그인", "자동 실행 토큰 만들기"]
+
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text("sk-ant-oat01-x")
+    data = screen(client, owner)
+    assert not _token_buttons(data["body"][0])  # 365일 남음 — ⋮에만
+    assert _menu_token_item(data)["action"]["confirm"] == "자동 실행 토큰을 새로 만들까요? 지금 토큰은 새 토큰으로 바뀌어요"
+
+    for days, want in ((334, None), (335, "자동 실행 토큰 다시 만들기"), (400, "자동 실행 토큰 다시 만들기")):
+        t = time.time() - days * 86400
+        os.utime(token_file, (t, t))
+        got = [b["label"] for b in _token_buttons(screen(client, owner)["body"][0])]
+        assert got == ([want] if want else []), days
+
+
+def test_token_waiting_shows_code_field_instead_of_button(client, fake_clis, monkeypatch):
+    """setup-token이 기다리는 중이면 버튼 대신 안내 글 · 인증 코드 칸 · [코드 보내기][취소][승인 페이지 열기](UX-387 2-3)."""
+    from types import SimpleNamespace
+    _with_quota(monkeypatch, logged_in=False)  # 다시 로그인 버튼과 함께 떠도 순서대로
+    url = "https://claude.ai/oauth/authorize?abc"
+    expires = datetime(2026, 12, 6, 14, 37, tzinfo=claude_quota.KST).timestamp()
+    monkeypatch.setattr(ClaudeLoginManager, "pending_of",
+                        lambda self, kind: SimpleNamespace(url=url, expires_at=expires) if kind == "setup-token" else None)
+    owner = login(client, OWNER)
+    claude = screen(client, owner)["body"][0]
+    assert not _token_buttons(claude)
+    t = texts(claude)
+    hint = "Claude 승인 페이지에서 승인하고, 나온 코드를 붙여 넣어 주세요 (14:37까지)"
+    assert t.index("없음") < t.index(hint) < t.index("버전 2.1.281 · 새 버전 2.1.326")
+    (field,) = [n for n in walk(claude) if n.get("type") == "text_field"]
+    assert (field["id"], field["label"], field["submit"]) == ("token_code", "인증 코드", {"type": "call", "name": "token_code", "args": {}})
+    (buttons,) = [n for n in walk(claude) if n.get("type") == "row" and n.get("wrap")]
+    got = [(b["label"], b.get("variant"), b["action"]) for b in buttons["children"]]
+    assert got == [("코드 보내기", None, {"type": "call", "name": "token_code", "args": {}}),
+                   ("취소", "text", {"type": "call", "name": "token_cancel", "args": {}}),
+                   ("승인 페이지 열기", "text", {"type": "open_url", "url": url})]
+    labels = [b["label"] for b in walk(claude) if b.get("type") == "button"]
+    assert labels.index("Claude 다시 로그인") < labels.index("코드 보내기")
 
 
 def test_login_expired_line_says_terminal_only_when_token_file_exists(client, fake_clis, monkeypatch):

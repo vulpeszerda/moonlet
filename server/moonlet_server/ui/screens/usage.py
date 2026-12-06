@@ -9,14 +9,18 @@
 import time
 from datetime import datetime, timedelta
 
+from anyio import from_thread
+
 from ... import agent_updates as upd
 from ... import agent_usage as au
+from ... import claude_login as cl
 from ... import claude_token
 from ...cc import EngineError
 from ...claude_quota import KST
 from ...news import ai_choice
 from ..compat import USAGE_RENDERER
-from ..nodes import button, call, card, column, icon_button, icon_item, navigate, open_menu, progress, reload, row, screen, sheet, text, toast
+from ..nodes import (button, call, card, column, icon_button, icon_item, navigate, open_menu, open_url, progress, reload, row, screen, sheet,
+                     text, text_field, toast)
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
 ROUTE = "admin.usage"
@@ -148,11 +152,13 @@ def _pending(ctx: UiContext, key: str) -> tuple[dict | None, int | None]:
         return rec, None
 
 
-def _menu(ctx: UiContext) -> list:
-    """앱 바 오른쪽은 ⋮ 하나(UP-252): 새로고침 · Claude 다시 로그인."""
+def _menu(ctx: UiContext, has_token: bool) -> list:
+    """앱 바 오른쪽은 ⋮ 하나(UP-252): 새로고침 · Claude 다시 로그인 · 자동 실행 토큰 만들기(UX-387 — 토큰이 있으면 확인 창)."""
+    confirm = "자동 실행 토큰을 새로 만들까요? 지금 토큰은 새 토큰으로 바뀌어요" if has_token else None
     return [icon_button("more_vert", sheet("AI 사용량", card(
         icon_item("새로고침", "refresh", action=call("refresh")),
         icon_item("Claude 다시 로그인", "key", action=_login(ctx)),
+        icon_item("자동 실행 토큰 만들기", "key", action=call("token_start", confirm=confirm)),
         padding="none", spacing="none",
     )), description="AI 사용량 메뉴")]
 
@@ -195,13 +201,47 @@ def token_line(state: str, written_at: float | None, now: float) -> tuple[str, s
     return f"{expires:%Y-%m-%d}까지", "text_muted", None
 
 
-def _token_rows(state: str, written_at: float | None, now: float) -> list:
+def token_button_label(state: str, written_at: float | None, now: float) -> str | None:
+    """줄 아래 큰 버튼 글(UX-387, 자리 규칙 UX-236 (나)): 없음 → 만들기 · 30일 이하·만료 → 다시 만들기 · 그 밖(31일↑·확인 못 함)은 ⋮에만."""
+    right, color, _ = token_line(state, written_at, now)
+    if right == "없음":
+        return "자동 실행 토큰 만들기"
+    if color in ("warning", "danger"):
+        return "자동 실행 토큰 다시 만들기"
+    return None
+
+
+def _token_manager(ctx: UiContext):
+    return getattr(ctx.app.state, "claude_login", None) if ctx.app else None
+
+
+def _token_flow(ctx: UiContext):
+    """기다리는 setup-token 흐름(없으면 None)."""
+    manager = _token_manager(ctx)
+    return manager.pending_of(cl.SETUP_TOKEN) if manager is not None else None
+
+
+def _token_rows(ctx: UiContext, state: str, written_at: float | None, now: float) -> list:
     right, color, below = token_line(state, written_at, now)
-    return [
+    rows = [
         row(text("자동 실행 토큰", style="body_medium"), text(right, style="body_small", color=color),
             arrange="space_between", align="center", width="fill"),
         below and text(below, style="body_small", color=color),
     ]
+    flow = _token_flow(ctx)
+    if flow is not None:
+        until = datetime.fromtimestamp(flow.expires_at, KST)
+        return rows + [
+            text(f"Claude 승인 페이지에서 승인하고, 나온 코드를 붙여 넣어 주세요 ({until:%H:%M}까지)",
+                 style="body_small", color="text_muted"),
+            text_field("token_code", label="인증 코드", submit=call("token_code")),
+            row(button("코드 보내기", call("token_code")),
+                button("취소", call("token_cancel"), variant="text"),
+                button("승인 페이지 열기", open_url(flow.url), variant="text"),
+                spacing="sm", align="center", wrap=True),
+        ]
+    label = token_button_label(state, written_at, now)
+    return rows + [label and button(label, call("token_start"), variant="tonal", icon="key", width="fill")]
 
 
 @ui_screen(ROUTE)
@@ -215,7 +255,7 @@ def usage(ctx: UiContext) -> dict:
     cards = [
         card(text(title, style="title_medium"),
              *_quota_rows(ctx, key, data["quota"][key], now, has_token=key == "claude" and token == claude_token.PRESENT),
-             _news_line(used, key), *(_token_rows(token, written_at, now) if key == "claude" else []),
+             _news_line(used, key), *(_token_rows(ctx, token, written_at, now) if key == "claude" else []),
              *_version_rows(versions[key], False, *_pending(ctx, key)), variant="filled", spacing="md")
         for key, title in QUOTA_CARDS
     ]
@@ -223,7 +263,51 @@ def usage(ctx: UiContext) -> dict:
                 *[n for key in VERSION_ONLY for n in _version_rows(versions[key], True, *_pending(ctx, key))],
                 _news_line(used, "grok", named=True), _news_line(used, "openrouter", named=True),
                 variant="filled", spacing="md")
-    return screen("AI 사용량", *cards, rest, actions=_menu(ctx), bg="bg_grouped")
+    return screen("AI 사용량", *cards, rest, actions=_menu(ctx, token == claude_token.PRESENT), bg="bg_grouped")
+
+
+def _manager_or_fail(ctx: UiContext):
+    manager = _token_manager(ctx)
+    if manager is None:
+        raise UiError("Claude 로그인 기능이 꺼져 있어요")
+    return manager
+
+
+@ui_action(ROUTE, "token_start")
+def token_start(ctx: UiContext) -> list:
+    """`claude setup-token`을 띄워 승인 페이지를 연다(UX-387). 카드는 다시 그려 코드 칸을 보인다. 액션은 스레드에서 돈다."""
+    _owner_only(ctx)
+    manager = _manager_or_fail(ctx)
+    try:
+        flow = from_thread.run(manager.start, cl.SETUP_TOKEN)
+    except cl.ClaudeLoginError:
+        return [toast("승인 페이지를 받지 못했어요. 잠시 뒤 다시 눌러 주세요")]
+    return [open_url(flow.url), reload()]
+
+
+@ui_action(ROUTE, "token_code")
+def token_code(ctx: UiContext) -> list:
+    """붙여 넣은 코드로 토큰을 받아 파일(0600)에 쓴다. 토큰 글자는 응답·toast에 넣지 않는다(claude_login이 가린다)."""
+    _owner_only(ctx)
+    manager = _manager_or_fail(ctx)
+    path = ctx.app.state.settings.claude_token_file
+    try:
+        ok, message = from_thread.run(manager.submit_token, ctx.text("token_code"), path)
+    except ValueError:
+        return [toast("코드 형식이 올바르지 않아요. 승인 페이지에 나온 코드를 그대로 붙여 주세요")]
+    except cl.ClaudeLoginError:
+        return [toast("기다리는 토큰 만들기가 없거나 시간이 지났어요. 다시 눌러 주세요"), reload()]
+    if not ok:
+        return [toast(f"토큰을 만들지 못했어요: {message}"), reload()]
+    right, _, _ = token_line(*claude_token.file_state(path), time.time())
+    return [toast(f"자동 실행 토큰을 만들었어요 ({right})"), reload()]
+
+
+@ui_action(ROUTE, "token_cancel")
+def token_cancel(ctx: UiContext) -> list:
+    _owner_only(ctx)
+    from_thread.run(_manager_or_fail(ctx).cancel, cl.SETUP_TOKEN)
+    return [reload()]
 
 
 @ui_action(ROUTE, "refresh")

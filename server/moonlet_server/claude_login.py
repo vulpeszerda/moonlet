@@ -3,6 +3,10 @@
 `claude auth login`을 PTY로 띄워 인증 URL을 받아 두고(코드 교환용 PKCE 값은 그 프로세스 안에만 있다),
 사용자가 휴대폰에서 승인한 뒤 받은 코드를 같은 프로세스의 "Paste code" 프롬프트에 넣어 끝낸다.
 서버(uvicorn 단일 워커)에 진행 중인 로그인은 하나뿐이다.
+
+같은 흐름으로 `claude setup-token`(자동 실행용 1년 토큰, UX-387)도 돌린다 — 종류(kind) LOGIN | SETUP_TOKEN.
+setup-token은 코드를 받으면 CLI 출력에서 토큰을 뽑아 claude_token.write로 파일(0600)에만 쓴다.
+토큰 원문은 로그·오류 글·응답 어디에도 내지 않는다(_redact).
 """
 
 import asyncio
@@ -35,6 +39,12 @@ _AUTH_URL_MANUAL = re.compile(r"https://\S+?/oauth/authorize\?\S*code=true\S*")
 _AUTH_URL = re.compile(r"https://\S+?/oauth/authorize\?\S+")
 _QUERY = re.compile(r"\?\S+")
 _CODE = re.compile(r"[A-Za-z0-9_\-#.~]{8,1024}")
+# Claude 토큰처럼 생긴 글(OAuth·API 키 모두 sk-ant-로 시작). 화면·로그로 나가기 전에 가린다.
+_SECRET = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
+_TOKEN = re.compile(r"sk-ant-[A-Za-z0-9_\-]{20,}")
+
+LOGIN, SETUP_TOKEN = "login", "setup-token"
+_ARGS = {LOGIN: ("auth", "login", "--claudeai"), SETUP_TOKEN: ("setup-token",)}
 
 
 class ClaudeLoginError(Exception):
@@ -60,6 +70,7 @@ class PendingLogin:
     # 부모도 슬레이브를 쥐고 있어야 자식이 끝난 뒤에도 마지막 출력이 PTY에 남는다(macOS는 닫히면 버린다).
     slave_fd: int
     output: bytearray
+    kind: str = LOGIN
 
 
 @dataclass(frozen=True)
@@ -93,6 +104,11 @@ class ClaudeLoginManager:
             self._discard()
             return None
         return p
+
+    def pending_of(self, kind: str) -> PendingLogin | None:
+        """그 종류로 기다리는 흐름만(앱 로그인 API는 LOGIN만 본다 — 토큰 코드를 로그인 화면에서 잘못 보내지 않게)."""
+        p = self.pending
+        return p if p is not None and p.kind == kind else None
 
     async def status(self) -> ClaudeStatus:
         status = await self._status_once()
@@ -129,8 +145,9 @@ class ClaudeLoginManager:
 
     # ---- 로그인 ----
 
-    async def start(self) -> PendingLogin:
-        """새 로그인을 띄우고 승인 URL을 돌려준다. 진행 중인 로그인은 버린다(이전 URL은 무효)."""
+    async def start(self, kind: str = LOGIN) -> PendingLogin:
+        """새 로그인(또는 setup-token)을 띄우고 승인 URL을 돌려준다. 기다리는 흐름은 종류와 상관없이 버린다(이전 URL은 무효)."""
+        args = _ARGS[kind]
         async with self._lock:
             self._discard()
             master, slave = os.openpty()
@@ -138,7 +155,7 @@ class ClaudeLoginManager:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 1000, 0, 0))
             try:
                 process = await asyncio.create_subprocess_exec(
-                    self.claude_bin, "auth", "login", "--claudeai",
+                    self.claude_bin, *args,
                     stdin=slave, stdout=slave, stderr=slave,
                     env=self._env(), start_new_session=True,
                 )
@@ -148,28 +165,30 @@ class ClaudeLoginManager:
                 raise ClaudeLoginError(f"claude 실행 실패: {e}")
             os.set_blocking(master, False)
             now = time.time()
-            pending = PendingLogin("", now, now + self.ttl_seconds, process, master, slave, bytearray())
+            pending = PendingLogin("", now, now + self.ttl_seconds, process, master, slave, bytearray(), kind)
             self._pending = pending
             text = await self._read_until(pending, lambda t: _auth_url(t) and "Paste code" in t, timeout=30)
             url = _auth_url(text)
             if url is None:
                 self._discard()
                 # CLI 출력 형식이 또 바뀌면 바로 알 수 있게 버전과 출력(쿼리는 가림)을 남긴다(Sentry로 간다).
+                # setup-token 출력은 남기지 않는다(UX-387 — 토큰이 섞일 수 있는 흐름).
                 version = "?"
                 with contextlib.suppress(OSError, asyncio.TimeoutError):
                     version = (await self._run("--version", timeout=10))[1].strip()
-                log.error("Claude 로그인 URL을 출력에서 찾지 못했습니다(claude %s): %s",
-                          version, _QUERY.sub("?…", text)[-1500:])
+                shown = _redact(_QUERY.sub("?…", text))[-1500:] if kind == LOGIN else "(setup-token 출력은 남기지 않음)"
+                log.error("Claude %s URL을 출력에서 찾지 못했습니다(claude %s): %s", kind, version, shown)
                 raise ClaudeLoginError(_last_line(text) or "로그인 URL을 받지 못했습니다")
             pending.url = url
             return pending
 
-    async def submit(self, code: str) -> LoginResult:
+    async def _send_code(self, code: str, kind: str) -> tuple[int | None, str]:
+        """기다리는 그 종류의 흐름에 코드를 넣고 CLI가 끝날 때까지의 출력(원문 — 토큰이 있을 수 있다)과 종료 코드."""
         code = code.strip()
         if not _CODE.fullmatch(code):
             raise ValueError("코드 형식이 올바르지 않습니다. 화면에 나온 코드를 그대로 붙여 주세요")
         async with self._lock:
-            pending = self.pending
+            pending = self.pending_of(kind)
             if pending is None:
                 raise ClaudeLoginError("진행 중인 로그인이 없거나 만료됐습니다. 다시 시작해 주세요")
             mark = len(pending.output)
@@ -178,7 +197,24 @@ class ClaudeLoginManager:
             text = await self._read_until(pending, lambda _: False, timeout=60, start=mark)
             exit_code = pending.process.returncode
             self._discard()
+        return exit_code, text
 
+    async def submit_token(self, code: str, path: str) -> tuple[bool, str]:
+        """setup-token 흐름에 코드를 넣고, 나온 토큰을 path에 0600으로 쓴다(있으면 덮어씀). (성공, 가린 메시지)."""
+        exit_code, text = await self._send_code(code, SETUP_TOKEN)
+        tokens = _TOKEN.findall(text) if exit_code == 0 else []
+        if not tokens:
+            return False, _last_line(text) or ("토큰이 출력에 없습니다" if exit_code == 0 else "토큰을 만들지 못했습니다")
+        try:
+            await asyncio.to_thread(claude_token.write, path, tokens[-1])
+        except OSError as e:
+            log.error("자동 실행 토큰 파일을 쓰지 못했습니다: %s", type(e).__name__)
+            return False, "토큰 파일을 쓰지 못했습니다"
+        log.info("자동 실행 토큰 파일을 새로 썼습니다")
+        return True, "토큰을 만들었습니다"
+
+    async def submit(self, code: str) -> LoginResult:
+        exit_code, text = await self._send_code(code, LOGIN)
         message = _last_line(text)
         if exit_code != 0:
             return LoginResult(False, message or "로그인에 실패했습니다", await self.status())
@@ -188,9 +224,11 @@ class ClaudeLoginManager:
             return LoginResult(False, "로그인은 끝났지만 상태 확인에서 로그인으로 보이지 않습니다", status)
         return LoginResult(True, message or "로그인했습니다", status)
 
-    async def cancel(self) -> None:
+    async def cancel(self, kind: str | None = None) -> None:
+        """기다리는 흐름을 버린다. kind를 주면 그 종류일 때만(앱 로그인 화면의 취소가 토큰 흐름을 끊지 않게)."""
         async with self._lock:
-            self._discard()
+            if kind is None or self.pending_of(kind) is not None:
+                self._discard()
 
     def close(self) -> None:
         self._discard()
@@ -277,8 +315,13 @@ def _auth_url(text: str) -> str | None:
     return match.group(0) if match else None
 
 
+def _redact(text: str) -> str:
+    return _SECRET.sub("sk-ant-…", text)
+
+
 def _last_line(text: str) -> str:
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    """CLI 출력의 마지막 줄(화면·오류용) — 토큰처럼 생긴 글은 가린다."""
+    lines = [line.strip() for line in _redact(text).splitlines() if line.strip()]
     return lines[-1][:300] if lines else ""
 
 

@@ -35,7 +35,27 @@ def env(path: str | os.PathLike | None) -> dict[str, str]:
     return {ENV: token} if token else {}
 
 
-MISSING, PRESENT, UNREADABLE = "missing", "present", "unreadable"
+def write(path: str | os.PathLike, token: str) -> None:
+    """토큰을 파일에 0600으로 쓴다(앱에서 만들기, UX-387). 같은 폴더 임시 파일(처음부터 0600)에 쓰고 이름을 바꿔,
+    읽는 쪽이 반쯤 쓴 파일을 보지 않게 한다. 폴더가 없으면 0700으로 만든다. 있던 파일은 덮어쓴다."""
+    p = Path(path).expanduser()
+    p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, (token.strip() + "\n").encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.replace(tmp, p)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+MISSING, PRESENT, UNREADABLE ="missing", "present", "unreadable"
 
 
 def file_state(path: str | os.PathLike | None) -> tuple[str, float | None]:
