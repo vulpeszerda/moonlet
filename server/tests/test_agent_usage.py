@@ -246,7 +246,10 @@ def test_screen_cards_bars_and_versions(client, fake_clis, monkeypatch):
     claude, codex, kimi, rest = cards
     # 숫자·막대는 쓴 %(100 = 다 씀, 막대는 쓴 만큼 참 — LEADER-916)
     assert texts(claude)[1:] == ["5시간 세션", "37% 사용", "2시간 13분 뒤 초기화 (" + texts(claude)[3][-6:],
-                                 "이번 주", "85% 사용", texts(claude)[6], "브리핑 기사 모음에 쓰는 중", "버전 2.1.281 · 새 버전 2.1.326"]
+                                 "이번 주", "85% 사용", texts(claude)[6], "브리핑 기사 모음에 쓰는 중",
+                                 "자동 실행 토큰", "없음", "브리핑·그리핀은 터미널 로그인으로 실행", "버전 2.1.281 · 새 버전 2.1.326"]
+    # 자동 실행 토큰 줄은 Claude 카드에만(UX-386)
+    assert not [c for c in (codex, kimi, rest) if "자동 실행 토큰" in texts(c)]
     assert texts(claude)[6].startswith("2일 19시간 뒤 초기화 (")
     bars = [n for n in walk(claude) if n.get("type") == "progress"]
     assert [(b["value"], b["color"], b["variant"]) for b in bars] == [(0.37, "success", "linear"), (0.85, "danger", "linear")]
@@ -282,6 +285,83 @@ def test_claude_logged_out_shows_big_login_button(client, fake_clis, monkeypatch
     assert texts(claude)[1] == "로그인 만료 — 한도를 받지 못함"
     (btn,) = [b for b in walk(claude) if b.get("type") == "button" and b["label"] == "Claude 다시 로그인"]
     assert btn["variant"] == "tonal" and btn["width"] == "fill" and btn["action"]["route"] == "admin.usage/claude"
+
+
+def test_token_line_states_and_boundaries(tmp_path):
+    """자동 실행 토큰 줄(UX-386): 다섯 상태의 오른쪽 글·색·아래 줄. 만료 = 쓴 날(KST) + 365일, 남은 31일 muted · 30일 warning · 0일↓ danger."""
+    day = 86400
+    now = datetime(2026, 12, 6, 10, 0, tzinfo=claude_quota.KST).timestamp()
+    line = usage_screen.token_line
+    assert line("missing", None, now) == ("없음", "text_muted", "브리핑·그리핀은 터미널 로그인으로 실행")
+    assert line("unreadable", None, now) == ("확인 못 함", "text_muted", None)
+    written = datetime(2026, 12, 5, 23, 30, tzinfo=claude_quota.KST).timestamp()  # 만료 2027-12-05
+    assert line("present", written, now) == ("2027-12-05까지", "text_muted", None)
+    assert line("present", now - 334 * day, now) == ("2027-01-06까지", "text_muted", None)  # 남은 31일
+    assert line("present", now - 335 * day, now) == ("30일 뒤 만료 (01/05)", "warning", None)
+    assert line("present", now - 364 * day, now) == ("1일 뒤 만료 (12/07)", "warning", None)
+    expired = ("만료됨", "danger", "브리핑·그리핀이 멈출 수 있어요")
+    assert line("present", now - 365 * day, now) == expired  # 만료일 당일 = 남은 0일
+    assert line("present", now - 400 * day, now) == expired
+
+
+def _token_texts(client, owner, token_file, content: str | None, mode: int | None = None):
+    if content is not None:
+        token_file.parent.mkdir(parents=True, exist_ok=True)
+        token_file.write_text(content)
+        if mode is not None:
+            token_file.chmod(mode)
+    claude = screen(client, owner)["body"][0]
+    rows = [n for n in walk(claude) if n.get("type") == "row" and texts(n)[:1] == ["자동 실행 토큰"]]
+    assert len(rows) == 1
+    return claude, rows[0]
+
+
+def test_token_row_on_screen_and_secret_never_shown(client, fake_clis, monkeypatch):
+    """화면에서 상태별 줄과 색 — 토큰 원문은 화면 어디에도 없다. 파일을 못 읽으면 '확인 못 함'."""
+    import os
+    from pathlib import Path
+    _with_quota(monkeypatch)
+    owner = login(client, OWNER)
+    token_file = Path(os.environ["MOONLET_CLAUDE_TOKEN_FILE"])
+    claude, row = _token_texts(client, owner, token_file, None)
+    assert [(n["text"], n.get("color")) for n in walk(row) if n.get("type") == "text"][1] == ("없음", "text_muted")
+    assert row["arrange"] == "space_between" and row["align"] == "center" and row["width"] == "fill"
+    # 줄 순서: 브리핑 줄 → 자동 실행 토큰 → 버전
+    t = texts(claude)
+    assert t.index("브리핑 기사 모음에 쓰는 중") < t.index("자동 실행 토큰") < t.index("버전 2.1.281 · 새 버전 2.1.326")
+    claude, row = _token_texts(client, owner, token_file, "sk-ant-oat01-secret-value\n")
+    right = [n for n in walk(row) if n.get("type") == "text"][1]
+    assert right["text"].endswith("까지") and right["color"] == "text_muted"
+    assert "sk-ant-oat01-secret-value" not in json.dumps(claude)
+    # 빈 파일은 없음과 같다
+    _, row = _token_texts(client, owner, token_file, "\n")
+    assert texts(row)[1] == "없음"
+    # 권한으로 못 읽음
+    _, row = _token_texts(client, owner, token_file, "sk-ant-oat01-x", mode=0o000)
+    try:
+        if os.access(token_file, os.R_OK):  # root로 돌면 권한을 무시한다
+            pytest.skip("권한을 무시하는 실행 환경")
+        assert texts(row)[1] == "확인 못 함"
+    finally:
+        token_file.chmod(0o600)
+
+
+def test_login_expired_line_says_terminal_only_when_token_file_exists(client, fake_clis, monkeypatch):
+    """한도 줄의 로그인 만료 문구: 토큰 파일이 있으면 '터미널 로그인 만료', 없으면 그대로(UX-386). 버튼은 둘 다 그대로."""
+    import os
+    from pathlib import Path
+    _with_quota(monkeypatch, logged_in=False)
+    owner = login(client, OWNER)
+    claude = screen(client, owner)["body"][0]
+    assert texts(claude)[1] == "로그인 만료 — 한도를 받지 못함"
+    token_file = Path(os.environ["MOONLET_CLAUDE_TOKEN_FILE"])
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text("sk-ant-oat01-x")
+    data = screen(client, owner)
+    claude, kimi = data["body"][0], data["body"][2]
+    assert texts(claude)[1] == "터미널 로그인 만료 — 한도를 받지 못함"
+    assert [b["label"] for b in walk(claude) if b.get("type") == "button"][0] == "Claude 다시 로그인"
+    assert texts(kimi)[1] == "로그인 만료 — 한도를 받지 못함"  # 다른 카드는 그대로
 
 
 def test_owner_only_and_menu_replaces_claude_on_new_app(client):
@@ -357,9 +437,9 @@ class Turns:
 def version_line(card_node, key) -> tuple[list, list]:
     """그 카드의 (버튼 [(글, 동작 이름)], 버전 줄 아래 한 줄 [(색, 글)])."""
     buttons = [(b["label"], b["action"]["name"]) for b in walk(card_node) if b.get("type") == "button" and b["action"].get("args", {}).get("a") == key]
-    # 버전 글(" · ")·초기화 시각 글을 뺀 작은 글
+    # 버전 글(" · ")·초기화 시각 글·자동 실행 토큰 줄(시험에서는 늘 "없음", UX-386)을 뺀 작은 글
     lines = [(n["color"], n["text"]) for n in walk(card_node) if n.get("type") == "text" and n.get("style") == "body_small"
-             and " · " not in n["text"] and "초기화" not in n["text"] and "브리핑" not in n["text"]]
+             and " · " not in n["text"] and "초기화" not in n["text"] and "브리핑" not in n["text"] and n["text"] != "없음"]
     return buttons, lines
 
 

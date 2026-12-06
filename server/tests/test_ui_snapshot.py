@@ -17,7 +17,7 @@ from moonlet_server.ui.nodes import (
 )
 from sqlalchemy import select
 
-from moonlet_server import agent_usage, cc_view, claude_quota, secret_store, tools
+from moonlet_server import agent_usage, cc_view, claude_quota, claude_token, secret_store, tools
 from moonlet_server import tf as tf_mod
 from moonlet_server.claude_login import ClaudeLoginManager, ClaudeStatus
 from moonlet_server.models import StudioSet, User
@@ -703,7 +703,9 @@ def usage_fakes(logged_in: bool):
                 agent_usage.window("5시간 세션", 0, now + 4 * 3600 + 51 * 60 + 30),
                 agent_usage.window("이번 주", 64, now + 5 * 86400 + 2 * 3600 + 30)])), \
             mock.patch.object(agent_usage, "kimi", lambda: agent_usage.quota(fail=agent_usage.LOGIN)), \
-            mock.patch.object(agent_usage, "version", version):
+            mock.patch.object(agent_usage, "version", version), \
+            mock.patch.object(claude_token, "file_state", lambda path: (claude_token.PRESENT, now - 10 * 86400)):
+        # 자동 실행 토큰은 두 장면 모두 '있음'(UX-386) — 로그아웃 장면은 "터미널 로그인 만료" 문구를 보인다
         agent_usage.forget()
         yield
 
