@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import com.stellaforge.moonlet.ui.common.appSafeInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -153,7 +157,8 @@ internal fun TextReader(
                 // 노바를 열기 전에 읽는 자리를 바로 기록한다(0.4초 기다리지 않고) — 돌아오면 이 쪽에서 다시 연다
                 onNova = onNova?.let { f -> { save { it.copy(pos = pos, total = text.length) }; f(textNova(text, pos, end, ui)) } },
                 onSeek = { f -> trail.clear(); pos = (f * text.length).toInt().let { if (prefs.scroll) pager.paragraphStart(it) else pager.pageContaining(it) } })
-            if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD)
+            if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top))
+                .padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD)
                 .widthIn(max = BODY_MAX), placeholder = "이 글에서 찾기")
         }
         // 맨 아래 한 줄: 파일 이름 · "34% · 14:03"
@@ -264,8 +269,10 @@ private fun Bars(
     val type = MaterialTheme.typography
     val marked = rec.bookmarks.any { it in ui.pos until maxOf(ui.end, ui.pos + 1) }
     Box(Modifier.fillMaxSize()) {
-        // 위: 앱 바 하나
-        Row(Modifier.fillMaxWidth().height(BAR_HEIGHT).background(c.bg).padding(horizontal = Space.XS).testTag("text-topbar"),
+        // 위: 앱 바 하나. 바탕은 창 위끝까지, 버튼은 데스크톱 제목 줄(Windows OS 창 버튼·macOS 신호등) 아래로 —
+        // 안 피하면 [⋮]·찾기·책갈피가 Windows 최소화·최대화·닫기 버튼 밑에 깔려 눌리지 않는다(DV-9976)
+        Row(Modifier.fillMaxWidth().background(c.bg).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .height(BAR_HEIGHT).padding(horizontal = Space.XS).testTag("text-topbar"),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose, modifier = Modifier.testTag("reader-back")) { Icon(MoonletIcons.Back, contentDescription = "닫기", tint = c.text) }
             Text(name, style = type.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import com.stellaforge.moonlet.ui.common.appSafeInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -236,7 +240,9 @@ private fun ComicBars(name: String, index: Int, n: Int, rtl: Boolean, onClose: (
     val fg = ReaderColors.COMIC_BAR_TEXT
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(64.dp).background(ReaderColors.COMIC_BAR).padding(horizontal = Space.XS).testTag("comic-topbar"),
+        // 바탕은 창 위끝까지, 버튼은 데스크톱 제목 줄 아래로(Windows OS 창 버튼 밑에 [⋮]이 깔리지 않게, DV-9976)
+        Row(Modifier.fillMaxWidth().background(ReaderColors.COMIC_BAR).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .height(64.dp).padding(horizontal = Space.XS).testTag("comic-topbar"),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose, modifier = Modifier.testTag("reader-back")) { Icon(MoonletIcons.Back, contentDescription = "닫기", tint = fg) }
             Text(name, style = type.titleMedium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
