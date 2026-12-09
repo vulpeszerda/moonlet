@@ -72,6 +72,7 @@ import com.stellaforge.moonlet.ui.theme.Inset
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /*
@@ -119,14 +120,25 @@ private class LibraryScreen(private val host: NativeHost) : NativeScreen {
     var removing by mutableStateOf<ReadingRecord?>(null)
     var blocked by mutableStateOf<FileTarget?>(null)
 
+    private suspend fun fetchSources(): List<FileTarget> {
+        val files = host.core.files
+        // 이 휴대폰/이 PC가 맨 앞. 이 PC가 있으면 서버를 거치는 자기 PC 줄은 숨긴다('파일' 첫 화면과 같다)
+        val local = localTarget(files.localOs)
+        return listOfNotNull(local) + files.targets().filter { local == null || it.id != host.core.device.deviceId }
+    }
+
+    /** 기기 상태만 다시 묻는다(LEADER-1293 — '파일' 첫 화면과 같다). 실패는 조용히 — 다음 간격에 다시. */
+    suspend fun recheck() {
+        if (loading) return
+        val got = try { fetchSources() } catch (e: ApiException) { return }
+        if (targetsChanged(sources, got)) { sources = got; error = null }
+    }
+
     fun load() {
         host.scope.launch {
             loading = true
             try {
-                val files = host.core.files
-                // 이 휴대폰/이 PC가 맨 앞. 이 PC가 있으면 서버를 거치는 자기 PC 줄은 숨긴다('파일' 첫 화면과 같다)
-                val local = localTarget(files.localOs)
-                sources = listOfNotNull(local) + files.targets().filter { local == null || it.id != host.core.device.deviceId }
+                sources = fetchSources()
                 error = null
             } catch (e: ApiException) {
                 host.apiError(e)
@@ -155,7 +167,10 @@ private class LibraryScreen(private val host: NativeHost) : NativeScreen {
 
     @Composable
     override fun Content(chrome: NativeChrome) {
-        LaunchedEffect(Unit) { if (sources == null) load() }
+        LaunchedEffect(Unit) {
+            if (sources == null) load() else recheck()
+            while (true) { delay(TARGETS_RECHECK_MS); recheck() }
+        }
         val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
         val ui = rememberCoroutineScope()
         var hovering by remember { mutableStateOf(false) }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.russhwolf.settings.Settings
 import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.ui.components.SORT_MTIME
 import com.stellaforge.moonlet.ui.components.SORT_NAME
 import com.stellaforge.moonlet.ui.components.SORT_SIZE
@@ -132,6 +133,17 @@ internal fun pathParts(device: String, path: String, sep: String, root: String?)
 
 /** 폴더 [dir] 안의 [name] 경로. */
 internal fun child(dir: String, name: String, sep: String): String = dir.trimEnd(sep.first()) + sep + name
+
+/**
+ * '파일'·'서재' 첫 화면이 기기 상태를 다시 묻는 간격(밀리초). 첫 화면은 메뉴 스택이 사는 동안 살아 있어,
+ * 처음 연 순간의 상태(PC가 꺼져 있던 때의 "꺼져 있음")가 앱을 다시 켤 때까지 남았다(LEADER-1293).
+ * 원격 조종 화면(서버 remote.py REFRESH)과 같은 15초. `GET /api/files/targets`는 기기에 묻지 않는 가벼운 조회다.
+ */
+internal const val TARGETS_RECHECK_MS = 15_000L
+
+/** 기기 목록의 준비 상태가 바뀌었나(id·ready·reason) — 바뀌었을 때만 카드를 다시 만든다(기기에 폴더를 묻는 일은 그때만). */
+internal fun targetsChanged(old: List<FileTarget>?, new: List<FileTarget>): Boolean =
+    old?.map { Triple(it.id, it.ready, it.reason) } != new.map { Triple(it.id, it.ready, it.reason) }
 
 /** 준비 안 된 기기의 알약 글과 할 일 한 줄(UX 2-2). */
 internal fun reasonPill(reason: String?): String = when (reason) {

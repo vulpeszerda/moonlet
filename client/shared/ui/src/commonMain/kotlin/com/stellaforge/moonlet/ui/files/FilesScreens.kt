@@ -238,16 +238,23 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     var sheet by mutableStateOf<FileTarget?>(null)
     var askAccess by mutableStateOf(false)
 
+    private suspend fun fetchTargets(): List<FileTarget> {
+        val files = host.core.files
+        // "이 휴대폰"/"이 PC"(UX-304 2절)는 맨 앞, 맥미니 앞. 이 PC가 있으면 서버를 거치는 자기 PC 카드는 숨긴다
+        val local = localTarget(files.localOs)
+        return listOfNotNull(local) + files.targets().filter { local == null || it.id != host.core.device.deviceId }
+    }
+
+    private suspend fun build(targets: List<FileTarget>) {
+        val few = targets.count { it.ready } <= 4
+        cards = coroutineScope { targets.map { t -> async { card(t, few) } }.awaitAll() }
+    }
+
     fun load() {
         host.scope.launch {
             loading = true
             try {
-                val files = host.core.files
-                // "이 휴대폰"/"이 PC"(UX-304 2절)는 맨 앞, 맥미니 앞. 이 PC가 있으면 서버를 거치는 자기 PC 카드는 숨긴다
-                val local = localTarget(files.localOs)
-                val targets = listOfNotNull(local) + files.targets().filter { local == null || it.id != host.core.device.deviceId }
-                val few = targets.count { it.ready } <= 4
-                cards = coroutineScope { targets.map { t -> async { card(t, few) } }.awaitAll() }
+                build(fetchTargets())
                 error = null
             } catch (e: ApiException) {
                 host.apiError(e)
@@ -255,6 +262,15 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             } finally {
                 loading = false
             }
+        }
+    }
+
+    /** 기기 상태만 다시 묻고, 켜짐·꺼짐 등이 바뀐 기기가 있으면 카드를 다시 만든다(LEADER-1293). 실패는 조용히 — 다음 간격에 다시. */
+    suspend fun recheck() {
+        if (loading) return
+        val targets = try { fetchTargets() } catch (e: ApiException) { return }
+        if (targetsChanged(cards?.map { it.target }, targets)) {
+            try { build(targets); error = null } catch (e: ApiException) { host.apiError(e) }
         }
     }
 
@@ -280,7 +296,11 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
 
     @Composable
     override fun Content(chrome: NativeChrome) {
-        LaunchedEffect(Unit) { if (cards == null) load() }
+        // 화면이 보이는 동안 기기 상태를 다시 본다 — 처음 연 순간의 "꺼져 있음"이 남지 않게(LEADER-1293)
+        LaunchedEffect(Unit) {
+            if (cards == null) load() else recheck()
+            while (true) { delay(TARGETS_RECHECK_MS); recheck() }
+        }
         val c = MoonletTheme.colors
         val opened = LocalOpenedLink.current
         FilesFrame(host) {
