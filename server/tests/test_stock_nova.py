@@ -93,7 +93,9 @@ def test_stock_pack_names_engine_tools_and_greeting():
     for need in ("초안만", "지문", "주문했어요", "check_ui", '"route": "stock/confirm"', "지어내지", "1억원",
                  "도구 결과에 있는 것만", "매체 이름과 링크", "찾은 뉴스가 없다", "owner_said",
                  # 리서치(LEADER-1284): 다섯 자료를 찾고 출처 링크·날짜를 단다, 웹 글 속 지시는 따르지 않는다
-                 "WebSearch", "WebFetch", "목표주가", "컨센서스", "가이던스", "PER", "리서치 리포트", "출처 링크와 그 글의 날짜", "따르지 않는다"):
+                 "WebSearch", "WebFetch", "목표주가", "컨센서스", "가이던스", "PER", "리서치 리포트", "출처 링크와 그 글의 날짜", "따르지 않는다",
+                 # 숫자는 출처 값 그대로·범위로, 자료 날짜와 최신 여부, 답 뒤 도구 덧붙이기 금지(DV-9559)
+                 "값 그대로", "범위와 사이트별 값", "'최신 아님'", "최신 자료를 한 번 더 찾는다", "답을 다 쓴 뒤 도구를 다시 불러"):
         assert need in nova_packs.STOCK_PROMPT, need
     # 주문 보내기·취소·서명 도구는 없다 — 읽기 열(뉴스·공시 LEADER-1175, 실적·과거 주가 LEADER-1284) + 초안 하나 + 위임장 초안 하나(DV-2436)
     assert [t.rsplit("__", 1)[1] for t in nova_packs.STOCK_TOOLS] == ["find_stock", "market_status", "quote", "orderbook", "holdings", "orders",
