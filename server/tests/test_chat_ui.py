@@ -205,6 +205,29 @@ def test_broken_json_or_top_level_shape_returns_none():
     assert chat_ui.check('{"template": "graph", "data": {}}').node is None
 
 
+def test_missing_closing_braces_are_filled():
+    """issue #1002 — 주식 노바 실측 답(TSMC 턴)처럼 맨 끝 }만 빠진 블록은 채워 그리고, check_ui에는 고칠 것으로 알린다."""
+    nova = ('{"template":"stats","data":{"title":"TSMC 3Q26 실적(10/15 발표)","items":[{"label":"매출","value":"$46.72B"},'
+            '{"label":"순이익률","value":"51.1%"}]}')
+    r = chat_ui.check(nova)
+    assert r.node is not None and r.shape == "stats"
+    assert "순이익률" in json.dumps(r.node, ensure_ascii=False)
+    assert len(r.errors) == 1 and "끝 괄호가 모자람" in r.errors[0] and "}를" in r.errors[0]
+    # 여러 개·줄바꿈 뒤에 모자라도
+    r = chat_ui.check('{"template": "steps", "data": {"items": [{"title": "a"}, {"title": "b"}\n')
+    assert r.node is not None and "]}}" in r.errors[0]
+    # 따옴표 안 괄호는 세지 않는다
+    r = chat_ui.check('{"template":"stats","data":{"items":[{"label":"{a","value":"[1"}]}')
+    assert r.node is not None and "끝 괄호가 모자람" in r.errors[0]
+    # 다른 데가 깨진 글은 지금처럼 원문 코드 블록
+    for bad in ('{"template": "card", ', '{"template": "stats", "data": {"items": [}}', '{"template": "stats", "data": {"title": "a',
+                '{"template":"stats","data":{"items":[]}}}'):
+        r = chat_ui.check(bad)
+        assert r.node is None and "JSON이 깨짐" in r.errors[0], bad
+    # 그릴 때(markdown)도 그래프로
+    assert [b["t"] for b in markdown.doc(f"요점\n\n```moonlet-ui\n{nova}\n```\n")] == ["p", "ui"]
+
+
 def test_limits():
     assert chat_ui.check(json.dumps({"tree": {"type": "text", "text": "x" * 17000}})).node is None  # 16KB
     deep = {"type": "text", "text": "끝"}

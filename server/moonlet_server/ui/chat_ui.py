@@ -716,14 +716,48 @@ def check(source: str) -> Result:
         return Result(None, errors=["블록: 읽을 수 없는 값이 있음 — 값의 꼴을 보세요"])
 
 
+def _close_missing(source: str) -> str | None:
+    """끝에서 닫는 괄호만 모자란 JSON 글이면 모자란 괄호를 붙인 글, 아니면 None.
+    따옴표 안은 건너뛴다. 짝이 어긋난 괄호·닫히지 않은 따옴표처럼 다른 데가 깨진 글은 고치지 않는다."""
+    stack: list[str] = []
+    in_str = esc = False
+    for ch in source:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if not stack or stack.pop() != ch:
+                return None
+    if in_str or not stack:
+        return None
+    return source.rstrip() + "".join(reversed(stack))
+
+
 def _check(source: str) -> Result:
     size = len(source.encode(errors="replace"))
     if size > MAX_BYTES:
         return Result(None, errors=[f"블록: {size}바이트는 너무 큼 — {MAX_BYTES // 1024}KB까지"])
+    notes: list[str] = []
     try:
         value = json.loads(source)
     except json.JSONDecodeError as e:
-        return Result(None, errors=[f"블록: JSON이 깨짐({e.msg}, {e.lineno}줄 {e.colno}칸) — 따옴표·쉼표·괄호를 보세요"])
+        fixed = _close_missing(source)
+        try:
+            value = json.loads(fixed) if fixed else None
+        except ValueError:
+            value = None
+        if value is None:
+            return Result(None, errors=[f"블록: JSON이 깨짐({e.msg}, {e.lineno}줄 {e.colno}칸) — 따옴표·쉼표·괄호를 보세요"])
+        # 끝 괄호만 모자란 블록은 채워 그린다(issue #1002 — 모델이 맨 끝 }를 자주 빠뜨림). check_ui에는 고칠 것으로 알린다
+        notes.append(f"블록: 끝 괄호가 모자람 — {fixed[len(source.rstrip()):]}를 끝에 더해 그림, 블록 글 끝에 넣으세요")
     except ValueError:  # 자릿수가 너무 많은 정수
         return Result(None, errors=["블록: 숫자가 너무 김 — 1조 이하로"])
     try:
@@ -731,6 +765,7 @@ def _check(source: str) -> Result:
     except UnicodeEncodeError:  # 짝 없는 대리 글자 — 이대로 실으면 응답을 못 보낸다
         return Result(None, errors=["블록: 깨진 글자(\\ud800 등)가 있음 — 빼세요"])
     c = _Checker()
+    c.errors.extend(notes)
     if isinstance(value, dict) and "tree" in value and "template" not in value:
         extra = [k for k in value if k != "tree"]
         for k in extra:
