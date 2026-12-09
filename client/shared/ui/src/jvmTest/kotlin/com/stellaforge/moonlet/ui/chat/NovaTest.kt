@@ -264,17 +264,23 @@ class NovaTest {
      * 서재 뷰어 위 막대(UX-397): 글 읽기 막대 바탕은 앱 테마 bg(위 시험의 라이트·다크 bg와 같다 — TextReader Bars `c.bg`),
      * 만화 막대는 ReaderColors.COMIC_BAR. 읽기 테마 바탕(흰 바탕·종이·어두움·검정)은 본문 바탕이라 막대 밑에 깔리지 않지만 UX 요청대로 함께 잰다.
      * 문양 색은 바꾸지 않는다(집주인 결정 LEADER-919) — 3:1에 못 미치는 바탕은 아래 shortBars에 적고 /UX에 알렸다(DV-9979).
+     * 만화 막대는 다크 surface로 바꿔 3:1을 지킨다(UX-398 → LEADER-1293). '종이'는 막대 밑에 깔리지 않아 남긴다.
      */
     @Test
     fun logoEndsOnReaderBarBackgrounds() {
         fun ratio(a: Color, b: Color): Float { val (hi, lo) = listOf(a.luminance(), b.luminance()).sortedDescending(); return (hi + 0.05f) / (lo + 0.05f) }
-        val bars = mapOf("만화 막대" to com.stellaforge.moonlet.ui.theme.ReaderColors.COMIC_BAR) +
+        val comicBar = com.stellaforge.moonlet.ui.theme.ReaderColors.COMIC_BAR
+        val bars = mapOf("만화 막대" to comicBar) +
             com.stellaforge.moonlet.ui.theme.ReaderColors.THEMES.associate { "읽기 테마 ${it.label}" to it.bg }
         val measured = bars.flatMap { (name, bg) -> NovaGradientStops.map { (_, stop) -> Triple(name, stop, ratio(stop, bg)) } }
         val short = measured.filter { it.third < 3f }.map { "${it.first}·${it.second.value.toString(16).take(8)}" }.toSet()
-        // 잰 값(DV-9979): 만화 막대 · 보라 끝 2.90, 종이 · 주황 끝 2.5대 — 나머지는 3:1 이상
-        val shortBars = setOf("만화 막대", "읽기 테마 종이")
+        // 잰 값: 종이 · 주황 끝 2.5대(DV-9979) — 만화 막대는 보라 끝 약 3.14, 나머지는 3:1 이상
+        val shortBars = setOf("읽기 테마 종이")
         assertEquals(shortBars, short.map { it.substringBefore('·') }.toSet(), "3:1 미달 바탕이 바뀌었다 — 잰 값: ${measured.filter { it.third < 3.2f }}")
+        // 막대와 만화 바탕(검정)은 층이 보이게 ΔL* 5 이상(LEADER-857과 같은 기준)
+        fun lStar(c: Color): Float { val y = c.luminance(); return if (y > 0.008856f) 116f * Math.cbrt(y.toDouble()).toFloat() - 16f else 903.3f * y }
+        val dL = lStar(comicBar) - lStar(com.stellaforge.moonlet.ui.theme.ReaderColors.COMIC_BG)
+        assertTrue(dL >= 5f, "만화 막대와 만화 바탕 ΔL* $dL < 5")
     }
 
     @Test
