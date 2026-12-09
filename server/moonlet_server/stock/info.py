@@ -50,7 +50,6 @@ REPORTS = {"11013": "1분기", "11012": "2분기", "11014": "3분기", "11011": 
 # 매출 개념은 회사마다 다르다 — 가장 최근 분기를 가진 것을 쓴다
 SEC_REVENUE = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet")
 SEC_OPERATING, SEC_NET = "OperatingIncomeLoss", "NetIncomeLoss"
-_FRAME = re.compile(r"CY(\d{4})Q([1-4])")
 _STOCK_CODE = re.compile(r"[0-9A-Z]{6}")
 _TICKER = re.compile(r"[A-Z0-9.\-]{1,10}")
 _RCEPT = re.compile(r"[0-9]{14}")
@@ -81,6 +80,12 @@ class Earnings:
     revenue: tuple[Decimal | None, Decimal | None]
     operating: tuple[Decimal | None, Decimal | None]
     net: tuple[Decimal | None, Decimal | None]
+
+
+def _calendar_quarter(start: date, end: date) -> tuple[int, int]:
+    """기간 가운데 날이 든 달력 (해, 분기) — 애플 회계 1분기(9월 말~12월 말)는 그해 4분기."""
+    mid = start + (end - start) / 2
+    return mid.year, (mid.month - 1) // 3 + 1
 
 
 def _number(value: Any) -> Decimal | None:
@@ -282,15 +287,38 @@ class StockInfo:
         return self._kept(("sec-ciks",), FILING_SECONDS, get)
 
     def _quarters(self, cik: int, tag: str) -> dict[tuple[int, int], Decimal]:
-        """XBRL 개념 하나의 달력 분기 값 {(해, 분기): 값} — frame CYyyyyQn(3개월)만."""
+        """XBRL 개념 하나의 달력 분기 값 {(해, 분기): 값}.
+
+        기간(start~end)이 약 3개월인 값을 그 기간 가운데 날이 든 달력 분기로 모은다(SEC frame CYyyyyQn과 같은 자리).
+        회계연도 4분기는 10-K에 1년 값으로만 나오므로 1년 값 − 그 안의 세 분기로 채운다(issue #996).
+        같은 기간 값이 여러 공시에 있으면 가장 늦게 낸 것(고쳐 낸 값)을 쓴다."""
         out = self._json("sec concept", SEC_CONCEPT.format(cik=cik, tag=tag))
         rows = ((out or {}).get("units") or {}).get("USD") if isinstance(out, dict) else None
-        found = {}
+        spans: dict[tuple[date, date], tuple[str, Decimal]] = {}
         for r in rows if isinstance(rows, list) else []:
-            m = _FRAME.fullmatch(str(r.get("frame") or "")) if isinstance(r, dict) else None
-            v = _number(r.get("val")) if m else None
-            if m and v is not None:
-                found[(int(m.group(1)), int(m.group(2)))] = v
+            v = _number(r.get("val")) if isinstance(r, dict) else None
+            if v is None:
+                continue
+            try:
+                s, e = date.fromisoformat(str(r.get("start"))), date.fromisoformat(str(r.get("end")))
+            except ValueError:
+                continue
+            filed = str(r.get("filed") or "")
+            if filed >= spans.get((s, e), ("", v))[0]:
+                spans[(s, e)] = (filed, v)
+        quarters = {k: v for k, (_, v) in sorted(spans.items()) if 80 <= (k[1] - k[0]).days <= 100}
+        found = {_calendar_quarter(s, e): v for (s, e), v in quarters.items()}
+        for (s, e), (_, total) in spans.items():
+            if not 350 <= (e - s).days <= 380:
+                continue
+            inner = sorted(k for k in quarters if k[0] >= s - timedelta(days=3) and k[1] <= e + timedelta(days=3))
+            if len(inner) != 3:
+                continue
+            gaps = [(s, inner[0][0] - timedelta(days=1)), *((a[1] + timedelta(days=1), b[0] - timedelta(days=1)) for a, b in zip(inner, inner[1:])),
+                    (inner[-1][1] + timedelta(days=1), e)]
+            gap = max(gaps, key=lambda g: g[1] - g[0])
+            if 80 <= (gap[1] - gap[0]).days <= 100:
+                found.setdefault(_calendar_quarter(*gap), total - sum(quarters[k] for k in inner))
         return found
 
     def _cik(self, ticker: str) -> int | None:

@@ -208,11 +208,13 @@ class ScreenBroker(FakeBroker):
             for n, a, b in (("매출액", "312,400,000,000", "287,100,000,000"), ("영업이익", "28,700,000,000", "31,200,000,000"),
                             ("당기순이익", "21,300,000,000", "19,800,000,000"))]} if r.url.params["reprt_code"] == "11014" else {"status": "013"})
         self.override["/files/company_tickers.json"] = lambda r: httpx.Response(200, json={"0": {"cik_str": 1111, "ticker": "ALFA", "title": "Alfa"}})
-        for tag, rows in (("RevenueFromContractWithCustomerExcludingAssessedTax", (("CY2026Q3", 9420000000), ("CY2025Q3", 8800000000))),
-                          ("OperatingIncomeLoss", (("CY2026Q3", 2210000000), ("CY2025Q3", 2350000000))),
-                          ("NetIncomeLoss", (("CY2026Q3", 1830000000), ("CY2025Q3", 1700000000)))):
+        # SEC XBRL 3개월 값 — 기간(start~end)으로 달력 분기를 정한다(issue #996)
+        q26, q25 = ("2026-06-28", "2026-09-26", "2026-10-30", "CY2026Q3"), ("2025-06-29", "2025-09-27", "2025-10-31", "CY2025Q3")
+        for tag, rows in (("RevenueFromContractWithCustomerExcludingAssessedTax", ((q26, 9420000000), (q25, 8800000000))),
+                          ("OperatingIncomeLoss", ((q26, 2210000000), (q25, 2350000000))),
+                          ("NetIncomeLoss", ((q26, 1830000000), (q25, 1700000000)))):
             self.override[f"/api/xbrl/companyconcept/CIK0000001111/us-gaap/{tag}.json"] = lambda r, rows=rows: httpx.Response(
-                200, json={"units": {"USD": [{"frame": f, "val": v} for f, v in rows]}})
+                200, json={"units": {"USD": [{"start": s, "end": e, "filed": f, "frame": fr, "form": "10-Q", "val": v} for (s, e, f, fr), v in rows]}})
         # SEC 공시 목록(노바 filings, LEADER-1284) — 4는 걸러질 종류(4 = 내부자 거래), 맨 끝은 1년보다 오래됨
         sub = (("8-K", "2026-11-20", "0001111000-26-000031", "alfa-8k.htm", "8-K"), ("4", "2026-11-18", "0001111000-26-000030", "f4.xml", ""),
                ("10-Q", "2026-10-30", "0001111000-26-000029", "alfa-10q.htm", "Quarterly report"),
