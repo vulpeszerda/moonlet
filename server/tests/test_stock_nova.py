@@ -98,7 +98,7 @@ def test_stock_pack_names_engine_tools_and_greeting():
                  "값 그대로", "범위와 사이트별 값", "'최신 아님'", "최신 자료를 한 번 더 찾는다", "답을 다 쓴 뒤 도구를 다시 불러",
                  # 달러 단위(billion = 10억 달러, $와 억 섞지 않기)·check_ui는 답 전·링크는 그 숫자의 글(#999)
                  "billion = 10억 달러", "$와 억을 섞지 마라", "check_ui는 답을 쓰기 전에", "검사 결과", "그 숫자가 적힌 바로 그 글",
-                 "검색 요약, 원문 못 읽음"):
+                 "검색 요약, 원문 못 읽음", "블록도 검사 통과했어요\" 금지", "다른 해·다른 분기의 글"):
         assert need in nova_packs.STOCK_PROMPT, need
     # 주문 보내기·취소·서명 도구는 없다 — 읽기 열(뉴스·공시 LEADER-1175, 실적·과거 주가 LEADER-1284) + 초안 하나 + 위임장 초안 하나(DV-2436)
     assert [t.rsplit("__", 1)[1] for t in nova_packs.STOCK_TOOLS] == ["find_stock", "market_status", "quote", "orderbook", "holdings", "orders",
