@@ -23,9 +23,12 @@ object ReaderColors {
         Color(0xFF5F6368), Color(0xFF3B3226), Color(0xFF1E1E1E), Color(0xFF000000),
     )
 
-    /** 만화 뷰어 바탕(라이트·다크 같음)·막대 바탕·쪽 번호 글자. */
+    /**
+     * 만화 뷰어 바탕(라이트·다크 같음)·막대 바탕·쪽 번호 글자.
+     * 막대 바탕은 다크 테마 surface — 노바 문양 보라 끝(#6842FF)이 3:1 넘게(#1E2228이면 2.90, UX moonlet.UX-398·LEADER-1293).
+     */
     val COMIC_BG = Color(0xFF000000)
-    val COMIC_BAR = Color(0xFF1E2228)
+    val COMIC_BAR = DarkMoonletColors.surface
     val COMIC_TEXT = Color(0xFF9AA0A6)
     val COMIC_BAR_TEXT = Color(0xFFE8EAED)
 
