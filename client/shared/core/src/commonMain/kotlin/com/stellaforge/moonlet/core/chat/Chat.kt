@@ -442,6 +442,8 @@ data class StartRequest(
     val target: String? = null,
     /** 롤플레이 메뉴의 새 롤플레이면 "roleplay"(UX 명세 DV-5532) — 서버가 롤플레이 레포·grok으로 연다. */
     val list: String? = null,
+    /** 파일·서재 노바: 노바를 연 때 보던 화면 글(UX-397) — 서버가 엔진 맥락으로 싣는다(대화 줄에는 안 보임). 옛 서버는 무시한다. */
+    val context: String? = null,
 )
 
 @Serializable

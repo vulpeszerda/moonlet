@@ -91,8 +91,10 @@ import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.ScreenSide
 import com.stellaforge.moonlet.ui.common.insetPadding
+import com.stellaforge.moonlet.ui.chat.chatNative
 import com.stellaforge.moonlet.ui.components.BottomFade
 import com.stellaforge.moonlet.ui.components.BottomFadeAbove
+import com.stellaforge.moonlet.ui.components.NovaButton
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.EmptyState
@@ -161,12 +163,13 @@ import kotlinx.serialization.json.JsonPrimitive
  * 전송은 앱 전체 하나(core.fileTransfers) — 파일 화면 아래 전송 띠(TransferDock)가 그린다.
  */
 
-internal val FilesScreens = NativeScreens { route, _ ->
+/** 노바 대화 화면(chat/new·chat/session·이전 대화)도 이 스택에 앱 화면으로 쌓는다 — 앱 바 [노바](UX-397)를 누르고 뒤로 가면 보던 화면으로. */
+internal val FilesScreens = NativeScreens { route, params ->
     when (route) {
         FILES_MENU -> HomeKind
         FILES_DIR -> DirKind
         FILES_VIEW -> ViewKind
-        else -> null
+        else -> chatNative(route, params)
     }
 }
 
@@ -306,7 +309,11 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
         FilesFrame(host) {
             ScreenScaffold(
                 title = "파일", loading = loading, error = error, onBack = chrome.onBack, background = c.bgGrouped,
-                actions = { chrome.onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } },
+                actions = {
+                    // [노바]는 [닫기](창 모드일 때만) 바로 왼쪽(UX-397) — 노바는 카드에 보이는 기기 목록을 안다
+                    NovaButton(FILES_NOVA, host::open, context = { filesHomeNova(cards.orEmpty()) })
+                    chrome.onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
+                },
                 scrolled = host.listState.firstVisibleItemIndex > 0 || host.listState.firstVisibleItemScrollOffset > 0,
             ) {
                 val list = cards
@@ -358,13 +365,23 @@ internal fun AccessSheet(onAllow: () -> Unit, onClose: () -> Unit) {
     }
 }
 
-/** 뷰어 한 벌을 이 화면 위에 띄운다. "파일 정보"는 뷰어를 닫고 지금의 미리보기 화면(fs_preview)을 연다(UX-304 3절). */
+/**
+ * 뷰어 한 벌을 이 화면 위에 띄운다. "파일 정보"는 뷰어를 닫고 지금의 미리보기 화면(fs_preview)을 연다(UX-304 3절).
+ * 위 막대 [노바]는 서재 노바(그 책)를 스택 맨 위에 연다(UX-397). 뷰어는 창(Dialog)이라 위에 대화 화면이 쌓인 동안은 내린다 — 노바가 뷰어 뒤에 깔리지 않고,
+ * 뒤로 오면 같은 책을 다시 띄워 기록한 자리(읽는 자리는 쪽을 넘길 때마다 기록)에서 연다. 그림 폴더는 처음 누른 그림(start) 대신 기록한 쪽으로.
+ */
 @Composable
 internal fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -> Unit) {
     val shelf = remember(host) { ApiShelf(host.core) }
+    if (host.covered { route, params -> chatNative(route, params) != null }) return
     ReaderDialog(r, shelf,
         onInfo = { f -> onChange(null); host.push(FILES_VIEW, mapOf("t" to f.source, "tn" to f.sourceName, "p" to f.path, "s" to f.sep)) },
-        onOpen = { onChange(it) }, onClose = { onChange(null) })
+        onOpen = { onChange(it) }, onClose = { onChange(null) },
+        onNova = { seen ->
+            onChange(r.copy(start = null))
+            host.push(com.stellaforge.moonlet.ui.components.NOVA_NEW_ROUTE,
+                com.stellaforge.moonlet.ui.components.novaParams(novaPlace(LIBRARY_NOVA, "book", r.source, r.path), seen))
+        })
 }
 
 @Composable
@@ -428,6 +445,9 @@ internal open class DirState(val target: String, val targetName: String, val pat
 private class DirScreen(val host: NativeHost) : NativeScreen,
     DirState(host.link["t"].orEmpty(), host.link["tn"].orEmpty(), host.link["p"].orEmpty(), host.link["s"] ?: "/", host.link["r"]) {
 
+    /** 띄운 뷰어 — 화면 상태에 둔다: 뷰어에서 노바를 열었다 돌아와도 같은 책을 다시 띄운다(UX-397). */
+    var reading by mutableStateOf<ReadRequest?>(null)
+
     override suspend fun thumb(path: String): ByteArray? = runCatching { host.core.files.thumb(target, path) }.getOrNull()
 
     override fun load() {
@@ -462,7 +482,6 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         var renaming by remember { mutableStateOf<FileEntry?>(null) }
         var mkdir by remember { mutableStateOf(false) }
         var trashing by remember { mutableStateOf<List<FileEntry>?>(null) }
-        var reading by remember { mutableStateOf<ReadRequest?>(null) }
         // 서재의 "읽을 것만 보기"(UX-304 5절): txt·zip·cbz·그림·폴더만, [+]·선택·휴지통 없음, 줄 아래 크기·진행
         val readingOnly = isReadingOnly(host.link)
         val shown = remember(entries, prefs.sort, prefs.desc, prefs.hidden, search.query) {
@@ -542,7 +561,12 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             }, content = body)
             else ScreenScaffold(
                 title = name, loading = loading, error = error, onBack = chrome.onBack ?: chrome.onClose,
-                actions = { IconButton(onClick = { viewSheet = true }, modifier = Modifier.testTag("dir-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "보기") } },
+                actions = {
+                    // [노바]는 [⋮] 바로 왼쪽(UX-397). 서재에서 연 폴더(ro)는 서재 노바 — 읽을거리 이름만 넘긴다
+                    NovaButton(novaPlace(if (readingOnly) LIBRARY_NOVA else FILES_NOVA, "dir", target, path), host::push,
+                        context = { dirNova(targetName, path, shown, total, readingOnly) })
+                    IconButton(onClick = { viewSheet = true }, modifier = Modifier.testTag("dir-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "보기") }
+                },
                 scrolled = host.listState.firstVisibleItemIndex > 0,
                 content = body,
             )
@@ -892,6 +916,9 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
             ScreenScaffold(
                 title = displayName(name), loading = entry == null && error == null, error = error, onBack = chrome.onBack ?: chrome.onClose,
                 actions = {
+                    // [노바]는 [⋮] 바로 왼쪽(UX-397) — 이 파일 정보와 글 파일이면 앞부분을 넘긴다
+                    NovaButton(novaPlace(FILES_NOVA, "file", target, path), host::push,
+                        context = { fileNova(targetName, entry?.path ?: path, entry, text?.text) })
                     Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.testTag("view-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
                         MoonletDropdownMenu(menu, onDismissRequest = { menu = false }) {

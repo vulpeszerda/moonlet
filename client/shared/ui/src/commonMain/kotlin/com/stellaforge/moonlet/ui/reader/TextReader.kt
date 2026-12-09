@@ -93,6 +93,8 @@ internal fun TextReader(
     initialBars: Boolean = false,
     initialSheet: TextSheet? = null,
     now: () -> Long = ::epochMillis,
+    /** 위 막대 [노바](UX-397) — 읽는 위치와 지금 쪽 앞뒤 글을 넘긴다. null이면 버튼 없음(끌어다 놓은 파일). */
+    onNova: ((String) -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
@@ -148,6 +150,8 @@ internal fun TextReader(
                     save { r -> r.copy(bookmarks = if (inPage.isNotEmpty()) r.bookmarks - inPage.toSet() else (r.bookmarks + pos).sorted()) }
                 },
                 onMore = { sheet = TextSheet.MORE }, onView = { sheet = TextSheet.VIEW },
+                // 노바를 열기 전에 읽는 자리를 바로 기록한다(0.4초 기다리지 않고) — 돌아오면 이 쪽에서 다시 연다
+                onNova = onNova?.let { f -> { save { it.copy(pos = pos, total = text.length) }; f(textNova(text, pos, end, ui)) } },
                 onSeek = { f -> trail.clear(); pos = (f * text.length).toInt().let { if (prefs.scroll) pager.paragraphStart(it) else pager.pageContaining(it) } })
             if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD)
                 .widthIn(max = BODY_MAX), placeholder = "이 글에서 찾기")
@@ -175,6 +179,28 @@ internal fun TextReader(
         null -> {}
     }
 }
+
+/**
+ * 서재 노바에 넘길 읽는 위치(UX-397): 회차 · 쪽 n/N · % + 지금 쪽 글과 그 앞뒤(합쳐 [com.stellaforge.moonlet.ui.files.NOVA_TEXT]자까지).
+ * 앞뒤는 남은 몫을 반씩(앞이 모자라면 뒤에 더) — 지금 쪽이 늘 들어간다.
+ */
+internal fun textNova(text: String, pos: Int, end: Int, at: String, budget: Int = com.stellaforge.moonlet.ui.files.NOVA_TEXT): String {
+    val from = pos.coerceIn(0, text.length)
+    val to = end.coerceIn(from, text.length)
+    val page = text.substring(from, to).take(budget)
+    val left = budget - page.length
+    val before = text.substring(maxOf(0, from - left / 2), from)
+    val after = text.substring(minOf(text.length, from + page.length), minOf(text.length, from + page.length + left - before.length))
+    return buildString {
+        appendLine("위치: $at")
+        if (before.isNotEmpty()) { appendLine("## 앞 글"); appendLine(before.trim()) }
+        appendLine("## 지금 보는 쪽"); appendLine(page.trim())
+        if (after.isNotEmpty()) { appendLine("## 뒤 글"); append(after.trim()) }
+    }.trimEnd()
+}
+
+private fun textNova(text: String, pos: Int, end: Int, ui: TextUi) =
+    textNova(text, pos, end, listOfNotNull(chapterAt(ui.heads, pos), "쪽 ${ui.page}/${ui.pages}", "${ui.pct}%").joinToString(" · "))
 
 /** 막대 아래쪽 글: "제1회 · 34%" + "1,204 / 3,540". 쪽 수는 이 쪽 글자 수로 어림한다(글 전체를 재지 않는다). */
 private class TextUi(val pos: Int, val end: Int, val length: Int, val heads: List<Pair<Int, String>>, val now: () -> Long) {
@@ -232,6 +258,7 @@ private fun String.marked(word: String): AnnotatedString =
 private fun Bars(
     name: String, ui: TextUi, rec: ReadingRecord, prefs: TextPrefs, find: ChatFind, hits: List<String>,
     onClose: () -> Unit, onSearch: () -> Unit, onBookmark: () -> Unit, onMore: () -> Unit, onView: () -> Unit, onSeek: (Float) -> Unit,
+    onNova: (() -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
@@ -247,6 +274,8 @@ private fun Bars(
                 Icon(if (marked) MoonletIcons.Bookmark else MoonletIcons.BookmarkBorder, contentDescription = if (marked) "책갈피 빼기" else "책갈피",
                     tint = if (marked) c.accent else c.text)
             }
+            // [노바]는 [⋮] 바로 왼쪽(DS 노바 · UX-397) — 360dp에서 아이콘 다섯, 제목은 한 줄 말줄임
+            onNova?.let { f -> com.stellaforge.moonlet.ui.components.NovaButton(com.stellaforge.moonlet.ui.files.LIBRARY_NOVA, { _, _ -> f() }) }
             IconButton(onClick = onMore, modifier = Modifier.testTag("reader-more")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기", tint = c.text) }
         }
         // 아래: 회차·% · 쪽 / 진행 막대 / [Aa 보기 설정]

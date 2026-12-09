@@ -82,6 +82,15 @@ internal class NativeHost(
 
     val inStack: Boolean get() = entry in vm.stack
 
+    /**
+     * 이 화면 위에 [match](route, params)에 드는 화면이 쌓였나 — 스냅숏 상태라 그리는 중에 읽으면 쌓이고 빠질 때 다시 그린다.
+     * 뷰어 창(Dialog)은 위에 노바 대화가 쌓인 동안 내린다(UX-397 — 창이 대화를 덮지 않게). 두 칸의 오른쪽 칸(폴더)은 세지 않는다.
+     */
+    fun covered(match: (String, Map<String, String>) -> Boolean): Boolean {
+        val i = vm.stack.indexOf(entry)
+        return i >= 0 && (i + 1 until vm.stack.size).any { vm.stack[it].let { e -> match(e.route, e.params) } }
+    }
+
     /** 서버가 준 명령을 이 화면에서 실행한다(SDUI 화면과 같다). */
     fun run(commands: List<JsonObject>) {
         if (inStack) vm.run(commands, origin = entry)

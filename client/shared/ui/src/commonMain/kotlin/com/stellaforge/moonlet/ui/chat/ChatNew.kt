@@ -656,6 +656,7 @@ internal class ChatNewState(
             scope = params["scope"],
             target = params["target"],
             list = params["list"],
+            context = params[com.stellaforge.moonlet.ui.components.NOVA_CONTEXT_PARAM],
         )
     }
 

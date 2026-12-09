@@ -9,6 +9,7 @@ from pathlib import Path
 
 from test_api import OWNER, client, login  # noqa: F401  (fixture 재사용)
 from test_calc import action, screen
+from test_cc import FAMILY
 from test_nova import engine
 
 SERVER = Path(__file__).resolve().parents[1]
@@ -58,3 +59,84 @@ def test_sdui_nova_new_is_nova_chat_not_repo_picker(client):  # noqa: F811
     (call,) = [c for c in e.calls if c[0] == "create_session"]
     assert call[4]["scope"] == "nova" and call[4]["target"] == "calc:loan" and call[4]["harness"]["tools"]
     assert any(c.get("route") in ("admin.cc/session", "chat/session") for c in _walk(r.json())), r.json()
+
+
+# ── 파일·서재 노바(LEADER-1293, UX-397): 네이티브 화면이 앱 코드로 [노바]를 단다 — 서버 짝(_nova_button)은 없다 ──
+
+PC = "0f9e8d7c-pc"
+PLACES = [  # (대상, 앱 바 아래 줄)
+    ("files", "파일"),
+    ("files:dir:server:/Users/stella/Downloads", "파일 · 맥미니 · Downloads"),
+    (f"files:file:{PC}:C:\\Users\\stella\\Documents\\메모.txt", "파일 · STELLA-PC · 메모.txt"),  # Windows 경로의 `:`·`\`
+    ("files:dir:local:/storage/emulated/0/Download", "파일 · 이 휴대폰 · Download"),
+    ("library", "서재"),
+    (f"library:dir:{PC}:D:\\책", "서재"),
+    ("library:book:local:/storage/emulated/0/Download/%EC%82%BC%EA%B5%AD%EC%A7%80%203%EA%B6%8C.txt", "서재 · 삼국지 3권.txt"),
+]
+
+
+class _Rc:
+    def __init__(self, real):
+        self.real = real
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+    @staticmethod
+    def devices():
+        return [{"id": PC, "host": "STELLA-PC", "online": True, "reason": None}]
+
+
+def test_files_and_library_nova_new_chat_names_the_place(client):  # noqa: F811
+    """새 대화 앱 바 아래 줄 = `파일 · <기기> · <폴더·파일>` / `서재 · <책>`, 안내 한 줄은 팩 안내(UX-397). 도구는 tf 창구뿐(읽기만)."""
+    from moonlet_server import nova_packs
+    from moonlet_server.ccengine import profile
+    owner = login(client, OWNER)
+    engine(client)
+    client.app.state.rc = _Rc(client.app.state.rc)
+    for target, place in PLACES:
+        d = client.get("/api/cc/new", params={"scope": "nova", "target": target}, headers=owner)
+        assert d.status_code == 200, (target, d.text)
+        d = d.json()
+        assert (d["title"], d["subtitle"], d["start"]) == ("노바", place, {"scope": "nova", "target": target}), target
+        first = d["greeting"]["note"].split("\n")[0]
+        assert first == ("보고 있는 폴더·파일을 알고 있어요" if target.startswith("files") else "읽고 있는 책과 위치를 알고 있어요")
+        p = nova_packs.pack(target)
+        assert p.tools == nova_packs.TF_TOOLS, "올리기·지우기·옮기기 도구 없음 — 팩 도구 0 + tf 창구"
+        assert set(p.tools) <= set(profile.of("nova").limit("nova", target)), "엔진이 그대로 받는다(대상 꼴과 무관)"
+
+
+def test_files_and_library_nova_rejects_bad_targets_and_family(client):  # noqa: F811
+    owner = login(client, OWNER)
+    engine(client)
+    bad = ["files:x", "files:dir:server:", "files:dir::/a", "files:book:server:/a", "library:file:server:/a", "filesx",
+           "files:dir:server:/" + "가" * 200]
+    for target in bad:
+        assert client.get("/api/cc/new", params={"scope": "nova", "target": target}, headers=owner).status_code == 400, target
+    client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
+    kid = login(client, FAMILY)
+    for target in ("files", "library:book:server:/a.txt"):
+        assert client.get("/api/cc/new", params={"scope": "nova", "target": target}, headers=kid).status_code in (400, 403)
+        assert client.post("/api/cc/sessions", json={"scope": "nova", "target": target, "text": "뭐 있어?"},
+                           headers=kid).status_code in (400, 403)
+
+
+def test_files_nova_start_hands_the_screen_to_the_engine_as_hidden_context(client):  # noqa: F811
+    """앱이 넘긴 '보던 화면'(폴더 항목·읽는 위치·쪽 글)은 엔진 context로(첫 질문 앞, 대화 줄에는 안 보임). 다른 팩은 받지 않는다."""
+    owner = login(client, OWNER)
+    e = engine(client)
+    seen = "기기: 맥미니\n경로: /Users/stella/Downloads\n항목 2개\n- 보고서.pdf · 파일 · 1.2MB · 2026-12-01\n- 사진 · 폴더"
+    r = client.post("/api/cc/sessions", json={"scope": "nova", "target": "files:dir:server:/Users/stella/Downloads",
+                                               "text": "이 폴더에 뭐 있어?", "context": seen}, headers=owner)
+    assert r.status_code == 200, r.text
+    (call,) = [c for c in e.calls if c[0] == "create_session"]
+    extra = call[4]
+    assert extra["target"] == "files:dir:server:/Users/stella/Downloads" and extra["context"].endswith(seen)
+    assert extra["context"].startswith("## 보던 화면") and "파일 메뉴" in extra["harness"]["prompt"]
+    # 글이 길어도 2만 자까지만 싣는다
+    client.post("/api/cc/sessions", json={"scope": "nova", "target": "library:book:server:/a.txt", "text": "요약해 줘",
+                                          "context": "가" * 30_000}, headers=owner)
+    assert len([c for c in e.calls if c[0] == "create_session"][-1][4]["context"]) < 20_100
+    # 계산기 노바는 context를 받지 않는다(맥락은 서버가 만든다)
+    client.post("/api/cc/sessions", json={"scope": "nova", "target": "calc", "text": "계산해 줘", "context": "x"}, headers=owner)
+    assert "context" not in [c for c in e.calls if c[0] == "create_session"][-1][4]

@@ -64,16 +64,21 @@ fun glyphNamed(name: String?): ImageVector? = if (name == "nova") NovaGlyph else
 /** 노바 새 대화를 여는 route(공통 새 대화 화면 `chat/new` — 소속 nova · 대상 = 메뉴 키). 그리핀 경로(admin.cc/new)를 빌리지 않는다(LEADER-936). */
 const val NOVA_NEW_ROUTE = "chat/new"
 
-/** 노바 새 대화의 params. */
-fun novaParams(menu: String): Map<String, String> = mapOf("scope" to "nova", "target" to menu)
+/** 새 대화 params에 싣는 '보던 화면' 글의 키 — 첫 메시지와 함께 서버로 간다(파일·서재 노바, UX-397). 화면 데이터를 받는 GET에는 싣지 않는다. */
+const val NOVA_CONTEXT_PARAM = "ctx"
+
+/** 노바 새 대화의 params. [context]가 있으면 '보던 화면' 글을 함께. */
+fun novaParams(menu: String, context: String? = null): Map<String, String> =
+    mapOf("scope" to "nova", "target" to menu) + (context?.takeIf { it.isNotBlank() }?.let { mapOf(NOVA_CONTEXT_PARAM to it) } ?: emptyMap())
 
 /**
  * 앱 바 [노바] 버튼(문양 24dp · 누름 48dp, 다른 앱 바 아이콘과 같은 IconButton 상태 표현). 누르면 늘 [menu]의 노바 새 대화를 [onOpen]으로 연다
  * — 대화는 첫 메시지를 보낼 때 생긴다. 메뉴 화면이 자기 앱 바 [⋮] 바로 왼쪽에 직접 넣는다(예: 그리핀 홈 `NovaButton("admin.cc", onOpen)`).
+ * [context]는 누른 때 부른다 — 앱 화면(파일·서재)이 보던 것을 글로 넘긴다(서버가 모르는 화면, UX-397).
  */
 @Composable
-fun NovaButton(menu: String, onOpen: (String, Map<String, String>) -> Unit, modifier: Modifier = Modifier) {
-    IconButton(onClick = { onOpen(NOVA_NEW_ROUTE, novaParams(menu)) }, modifier = modifier.testTag("nova-button")) {
+fun NovaButton(menu: String, onOpen: (String, Map<String, String>) -> Unit, modifier: Modifier = Modifier, context: (() -> String?)? = null) {
+    IconButton(onClick = { onOpen(NOVA_NEW_ROUTE, novaParams(menu, context?.invoke())) }, modifier = modifier.testTag("nova-button")) {
         Image(NovaGlyph, contentDescription = "노바에게 묻기", modifier = Modifier.size(24.dp))
     }
 }
