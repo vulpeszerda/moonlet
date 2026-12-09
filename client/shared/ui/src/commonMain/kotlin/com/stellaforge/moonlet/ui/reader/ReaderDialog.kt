@@ -67,12 +67,17 @@ internal fun ReaderDialog(
     onClose: () -> Unit,
     log: ReadingLog = READING_LOG,
     keepRecord: Boolean = true,
+    onNova: ((String) -> Unit)? = null,
 ) {
     com.stellaforge.moonlet.ui.common.CoversWeb()
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        ReaderSession(req, shelf, onInfo, onOpen, onClose, log, keepRecord)
+        ReaderSession(req, shelf, onInfo, onOpen, onClose, log, keepRecord, onNova)
     }
 }
+
+/** 서재 노바에 넘길 '보던 화면' 머리: 책 이름 · 기기 · 경로(UX-397). 읽는 위치·글은 뷰어가 덧붙인다. */
+internal fun readerNovaHead(req: ReadRequest): String =
+    "화면: 서재 ${if (req.kind == KIND_COMIC) "만화" else "글"} 읽기\n책: ${displayName(req.name)}\n기기: ${req.sourceName}\n경로: ${req.path}"
 
 /**
  * 불러오기 → 뷰어. [keepRecord]가 false면(웹 끌어다 놓기 — 브라우저는 다시 열 경로가 없다) 이어 읽기 목록에 남기지 않는다.
@@ -86,7 +91,10 @@ internal fun ReaderSession(
     onClose: () -> Unit,
     log: ReadingLog = READING_LOG,
     keepRecord: Boolean = true,
+    onNova: ((String) -> Unit)? = null,
 ) {
+    // 위 막대 [노바](UX-397): 뷰어가 읽는 위치를 붙여 부른다 — 머리(책·기기·경로)는 여기서
+    val nova = onNova?.let { f -> { seen: String -> f(readerNovaHead(req) + "\n" + seen) } }
     var opened by remember(req) { mutableStateOf<Opened?>(null) }
     var error by remember(req) { mutableStateOf<String?>(null) }
     var wait by remember(req) { mutableStateOf<Float?>(null) }
@@ -137,10 +145,10 @@ internal fun ReaderSession(
             val enc = record.enc ?: o.auto
             val text = remember(o, enc) { decodeText(o.bytes, enc) }
             TextReader(displayName(req.name), text, enc, o.auto, record, TEXT_PREFS, onRecord = ::keep, onEncoding = { e -> keep(record.copy(enc = e, pos = 0)) },
-                onInfo = { onInfo(req) }, onClose = onClose)
+                onInfo = { onInfo(req) }, onClose = onClose, onNova = nova)
         }
         is Opened.Comic -> ComicReader(displayName(req.name), o.pages, record.copy(pos = o.start), COMIC_PREFS, next = o.next?.name?.let(::displayName),
-            onNext = { o.next?.let(onOpen) }, onRecord = ::keep, onClose = onClose,
+            onNext = { o.next?.let(onOpen) }, onRecord = ::keep, onClose = onClose, onNova = nova,
             onInfo = { i -> onInfo(if (req.folder) req.copy(path = com.stellaforge.moonlet.ui.files.child(req.path, o.pages.names[i], req.sep), folder = false) else req) },
             onCover = { bmp -> if (keepRecord && log.cover(req.key) == null) encodePng(bmp, 144)?.let { log.putCover(req.key, it.png) } })
         null -> Loading(displayName(req.name), wait, error, onRetry = { tries++ }, onClose = onClose)

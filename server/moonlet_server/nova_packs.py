@@ -294,6 +294,81 @@ RP_HOME = NovaPack(RP, RP_LABEL, RP_HOME_PROMPT, RP_HOME_TOOLS,
 CALC = "calc"
 CALC_TOOLS = tuple(f"mcp__moonlet_calc__{t}" for t in ("list_calcs", "describe_calc", "calculate"))
 
+FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다.
+파일 메뉴는 집주인이 맥미니·연결된 PC·이 기기의 폴더와 파일을 둘러보는 탐색기다.
+아래 '보던 화면'은 집주인이 노바를 연 때 보고 있던 것(기기 목록 · 폴더 항목 · 파일 정보와 글 앞부분)을 앱이 넘긴 것이다.
+
+답하는 법:
+- 한국어로 짧게. 결론 먼저.
+- '보던 화면'에 있는 이름·크기·날짜만 쓴다. 없는 파일·내용은 지어내지 마라. 목록이 잘렸으면('N개 더') 그렇다고 말한다.
+- 너는 파일을 읽기만 한다. 올리기·받기·지우기·이름 바꾸기·옮기기는 할 수 없다 — 부탁받으면 파일 화면에서 직접 하는 길을 알려 줘라.
+- '보던 화면'은 노바를 연 때의 모습이다. 그 뒤 바뀐 것은 모른다.
+
+도구:
+""" + TF_LINE
+
+LIBRARY_PROMPT = """너는 노바다. Moonlet 앱 서재 메뉴의 AI 도우미다.
+서재는 집주인이 글(txt)·만화(zip·cbz·그림 폴더)를 읽는 메뉴다.
+아래 '보던 화면'은 집주인이 노바를 연 때의 모습(이어 읽기 목록 · 폴더의 읽을거리 · 읽던 책과 위치, 글이면 그 쪽 앞뒤 글)을 앱이 넘긴 것이다.
+
+답하는 법:
+- 한국어로 짧게. 결론 먼저.
+- 줄거리·장면 이야기는 '보던 화면'의 글에 있는 것만 근거로 한다. 그 뒤의 내용은 짐작하지 말고, 모르면 모른다고 한다(아직 안 읽은 내용을 미리 말하지 마라).
+- 만화는 그림을 볼 수 없다 — 책 이름과 쪽 번호만 안다.
+- 너는 파일을 읽기만 한다. 지우기·옮기기·이름 바꾸기는 할 수 없다.
+
+도구:
+""" + TF_LINE
+
+# 파일·서재 노바(LEADER-1293, UX-397): 두 메뉴는 앱 화면(네이티브)이라 맥락(보던 화면)은 앱이 새 대화를 열 때 넘긴다(nova.start의 context —
+# 엔진이 첫 질문 앞에 붙이고 대화 줄에는 안 보인다). 팩 도구는 없다(읽기만 — 올리기·지우기·옮기기 없음). 엔진은 노바면 대상 꼴과 상관없이 tf 창구만 허락한다.
+# 대상: `files`(첫 화면) · `files:dir:<기기>:<경로>` · `files:file:<기기>:<경로>` / `library`(첫 화면) · `library:dir:…` · `library:book:…`.
+# 기기 id(`server`·`local`·기기 uuid)에는 `:`가 없어 넷째 칸 뒤는 경로 그대로다(Windows `C:\…`의 `:`·`\`도). 읽는 위치는 대상에 넣지 않는다 —
+# 쪽을 넘길 때마다 대화가 갈라지지 않게(폴더마다·책마다 대화가 따로 쌓인다)
+FILES = "files"
+LIBRARY = "library"
+PLACE_KINDS = {FILES: ("dir", "file"), LIBRARY: ("dir", "book")}
+TARGET_MAX = 200  # 엔진 SessionIn.target 한도
+FILES_LABEL, LIBRARY_LABEL = "파일", "서재"
+
+
+def parse_place(target: str | None) -> tuple[str, str, str, str] | None:
+    """`files:dir:<기기>:<경로>` 꼴 → (메뉴, 종류, 기기, 경로). 첫 화면(`files`·`library`)이나 꼴이 틀리면 None."""
+    parts = (target or "").split(":", 3)
+    if len(parts) != 4 or parts[0] not in PLACE_KINDS or parts[1] not in PLACE_KINDS[parts[0]] or not parts[2] or not parts[3]:
+        return None
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+def place_target_ok(target: str | None) -> bool:
+    """파일·서재 노바가 받는 대상인가: 첫 화면 이름 그대로이거나 parse_place 꼴(엔진 한도 200자 안)."""
+    t = target or ""
+    return len(t) <= TARGET_MAX and (t in PLACE_KINDS or parse_place(t) is not None)
+
+
+def leaf_name(path: str) -> str:
+    """경로 끝 이름(`/`·`\\` 둘 다 구분자). 앱 displayName처럼 %XX 꼴 이름은 풀어 보인다(UX-312)."""
+    from urllib.parse import unquote
+    name = path.rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1] or path
+    try:
+        return unquote(name, errors="strict") if "%" in name else name
+    except UnicodeDecodeError:
+        return name
+
+
+def files_place(target: str, device: str | None) -> str:
+    """앱 바 아래 줄(UX-397): 파일 `파일 · <기기> · <폴더 또는 파일>`(첫 화면 `파일`), 서재 `서재 · <책>`(첫 화면·폴더 `서재`)."""
+    found = parse_place(target)
+    if found is None:
+        return FILES_LABEL if target == FILES else LIBRARY_LABEL
+    menu, kind, _, path = found
+    if menu == LIBRARY:
+        return f"{LIBRARY_LABEL} · {leaf_name(path)}" if kind == "book" else LIBRARY_LABEL
+    return " · ".join(x for x in (FILES_LABEL, device, leaf_name(path)) if x)
+
+
+CONTEXT_MAX = 20_000  # 앱이 넘기는 '보던 화면' 글 한도(앱은 폴더 항목 200개 · 글 6천 자로 자른다)
+
 # 기사 토론 대상 접두어(설계 AR-52 4절): 대상 `news.article:<이슈 번호>:u<사용자 번호>` — 사람마다 기사마다 대화 하나.
 ARTICLE = "news.article"
 # 브리핑 홈 노바 대상(설계 4절) — 구성 상의와 구성 쓰기(NEWS_TOOLS) + tf 창구(③ PR-6). 엔진이 대상 정확히 `news`에만 허락하고,
@@ -307,6 +382,8 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(CALC, "부동산 계산기", CALC_PROMPT, CALC_TOOLS, "계산기 이름과 값을 말하면 대신 계산해요"),
     NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS + WEB_TOOLS, "장 상황·뉴스를 묻거나 주문 초안을 맡겨요"),
     NovaPack(RP, RP_LABEL, RP_PROMPT, RP_TOOLS, "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."),
+    NovaPack(FILES, FILES_LABEL, FILES_PROMPT, (), "보고 있는 폴더·파일을 알고 있어요"),
+    NovaPack(LIBRARY, LIBRARY_LABEL, LIBRARY_PROMPT, (), "읽고 있는 책과 위치를 알고 있어요"),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 tf 줄(UX-251) — tf 도구를 실은 팩(지금은 모든 팩, UX-352)
 GUEST_NOTE = "tf에 보내기 전엔 먼저 물어봐요"  # 가족 대화의 tf 줄(UX-353) — 답하기가 없어 없는 일을 안내하지 않는다

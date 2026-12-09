@@ -305,6 +305,7 @@ class StartRequest(BaseModel):
     scope: str | None = None
     target: str | None = None
     list_: str | None = Field(None, alias="list")  # 롤플레이 메뉴의 새 롤플레이(list=roleplay, UX 명세 DV-5532)
+    context: str | None = Field(None, max_length=40_000)  # 파일·서재 노바: 앱이 넘긴 '보던 화면'(UX-397 — nova.start가 2만 자로 자른다)
 
 
 @router.post("/sessions")

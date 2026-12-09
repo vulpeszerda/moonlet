@@ -135,6 +135,8 @@ internal fun ComicReader(
     cache: PageCache = remember(pages) { PageCache(pages) },
     initialBars: Boolean = false,
     initialSheet: Boolean = false,
+    /** 위 막대 [노바](UX-397) — 쪽 n/N을 넘긴다(그림은 넘기지 않는다). null이면 버튼 없음(끌어다 놓은 파일). */
+    onNova: ((String) -> Unit)? = null,
 ) {
     val n = pages.names.size
     var rec by remember(record.key) { mutableStateOf(record) }
@@ -192,7 +194,9 @@ internal fun ComicReader(
         if (!bars && index < n) Text("${index + 1} / $n", style = MaterialTheme.typography.labelSmall, color = ReaderColors.COMIC_TEXT,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Space.SM).background(ReaderColors.COMIC_BG).padding(horizontal = Space.SM)
                 .testTag("comic-count"))
-        if (bars) ComicBars(name, index, n, rtl, onClose, onFirst = { index = 0 }, onInfo = { onInfo(index.coerceAtMost(n - 1)) }, onSeek = { index = it }, onView = { sheet = true })
+        if (bars) ComicBars(name, index, n, rtl, onClose, onFirst = { index = 0 }, onInfo = { onInfo(index.coerceAtMost(n - 1)) }, onSeek = { index = it }, onView = { sheet = true },
+            // 노바를 열기 전에 지금 쪽을 기록한다 — 돌아오면 이 쪽에서 다시 연다
+            onNova = onNova?.let { f -> { if (n > 0) save { it.copy(pos = index.coerceAtMost(n - 1), total = n) }; f("위치: 쪽 ${(index + 1).coerceAtMost(n)}/$n") } })
     }
     if (sheet) ComicSheet(prefs, rtl = rec.rtl, onRtl = { on -> save { it.copy(rtl = on) } }) { sheet = false }
 }
@@ -226,7 +230,8 @@ private fun LastCard(next: String?, onNext: () -> Unit, modifier: Modifier) {
 }
 
 @Composable
-private fun ComicBars(name: String, index: Int, n: Int, rtl: Boolean, onClose: () -> Unit, onFirst: () -> Unit, onInfo: () -> Unit, onSeek: (Int) -> Unit, onView: () -> Unit) {
+private fun ComicBars(name: String, index: Int, n: Int, rtl: Boolean, onClose: () -> Unit, onFirst: () -> Unit, onInfo: () -> Unit, onSeek: (Int) -> Unit, onView: () -> Unit,
+                      onNova: (() -> Unit)? = null) {
     val type = MaterialTheme.typography
     val fg = ReaderColors.COMIC_BAR_TEXT
     var menu by remember { mutableStateOf(false) }
@@ -235,6 +240,8 @@ private fun ComicBars(name: String, index: Int, n: Int, rtl: Boolean, onClose: (
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose, modifier = Modifier.testTag("reader-back")) { Icon(MoonletIcons.Back, contentDescription = "닫기", tint = fg) }
             Text(name, style = type.titleMedium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            // [노바]는 [⋮] 바로 왼쪽(DS 노바 · UX-397)
+            onNova?.let { f -> com.stellaforge.moonlet.ui.components.NovaButton(com.stellaforge.moonlet.ui.files.LIBRARY_NOVA, { _, _ -> f() }) }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.testTag("reader-more")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기", tint = fg) }
                 MoonletDropdownMenu(menu, onDismissRequest = { menu = false }) {

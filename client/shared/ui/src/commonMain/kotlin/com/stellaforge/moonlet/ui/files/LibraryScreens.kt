@@ -45,6 +45,8 @@ import com.stellaforge.moonlet.ui.common.insetPadding
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.NovaButton
+import com.stellaforge.moonlet.ui.chat.chatNative
 import com.stellaforge.moonlet.ui.components.StatusIndicator
 import com.stellaforge.moonlet.ui.reader.ApiShelf
 import com.stellaforge.moonlet.ui.reader.DROP_UNSUPPORTED
@@ -84,12 +86,12 @@ import kotlinx.coroutines.launch
 /** '서재' 메뉴 키(서버 catalog `library`). */
 internal const val LIBRARY_MENU = "library"
 
-internal val LibraryScreens = NativeScreens { route, _ ->
+internal val LibraryScreens = NativeScreens { route, params ->
     when (route) {
         LIBRARY_MENU -> LibraryKind
         FILES_DIR -> DirKind
         FILES_VIEW -> ViewKind
-        else -> null
+        else -> chatNative(route, params) // 노바 대화(UX-397) — 파일 스택과 같다
     }
 }
 
@@ -183,7 +185,11 @@ private class LibraryScreen(private val host: NativeHost) : NativeScreen {
         Box(Modifier.fillMaxSize().then(drop?.modifier ?: Modifier)) {
             ScreenScaffold(
                 title = "서재", loading = loading, error = error, onBack = chrome.onBack, background = MoonletTheme.colors.bgGrouped,
-                actions = { chrome.onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } } },
+                actions = {
+                    // [노바]는 [닫기](창 모드일 때만) 바로 왼쪽(UX-397) — 노바는 이어 읽기 목록을 안다
+                    NovaButton(LIBRARY_NOVA, host::open, context = { libraryHomeNova(READING_LOG.records) })
+                    chrome.onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
+                },
                 scrolled = host.listState.firstVisibleItemIndex > 0 || host.listState.firstVisibleItemScrollOffset > 0,
             ) {
                 LibraryBody(

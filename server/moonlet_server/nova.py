@@ -79,9 +79,40 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if n is None:
             raise UiError("노바가 없는 메뉴예요")
         return replace(p, menu=str(target), label=nova_packs.rp_place(n, rp_session(ctx, n)))
+    if p.menu in nova_packs.PLACE_KINDS:
+        # 파일·서재(LEADER-1293, UX-397): 집주인만(두 메뉴가 집주인 메뉴). 대상은 첫 화면 이름 또는 `<메뉴>:<종류>:<기기>:<경로>`(200자까지)
+        ui._owner_only(ctx)
+        if not nova_packs.place_target_ok(target):
+            raise UiError("노바가 없는 메뉴예요")
+        return replace(p, menu=str(target), label=nova_packs.files_place(str(target), _device_name(ctx, target)))
     if p.menu == view.LIST_ROUTE:
         ui._owner_only(ctx)
     return p
+
+
+def _device_name(ctx: UiContext, target: str | None) -> str | None:
+    """파일 대상의 기기 이름 — 파일 첫 화면 카드와 같은 이름(맥미니 · 이 휴대폰/이 PC · 연결된 PC 이름). 모르면 None."""
+    found = nova_packs.parse_place(target)
+    if found is None or found[0] != nova_packs.FILES:
+        return None
+    device, path = found[2], found[3]
+    if device == "server":
+        return "맥미니"
+    if device == "local":  # 이 기기(서버를 거치지 않는 앱 안 파일): Android 저장소 경로면 이 휴대폰
+        return "이 휴대폰" if path.startswith(("/storage/", "/sdcard")) else "이 PC"
+    try:
+        hit = next((d for d in ctx.app.state.rc.devices() if d["id"] == device), None)
+    except AttributeError:
+        hit = None
+    return (hit.get("host") or f"기기 {device[:8]}") if hit else None
+
+
+def _screen_context(p: nova_packs.NovaPack, raw: Any) -> str:
+    """파일·서재 새 대화에 앱이 넘긴 '보던 화면' 글 → 엔진 context(첫 질문 앞, 대화 줄에는 안 보임). 다른 팩·빈 글은 ""."""
+    text = str(raw or "").strip()
+    if not text or nova_packs.pack(p.menu) not in (nova_packs.PACKS[nova_packs.FILES], nova_packs.PACKS[nova_packs.LIBRARY]):
+        return ""
+    return f"## 보던 화면(노바를 연 때 — 앱이 넘긴 것)\n{text[:nova_packs.CONTEXT_MAX]}"
 
 
 def _rp_number(target: str | None) -> int | None:
@@ -111,7 +142,12 @@ _RP_TITLES: dict[int, tuple[float, str | None]] = {}  # 롤플레이 세션 번�
 def placed(ctx: UiContext, s: dict) -> dict:
     """노바 롤플레이 대화(`rp:<번호>`)면 앱 바 아래 줄 글(nova_place)을 붙인 세션 — 다른 세션은 그대로(UX-366).
     세션이 보관됐거나 엔진에 못 닿으면 `롤플레이 #<번호>`."""
-    if scope_of(s) != SCOPE or (n := _rp_number(s.get("target") or s.get("scope_target"))) is None:
+    if scope_of(s) != SCOPE:
+        return s
+    target = s.get("target") or s.get("scope_target")
+    if (p := nova_packs.pack(target)) is not None and p.menu in nova_packs.PLACE_KINDS:  # 파일·서재: `파일 · <기기> · <폴더>`(UX-397)
+        return {**s, "nova_place": nova_packs.files_place(str(target), _device_name(ctx, target))}
+    if (n := _rp_number(target)) is None:
         return s
     hit = _RP_TITLES.get(n)
     if hit is None or time.time() - hit[0] > 60:
@@ -336,6 +372,8 @@ def start(ctx: UiContext, body: dict) -> dict:
     effort = str(body.get("effort") or (d["effort"] if same else "") or "")
     extra: dict[str, Any] = {"scope": SCOPE, "target": p.menu, "harness": harness(_prompted(ctx, p), ctx), "backend": backend,
                              **({"model": model} if model else {}), **({"effort": effort} if effort else {})}
+    if seen := _screen_context(p, body.get("context")):
+        extra["context"] = seen
     if cid := str(body.get("cid") or ""):
         extra["cid"] = view._command_key(ctx, cid)
     try:
