@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ...stock import StockError
@@ -161,17 +161,95 @@ def news(stock, user_id: int, symbol: str, count: Any = None) -> dict[str, Any]:
     return out
 
 
-def filings(stock, user_id: int, symbol: str) -> dict[str, Any]:
-    """종목 화면 공시 칸과 같은 함수(stock/info.filings — DART 최근 90일, 국내 종목만)."""
+FILINGS_MAX = 20  # 공시 도구 한 번에 돌려주는 수 상한(기본 5)
+
+
+def _count(value: Any, default: int, most: int) -> int:
+    try:
+        return max(1, min(most, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def filings(stock, user_id: int, symbol: str, count: Any = None) -> dict[str, Any]:
+    """국내 = 종목 화면 공시 칸과 같은 함수(stock/info.filings — DART 최근 90일).
+    미국 = SEC EDGAR 공시 목록(stock/info.sec_filings — 최근 1년 10-K·10-Q·8-K 등, LEADER-1284)."""
     info = _info_of(stock, user_id, symbol)
-    if str(info.get("currency") or "") != "KRW":
-        return {"symbol": symbol, "name": info.get("name"), "filings": [], "note": "공시는 국내 종목만 볼 수 있다"}
-    got = stock.info.filings(symbol)
-    out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"),
-                           "filings": [{"title": f.title, "day": f.day.isoformat(), "url": f.url} for f in got]}
+    n = _count(count, 5, FILINGS_MAX)
+    if str(info.get("currency") or "") == "KRW":
+        got = stock.info.filings(symbol, n)
+        rows = [{"title": f.title, "day": f.day.isoformat(), "url": f.url} for f in got]
+        empty, source = "찾은 공시가 없다(최근 90일)", "DART"
+    else:
+        got = stock.info.sec_filings(symbol, n)
+        rows = [{"form": f.title, "day": f.day.isoformat(), "url": f.url} for f in got]
+        empty, source = "찾은 공시가 없다(SEC 최근 1년)", "SEC EDGAR"
+    out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"), "source": source, "filings": rows}
     if not got:
-        out["note"] = "찾은 공시가 없다(최근 90일)"
+        out["note"] = empty
     return out
+
+
+def _money(v: Any) -> str | None:
+    return None if v is None else str(v)
+
+
+def earnings(stock, user_id: int, symbol: str) -> dict[str, Any]:
+    """종목 화면 실적 칸과 같은 자료(stock/info — 국내 DART kr_earnings, 미국 SEC XBRL us_quarters 최근 8분기, LEADER-1284)."""
+    info = _info_of(stock, user_id, symbol)
+    if str(info.get("currency") or "") == "KRW":
+        e = stock.info.kr_earnings(symbol)
+        rows = [{"label": e.label, "revenue": _money(e.revenue[0]), "revenue_year_ago": _money(e.revenue[1]),
+                 "operating": _money(e.operating[0]), "operating_year_ago": _money(e.operating[1]),
+                 "net": _money(e.net[0]), "net_year_ago": _money(e.net[1])}] if e else []
+        out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"), "currency": "KRW", "source": "DART", "quarters": rows}
+    else:
+        got = stock.info.us_quarters(symbol, 8)
+        rows = [{"label": e.label, "revenue": _money(e.revenue[0]), "operating": _money(e.operating[0]), "net": _money(e.net[0])} for e in got]
+        out = {"symbol": symbol, "name": info.get("name"), "currency": "USD", "source": "SEC XBRL(달력 분기)", "quarters": rows}
+    if not rows:
+        out["note"] = "실적 자료를 못 찾았다 — 웹에서 찾아라"
+    return out
+
+
+HISTORY_DAYS = (7, 1825)  # price_history 달력 일수 범위(기본 365)
+HISTORY_DAILY = 120  # 이 거래일 수까지는 일봉 그대로, 넘으면 주봉(2년 넘으면 월봉)
+_CANDLE = ("openPrice", "highPrice", "lowPrice", "closePrice", "volume")
+
+
+def price_history(stock, user_id: int, symbol: str, days: Any = None) -> dict[str, Any]:
+    """과거 주가 — 종목 화면 차트와 같은 토스 일봉(stock/service.candles, 200개씩 nextBefore로 거슬러, LEADER-1284).
+    길면 주·월 마지막 종가로 줄인다(노바 맥락을 아끼려고). 요약(처음·끝·등락률·최고·최저)은 일봉 전체로 센다."""
+    info = _info_of(stock, user_id, symbol)
+    n = max(HISTORY_DAYS[0], min(HISTORY_DAYS[1], _count(days, 365, HISTORY_DAYS[1])))
+    since = (_now(stock).astimezone(checks.KST) - timedelta(days=n)).date().isoformat()
+    rows: list[dict[str, Any]] = []
+    before = None
+    for _ in range(n // 200 + 2):  # 거래일은 달력일보다 적다 — 쪽 수는 넉넉히
+        page = stock.candles(user_id, symbol, "1d", 200, before)
+        rows += [c for c in page["candles"] if str(c.get("timestamp") or "")[:10] >= since]
+        if not page["nextBefore"] or any(str(c.get("timestamp") or "")[:10] < since for c in page["candles"]):
+            break
+        before = page["nextBefore"]
+    days_ = sorted(({"day": str(c.get("timestamp"))[:10], **_pick(c, _CANDLE)} for c in rows if dec(c.get("closePrice")) is not None),
+                   key=lambda c: c["day"])
+    out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"), "currency": info.get("currency"), "days": n}
+    if not days_:
+        return out | {"rows": [], "note": "봉을 못 받았다"}
+    closes = [(c["day"], dec(c["closePrice"])) for c in days_]
+    hi, lo = max(closes, key=lambda x: x[1]), min(closes, key=lambda x: x[1])
+    first, last = closes[0], closes[-1]
+    out["summary"] = {"from": first[0], "to": last[0], "first_close": str(first[1]), "last_close": str(last[1]),
+                      "change_rate": f"{(last[1] - first[1]) / first[1]:.4f}" if first[1] else None,
+                      "high_close": str(hi[1]), "high_day": hi[0], "low_close": str(lo[1]), "low_day": lo[0], "trading_days": len(closes)}
+    if len(days_) <= HISTORY_DAILY:
+        return out | {"step": "일봉", "rows": days_}
+    monthly = n > 730
+    keyed: dict[str, dict[str, Any]] = {}
+    for d, close in closes:  # 오래된 것부터 — 같은 구간의 마지막 날이 남는다
+        k = d[:7] if monthly else date.fromisoformat(d).strftime("%G-W%V")
+        keyed[k] = {"period": k, "day": d, "close": str(close)}
+    return out | {"step": "월봉(그달 마지막 종가)" if monthly else "주봉(그 주 마지막 종가)", "rows": list(keyed.values())}
 
 
 def _draft_view(o) -> dict[str, Any]:
@@ -227,7 +305,11 @@ def run(stock, user_id: int, op: str, a: dict[str, Any]) -> dict[str, Any]:
         if op == "news":
             return news(stock, user_id, symbol, a.get("count"))
         if op == "filings":
-            return filings(stock, user_id, symbol)
+            return filings(stock, user_id, symbol, a.get("count"))
+        if op == "earnings":
+            return earnings(stock, user_id, symbol)
+        if op == "price_history":
+            return price_history(stock, user_id, symbol, a.get("days"))
         if op == "draft_order":
             return draft_order(stock, user_id, symbol, str(a.get("side") or ""), a.get("quantity"), str(a.get("order_type") or ""), a.get("price"))
     except StockError as e:

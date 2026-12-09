@@ -1344,7 +1344,7 @@ class Engine:
         엔진 MCP는 프로필 mcp 중 하네스가 그 서버 도구를 실은 것만 붙인다(노바 = `moonlet_nova`, 그리핀 팩은 `moonlet_tf`도 —
         _check_harness가 소속·대상으로 허락). 모델·노력은 대화에서 고르는 프로필(노바)이면 세션 값(LEADER-934)."""
         p = profile.of(s.get("scope")).with_harness(h, s)
-        builtin = [t for t in p.tools if t in READ_TOOLS]
+        builtin = [t for t in p.tools if t in READ_TOOLS + profile.WEB_TOOLS]  # 웹은 _check_harness가 주식 대상에만 허락한다
         argv = [
             *shlex.split(self.cfg.claude_bin), "-p",
             "--output-format", "stream-json", "--input-format", "stream-json",

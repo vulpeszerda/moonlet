@@ -156,8 +156,10 @@ class StockRequest(BaseModel):
     day_amount: str | None = Field(default=None, max_length=30)
     until: str | None = Field(default=None, max_length=10)
     owner_said: str | None = Field(default=None, max_length=500)
-    # 뉴스(news) 기사 수
+    # 뉴스(news) 기사 수·공시(filings) 수
     count: str | None = Field(default=None, max_length=3)
+    # 과거 주가(price_history) 달력 일수
+    days: str | None = Field(default=None, max_length=4)
 
 
 class CalcRequest(BaseModel):
