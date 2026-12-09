@@ -213,6 +213,12 @@ class ScreenBroker(FakeBroker):
                           ("NetIncomeLoss", (("CY2026Q3", 1830000000), ("CY2025Q3", 1700000000)))):
             self.override[f"/api/xbrl/companyconcept/CIK0000001111/us-gaap/{tag}.json"] = lambda r, rows=rows: httpx.Response(
                 200, json={"units": {"USD": [{"frame": f, "val": v} for f, v in rows]}})
+        # SEC 공시 목록(노바 filings, LEADER-1284) — 4는 걸러질 종류(4 = 내부자 거래), 맨 끝은 1년보다 오래됨
+        sub = (("8-K", "2026-11-20", "0001111000-26-000031", "alfa-8k.htm", "8-K"), ("4", "2026-11-18", "0001111000-26-000030", "f4.xml", ""),
+               ("10-Q", "2026-10-30", "0001111000-26-000029", "alfa-10q.htm", "Quarterly report"),
+               ("10-K", "2026-02-20", "0001111000-26-000010", "", "Annual report"), ("10-K", "2025-02-21", "0001111000-25-000010", "a.htm", ""))
+        self.override["/submissions/CIK0000001111.json"] = lambda r: httpx.Response(200, json={"filings": {"recent": {
+            k: [row[i] for row in sub] for i, k in enumerate(("form", "filingDate", "accessionNumber", "primaryDocument", "primaryDocDescription"))}}})
 
     def book(self, r):
         last = float(self.last.get(r.url.params["symbol"], 0) or 0)

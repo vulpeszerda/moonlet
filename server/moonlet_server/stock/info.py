@@ -2,7 +2,7 @@
 
   뉴스   구글 뉴스 검색 RSS(브리핑의 피드 읽기 news/fetch.py를 쓴다) — 종목 이름으로 최근 기사. 비밀 값 없음. 30분 든다.
   DART   금융감독원 전자공시 오픈API — 국내 종목 최근 공시·분기 실적. 키 DART_API_KEY(비밀 저장소, UP-351)가 없으면 빈 값.
-  SEC    미국 증권거래위원회 EDGAR XBRL — 미국 종목 분기 실적. 비밀 값 없음.
+  SEC    미국 증권거래위원회 EDGAR — 미국 종목 분기 실적(XBRL)·공시 목록(submissions, 노바만). 비밀 값 없음.
 
 - 사람에 관한 값은 보내지 않는다: 머리말 User-Agent는 연락처 없는 앱 이름뿐이다(SEC는 연락처 없이도 답함, 2026-11-26 실측).
 - 실패하면 빈 값(None·[])을 돌린다 — 화면은 그 줄만 숨긴다. 키·주소의 글자는 로그에 남기지 않는다(httpx 예외 글을 쓰지 않는다).
@@ -42,6 +42,9 @@ DART = "https://opendart.fss.or.kr/api"
 DART_VIEW = "https://dart.fss.or.kr/dsaf001/main.do?rcpNo="
 SEC_TICKERS = "https://www.sec.gov/files/company_tickers.json"
 SEC_CONCEPT = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/{tag}.json"
+SEC_SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik:010d}.json"  # 회사 공시 목록(최근 1000건) — 노바 filings(LEADER-1284)
+# 노바에 보이는 공시 종류: 연간·분기·수시 보고(미국 회사) + 외국 회사의 연간·수시 보고
+SEC_FORMS = frozenset({"10-K", "10-Q", "8-K", "20-F", "6-K", "40-F", "10-K/A", "10-Q/A"})
 # DART 정기보고서 코드 → 분기 이름. 사업보고서(11011)의 손익은 1년 치라 "연간"
 REPORTS = {"11013": "1분기", "11012": "2분기", "11014": "3분기", "11011": "연간"}
 # 매출 개념은 회사마다 다르다 — 가장 최근 분기를 가진 것을 쓴다
@@ -290,29 +293,75 @@ class StockInfo:
                 found[(int(m.group(1)), int(m.group(2)))] = v
         return found
 
-    def us_earnings(self, ticker: str) -> Earnings | None:
-        """미국 종목의 가장 최근 달력 분기 매출·영업이익·순이익과 1년 전 같은 분기(달러). 모르면 None."""
+    def _cik(self, ticker: str) -> int | None:
         ticker = str(ticker or "").upper()
         if not _TICKER.fullmatch(ticker):
             return None
-        return self._kept(("sec-earn", ticker), FILING_SECONDS, lambda: self._us_earnings(ticker))
+        return self._ciks().get(ticker) or self._ciks().get(ticker.replace(".", "-"))
 
-    def _us_earnings(self, ticker: str) -> Earnings | None:
-        cik = self._ciks().get(ticker) or self._ciks().get(ticker.replace(".", "-"))
+    def _us_tables(self, ticker: str) -> tuple[dict, dict, dict] | None:
+        """(매출, 영업이익, 순이익) 달력 분기 표 — 하루 든다. 모르는 종목이면 None."""
+
+        def get() -> tuple[dict, dict, dict] | None:
+            cik = self._cik(ticker)
+            if cik is None:
+                return None
+            revenue: dict[tuple[int, int], Decimal] = {}
+            for tag in SEC_REVENUE:
+                got = self._quarters(cik, tag)
+                if got and (not revenue or max(got) > max(revenue)):
+                    revenue = got
+            return revenue, self._quarters(cik, SEC_OPERATING), self._quarters(cik, SEC_NET)
+
+        return self._kept(("sec-tables", str(ticker or "").upper()), FILING_SECONDS, get)
+
+    def us_quarters(self, ticker: str, count: int = 8) -> list[Earnings]:
+        """미국 종목의 최근 달력 분기 실적 count개, 새 것부터(값 = (이번, 1년 전 같은 분기), 달러). 모르면 빈 것."""
+        tables = self._us_tables(ticker)
+        if not tables:
+            return []
+        revenue, operating, net = tables
+        keys = sorted(set(revenue) | set(net), reverse=True)[:count]
+
+        def pair(d: dict, q: tuple[int, int]) -> tuple[Decimal | None, Decimal | None]:
+            return d.get(q), d.get((q[0] - 1, q[1]))
+
+        return [Earnings(f"{q[0]}년 {q[1]}분기", "USD", pair(revenue, q), pair(operating, q), pair(net, q)) for q in keys]
+
+    def us_earnings(self, ticker: str) -> Earnings | None:
+        """미국 종목의 가장 최근 달력 분기 매출·영업이익·순이익과 1년 전 같은 분기(달러). 모르면 None."""
+        got = self.us_quarters(ticker, 1)
+        return got[0] if got else None
+
+    def sec_filings(self, ticker: str, count: int = 5) -> list[Filing]:
+        """미국 종목의 최근 1년 주요 공시(SEC_FORMS — 10-K·10-Q·8-K 등), 새 것부터. title = 공시 종류(form)와 설명. 모르면 빈 것."""
+        cik = self._cik(ticker)
         if cik is None:
-            return None
-        revenue: dict[tuple[int, int], Decimal] = {}
-        for tag in SEC_REVENUE:
-            got = self._quarters(cik, tag)
-            if got and (not revenue or max(got) > max(revenue)):
-                revenue = got
-        operating, net = self._quarters(cik, SEC_OPERATING), self._quarters(cik, SEC_NET)
-        latest = max((max(d) for d in (revenue, net) if d), default=None)
-        if latest is None:
-            return None
-        ago = (latest[0] - 1, latest[1])
+            return []
+        return self._kept(("sec-list", cik), FILING_SECONDS / 4, lambda: self._sec_filings(cik))[:count]
 
-        def pair(d: dict) -> tuple[Decimal | None, Decimal | None]:
-            return d.get(latest), d.get(ago)
-
-        return Earnings(f"{latest[0]}년 {latest[1]}분기", "USD", pair(revenue), pair(operating), pair(net))
+    def _sec_filings(self, cik: int) -> list[Filing]:
+        out = self._json("sec submissions", SEC_SUBMISSIONS.format(cik=cik))
+        recent = ((out or {}).get("filings") or {}).get("recent") if isinstance(out, dict) else None
+        if not isinstance(recent, dict):
+            return []
+        since = (self._now() - timedelta(days=365)).date()
+        cols = [recent.get(k) if isinstance(recent.get(k), list) else [] for k in ("form", "filingDate", "accessionNumber", "primaryDocument",
+                                                                                     "primaryDocDescription")]
+        found = []
+        for form, day, acc, doc, desc in zip(*cols, strict=False):
+            if form not in SEC_FORMS or not re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", str(acc)):
+                continue
+            try:
+                d = date.fromisoformat(str(day))
+            except ValueError:
+                continue
+            if d < since:
+                continue
+            folder = f"https://www.sec.gov/Archives/edgar/data/{cik}/{str(acc).replace('-', '')}/"
+            doc = str(doc or "")
+            url = folder + doc if re.fullmatch(r"[A-Za-z0-9._\-]{1,120}", doc) else f"{folder}{acc}-index.htm"
+            desc = " ".join(str(desc or "").split())[:80]
+            found.append(Filing(f"{form} {desc}".strip() if desc and desc != form else str(form), d, url))
+        found.sort(key=lambda f: f.day, reverse=True)
+        return found[:20]

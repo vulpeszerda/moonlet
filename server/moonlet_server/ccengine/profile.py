@@ -62,6 +62,9 @@ ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
+# 웹 찾기·읽기(claude 내장 도구) — 노바 주식 대상(stock_allowed)만(LEADER-1284 "주식관련해서는 폭넓은 리서치권한").
+# 웹 글이 노바를 조종해도 주식 대화는 초안만 만든다(확정은 앱 + 지문). 위임장 실행(stock/mandate_runner)은 도구 없는 호출이라 여기와 무관하다
+WEB_TOOLS = ("WebSearch", "WebFetch")
 ISOLATED_ENV_DROP = ("TF_", "MOONLET_CC_")
 
 
@@ -111,7 +114,7 @@ class AgentProfile:
         if calc_allowed(scope, target):
             out += CALC_TOOLS
         if stock_allowed(scope, target):
-            out += STOCK_TOOLS
+            out += STOCK_TOOLS + WEB_TOOLS
         if rp_allowed(scope, target):
             out += RP_TOOLS
         if rp_home_allowed(scope, target):
