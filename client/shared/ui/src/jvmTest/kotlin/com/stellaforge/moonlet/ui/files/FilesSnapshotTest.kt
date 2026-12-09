@@ -42,7 +42,11 @@ import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
 import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.components.NovaButton
 import com.stellaforge.moonlet.ui.components.SelectionScaffold
+import com.stellaforge.moonlet.ui.reader.KIND_COMIC
+import com.stellaforge.moonlet.ui.reader.KIND_TEXT
+import com.stellaforge.moonlet.ui.reader.ReadingRecord
 import com.stellaforge.moonlet.ui.components.TransferDock
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -137,6 +141,12 @@ class FilesSnapshotTest {
             "files-transfers" to { Transfers() },
             // 퍼센트 인코딩 이름(LEADER-1077): 앱 바 제목·줄·경로 표시줄이 풀린 한글로, 이름 정렬도 보이는 이름 순서
             "files-dir-encoded" to { Folder(encodedDir(), prefs()) },
+            // 노바 켠 위 막대(집주인 지시 LEADER-1293, UX-397) — 앱 화면 actions 순서 그대로: 첫 화면 = [노바]만(폰엔 [닫기] 없음),
+            // 폴더·파일 보기 = [노바][⋮]. 실제 화면은 MoonletCore가 있어야 그려져 같은 ScreenScaffold로 흉내 낸다(순서는 FilesNovaTest가 원본에서 고정)
+            "files-home-nova" to { Home(nova = true) },
+            "files-dir-nova" to { Folder(dir(), prefs(), nova = true) },
+            "files-view-nova" to { FileView() },
+            "library-home-nova" to { Library() },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -175,12 +185,43 @@ class FilesSnapshotTest {
     }
 
     @Composable
-    private fun Home(shown: List<TargetCard> = cards) {
+    private fun Home(shown: List<TargetCard> = cards, nova: Boolean = false) {
         val opened = FILES_DIR to mapOf("t" to "server", "p" to "/Users/stella/Downloads")
-        ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
+        ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped,
+            actions = { if (nova) NovaButton(FILES_NOVA, { _, _ -> }) }) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
                 items(shown) { DeviceCard(it, opened, {}, {}) }
             }
+        }
+    }
+
+    /** 파일 보기(ViewScreen) 위 막대 `← 메모.txt [노바][⋮]` + 글 미리보기·정보 줄. */
+    @Composable
+    private fun FileView() {
+        val c = MoonletTheme.colors
+        ScreenScaffold("메모.txt", loading = false, error = null, onBack = {}, actions = {
+            NovaButton(FILES_NOVA, { _, _ -> })
+            androidx.compose.material3.IconButton(onClick = {}) { androidx.compose.material3.Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
+        }) {
+            Column(Modifier.fillMaxSize().padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+                Column(Modifier.fillMaxWidth().background(c.surface).padding(Space.MD)) {
+                    androidx.compose.material3.Text("장 보기: 우유, 달걀, 사과\n주말: 가족 나들이 일정 정하기", color = c.text)
+                }
+                androidx.compose.material3.Text("크기 2.0KB · 맥미니 · /Users/stella/Downloads/메모.txt", color = c.textMuted)
+            }
+        }
+    }
+
+    /** 서재 첫 화면(LibraryScreen) 위 막대 `서재 [노바]` + 이어 읽기. */
+    @Composable
+    private fun Library() {
+        val recs = listOf(
+            ReadingRecord("server", "맥미니", "/Users/stella/책/삼국지 3권.txt", 2_100_000, "삼국지 3권.txt", KIND_TEXT, pos = 34, total = 100, openedAt = now - 86_400_000L),
+            ReadingRecord("pc-1", "STELLA-PC", "C:\\만화\\원피스 01권.cbz", 48_000_000, "원피스 01권.cbz", KIND_COMIC, "\\", pos = 11, total = 180, openedAt = now - 2 * 86_400_000L),
+        )
+        ScreenScaffold("서재", loading = false, error = null, background = MoonletTheme.colors.bgGrouped,
+            actions = { NovaButton(LIBRARY_NOVA, { _, _ -> }) }) {
+            LibraryBody(recs, listOf(mini, pc), false, onOpen = {}, onLong = {}, onSource = {}, cover = { null }, now = now)
         }
     }
 
@@ -234,7 +275,7 @@ class FilesSnapshotTest {
     }
 
     @Composable
-    private fun Folder(s: DirState, p: FileViewPrefs, selecting: Boolean = false, end: Boolean = false, menu: FileEntry? = null) {
+    private fun Folder(s: DirState, p: FileViewPrefs, selecting: Boolean = false, end: Boolean = false, menu: FileEntry? = null, nova: Boolean = false) {
         val wide = LocalTopBar.current == null
         val first = if (end) 10_000 else 0
         val body = @Composable {
@@ -246,6 +287,7 @@ class FilesSnapshotTest {
             androidx.compose.material3.IconButton(onClick = {}) { androidx.compose.material3.Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
         }, content = body)
         else ScreenScaffold(displayName(s.path.substringAfterLast('/')), loading = false, error = null, onBack = {}, actions = {
+            if (nova) NovaButton(FILES_NOVA, { _, _ -> })
             androidx.compose.material3.IconButton(onClick = {}) { androidx.compose.material3.Icon(MoonletIcons.MoreVert, contentDescription = "보기") }
         }, content = body)
     }
