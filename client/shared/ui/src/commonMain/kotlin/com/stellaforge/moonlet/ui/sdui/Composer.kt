@@ -39,7 +39,14 @@ import androidx.compose.material3.Text
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.draw.drawBehind
+import com.stellaforge.moonlet.ui.common.LocalSnackbar
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameMillis
 import kotlinx.coroutines.launch
@@ -871,10 +878,23 @@ internal fun ChatComposer(
     // 지시만 있어도 보낼 수 있다(UX-371 — 캐릭터가 그 지시대로 장면을 이어 쓴다)
     val empty = value.isBlank() && files.isEmpty() && !hasOoc
     val shown = suggestion?.takeIf { enabled && it.isNotBlank() && value.isEmpty() && files.isEmpty() && !hasOoc }
-    val canSend = enabled && (!empty || shown != null) && !busy
+    // 말로 입력(LEADER-1305, UX-402 안 B): 펼친 아랫줄 보내기 왼쪽 마이크. 듣는 동안·받아쓰는 동안은 보내기를 끄고 입력창을 접지 않는다
+    val dictation = LocalDictation.current?.takeIf { enabled }
+    val voiceScope = rememberCoroutineScope()
+    val voice = dictation?.let { d -> remember(d) { VoiceInput(d, voiceScope) } }
+    val snackbarSpot = LocalSnackbar.current
+    voice?.let { v ->
+        v.text = { text }
+        v.onText = onText
+        v.snackbar = snackbarSpot
+        DisposableEffect(v) { onDispose { v.dispose() } }
+    }
+    val voiceState = voice?.state ?: VoiceState.IDLE
+    val canSend = enabled && (!empty || shown != null) && !busy && voiceState == VoiceState.IDLE
     val focusManager = LocalFocusManager.current
     val field = remember { FocusRequester() }
     val oocField = remember { FocusRequester() }
+    voice?.onFilled = { field.requestFocus() }
     var oocFocused by remember { mutableStateOf(false) }
     val send = {
         if (canSend) {
@@ -940,7 +960,7 @@ internal fun ChatComposer(
         holdOpen = false
     }
     // 함께 보낼 지시가 있으면 입력창 밖을 눌러도 접지 않는다 — 지시가 숨지 않게(UX-371)
-    val stay = holdOpen || files.isNotEmpty() || (ooc?.open == true && hasOoc)
+    val stay = holdOpen || files.isNotEmpty() || (ooc?.open == true && hasOoc) || voiceState != VoiceState.IDLE
     val expanded = focused || oocFocused || stay
     CollapseWhenKeyboardHides(focused || oocFocused)
     // 펼침 정도 0(한 줄 알약) → 1(두 줄 카드). 펼칠 때·접을 때 둘 다 이 값이 이어서 움직인다(LEADER-545).
@@ -950,11 +970,23 @@ internal fun ChatComposer(
     val chips: List<@Composable (Modifier) -> Unit> = if (ooc == null) tools else listOf<@Composable (Modifier) -> Unit>({ m ->
         ToolChip("OOC", m, enabled = enabled, selected = oocFocused, tag = "composer-ooc-chip", onClick = toggleOoc)
     }) + tools
-    val bar = hasPlus || chips.isNotEmpty()
+    // 마이크가 있으면 [+]·칩이 없는 입력창도 펼친다 — 마이크는 펼친 아랫줄에만 있다(UX-402)
+    val bar = hasPlus || chips.isNotEmpty() || voice != null
     val open = rememberComposerOpen(expanded && bar, stay && bar)
     val c = MoonletTheme.colors
     // 카드 위 회색 원·알약(Claude 앱 입력창). 라이트는 옅은 테두리에 맞춰 옅게(LEADER-532), 색은 Moonlet 회색 그대로(LEADER-505).
     val soft = c.text.copy(alpha = if (c.isDark) 0.10f else 0.06f)
+    val mic: @Composable () -> Unit = {
+        // 칩 줄처럼 펼치는 동안 흐려졌다 나타나고, 다 접히면 그리지 않는다(접힌 알약에는 마이크가 없다)
+        if (voice != null && open > 0f) Box(Modifier.graphicsLayer { alpha = open; translationY = (1f - open) * ToolsRise.toPx() }) {
+            MicButton(voice.state, onClick = voice::toggle, soft = soft)
+        }
+    }
+    val shownHint = when (voiceState) {
+        VoiceState.LISTENING -> VoiceInput.LISTENING_HINT
+        VoiceState.TRANSCRIBING -> VoiceInput.TRANSCRIBING_HINT
+        VoiceState.IDLE -> hint
+    }
     val plus: @Composable () -> Unit = {
         if (hasPlus) {
             RoundButton(MoonletIcons.Add, "더하기", onClick = { plusOpen = true }, bg = soft, tint = c.text, tag = "composer-plus")
@@ -983,8 +1015,9 @@ internal fun ChatComposer(
             border = floatingEdge(c),
         ) {
             Column(Modifier.padding(Space.SM)) {
-                hint?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted, modifier = Modifier.padding(start = Space.SM, top = Space.XS, end = Space.SM))
+                shownHint?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted,
+                        modifier = Modifier.padding(start = Space.SM, top = Space.XS, end = Space.SM).testTag("composer-hint"))
                 }
                 if (expanded) AttachmentRow(files, onRemoveFile, Modifier.padding(start = Space.XS, top = Space.XS, bottom = Space.XS))
                 // 지시 칸(UX-371): 대사 칸 위, 카드 안. 펼친 동안만 — 지시 글이 있으면 [stay]로 펼친 채다
@@ -1078,6 +1111,8 @@ internal fun ChatComposer(
                     },
                     plus = plus,
                     action = action,
+                    hasMic = voice != null,
+                    mic = mic,
                 )
             }
         }
@@ -1375,7 +1410,10 @@ internal fun OpenLayout(
     tools: @Composable () -> Unit,
     plus: @Composable () -> Unit,
     action: @Composable () -> Unit,
-) = Layout(listOf(field, tools, plus, action)) { (fieldM, toolsM, plusM, actionM), constraints ->
+    /** 보내기 왼쪽 8dp 마이크(LEADER-1305, UX-402 안 B) — 칩 줄은 그만큼(40 + 8) 더 일찍 끝난다. */
+    hasMic: Boolean = false,
+    mic: @Composable () -> Unit = {},
+) = Layout(listOf(field, tools, plus, action, mic)) { (fieldM, toolsM, plusM, actionM, micM), constraints ->
     val w = constraints.maxWidth
     val btn = ButtonSize.roundToPx()
     val gap = Space.SM.roundToPx()
@@ -1397,9 +1435,12 @@ internal fun OpenLayout(
     // 보이는 칸: 접힘은 위 여백 + 첫 줄(둘째 줄 윗부분이 비치지 않게), 펼침은 칸 전체
     val shown = mix(one - pad, text.height, open)
     // 칩 줄은 보내기 버튼 앞 8에서 끝난다 — 마지막 칩(밀어 본 끝도)이 보내기에 붙지 않게(LEADER-625).
-    val toolRow = toolsM.firstOrNull()?.measure(Constraints.fixed((w - plusSlot - btn - gap).coerceAtLeast(0), btn))
+    // 마이크가 있으면 마이크 앞 8에서 끝난다 — 칩이 마이크 밑으로 들어가지 않게(UX-402)
+    val micSlot = if (hasMic) btn + gap else 0
+    val toolRow = toolsM.firstOrNull()?.measure(Constraints.fixed((w - plusSlot - btn - gap - micSlot).coerceAtLeast(0), btn))
     val plusButton = plusM.firstOrNull()?.measure(Constraints())
     val actionButton = actionM.first().measure(Constraints())
+    val micButton = micM.firstOrNull()?.measure(Constraints())
     layout(w, height) {
         val textY = mix((row - one) / 2, 0, open)
         if (text.height <= one || shown >= text.height) text.place(left, textY)
@@ -1407,6 +1448,7 @@ internal fun OpenLayout(
         toolRow?.place(plusSlot, text.height)
         plusButton?.place(0, buttonY)
         actionButton.place(w - actionButton.width, buttonY)
+        micButton?.place(w - actionButton.width - gap - micButton.width, buttonY)
     }
 }
 
@@ -1652,7 +1694,35 @@ internal fun oocHeadColor(muted: Color, text: Color, track: Color): Color =
 /** 칩 글이 바뀔 때 폭이 따라가는 시간(ms). */
 private const val ToolChipResizeMillis = 150
 
-/** 원형 아이콘 버튼(40dp) — 입력창 [+]·보내기·중지. [icon]이 없으면 그 자리에 로딩 원(보내는 중). */
+/**
+ * 입력창 마이크(LEADER-1305, UX-402 상태 표): 쉬는 중 = 회색 원 · 듣는 중 = 강조색 원 + 둘레가 1.2초마다 뜀(알파 0.35→0) ·
+ * 받아쓰는 중 = 회색 원 안 로딩(보내는 중과 같은 모양). 설명은 상태마다 바뀐다.
+ */
+@Composable
+private fun MicButton(state: VoiceState, onClick: () -> Unit, soft: Color) {
+    val c = MoonletTheme.colors
+    when (state) {
+        VoiceState.IDLE -> RoundButton(MoonletIcons.Mic, "말로 입력", onClick = onClick, bg = soft, tint = c.text, tag = "composer-mic")
+        VoiceState.TRANSCRIBING -> RoundButton(null, "받아쓰는 중", onClick = {}, bg = soft, tint = c.accent, tag = "composer-mic")
+        VoiceState.LISTENING -> {
+            val pulse by rememberInfiniteTransition(label = "mic").animateFloat(
+                0f, 1f, infiniteRepeatable(tween(MicPulseMillis, easing = LinearEasing)), label = "mic-pulse",
+            )
+            val ring = c.accent
+            Box(Modifier.drawBehind {
+                drawCircle(ring.copy(alpha = 0.35f * (1f - pulse)), radius = size.minDimension / 2f * (1f + MicPulseGrow * pulse))
+            }) {
+                RoundButton(MoonletIcons.Mic, "듣기 멈추기", onClick = onClick, bg = c.accent, tint = c.onAccent, tag = "composer-mic")
+            }
+        }
+    }
+}
+
+/** 듣는 중 둘레가 한 번 뛰는 시간(ms) · 커지는 비율(40dp → 52dp — 카드 안쪽 여백 8 안). */
+private const val MicPulseMillis = 1_200
+private const val MicPulseGrow = 0.3f
+
+/** 원형 아이콘 버튼(40dp) — 입력창 [+]·마이크·보내기·중지. [icon]이 없으면 그 자리에 로딩 원(보내는 중). */
 @Composable
 private fun RoundButton(icon: ImageVector?, description: String, onClick: () -> Unit, bg: Color, tint: Color, tag: String, enabled: Boolean = true) =
     RoundIconButton(icon, description, onClick, Modifier.testTag(tag), container = bg, content = tint, enabled = enabled)

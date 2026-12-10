@@ -137,6 +137,13 @@ compose.desktop {
             macOS {
                 bundleID = "com.stellaforge.moonlet.desktop"
                 iconFile.set(moonletIcons.map { it.outputDir.file("moonlet.icns").get() })
+                // 입력창 말로 입력(LEADER-1305): macOS는 이 설명이 없으면 마이크를 열 때 앱을 막는다. 처음 누를 때 한 번 묻는다
+                infoPlist {
+                    extraKeysRawXml = """
+                        <key>NSMicrophoneUsageDescription</key>
+                        <string>말로 입력한 내용을 받아쓰려고 마이크를 써요.</string>
+                    """.trimIndent()
+                }
             }
             windows {
                 // 설치본·바로 가기 아이콘. 실행 중 창·작업 표시줄 아이콘은 Main.kt의 Window(icon)가 맡는다.

@@ -32,6 +32,7 @@ import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.common.keyboardInsets
 import com.stellaforge.moonlet.ui.login.LoginScreen
+import com.stellaforge.moonlet.ui.sdui.DictationScope
 import com.stellaforge.moonlet.ui.shell.Shell
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 
@@ -68,7 +69,7 @@ fun MoonletApp(core: MoonletCore, extraInsets: WindowInsets = WindowInsets(0, 0,
                             SideEffect { accounts.of(null) }
                             Box(Modifier.windowInsetsPadding(appSafeInsets)) { LoginScreen(core, s) }
                         }
-                        is SessionState.SignedIn -> AccountScope(accounts.of(s.me.user.id)) { Shell(core, s.me) }
+                        is SessionState.SignedIn -> AccountScope(accounts.of(s.me.user.id)) { DictationScope(core, s.me) { Shell(core, s.me) } }
                     }
                 }
             }
