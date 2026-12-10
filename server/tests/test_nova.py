@@ -33,11 +33,12 @@ def test_server_pack_names_the_same_read_tools_as_the_engine():
     from moonlet_server.ccengine import profile
     assert list(nova_packs.NOVA_READ_TOOLS) == NOVA_TOOLS
     assert nova_packs.TF_TOOLS == profile.TF_TOOLS
-    assert nova_packs.pack("admin.cc").tools == nova_packs.NOVA_READ_TOOLS + nova_packs.TF_TOOLS
-    # 모든 팩이 tf 창구를 싣고(LEADER-1176), 엔진은 노바면 대상 꼴(`:` 붙은 것 포함)과 상관없이 허락한다
+    assert nova_packs.pack("admin.cc").tools == nova_packs.NOVA_READ_TOOLS + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS
+    # 모든 팩이 tf 창구·파일 보내기를 싣고(LEADER-1176·1304), 엔진은 노바면 대상 꼴(`:` 붙은 것 포함)과 상관없이 허락한다
+    tail = nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS
     for target in ("admin.cc", "news", "news.article:1:u1", "calc", "calc:loan", "stock", "stock:005930"):
         p = nova_packs.pack(target)
-        assert p.tools[-len(nova_packs.TF_TOOLS):] == nova_packs.TF_TOOLS, target
+        assert p.tools[-len(tail):] == tail, target
         assert set(p.tools) <= set(profile.of("nova").limit("nova", target)), target
         assert profile.tf_allowed("nova", target), target
     assert nova_packs.NEWS_TOOLS == profile.NEWS_TOOLS and set(profile.NOVA_NEWS_TARGETS) == {nova_packs.NEWS}
@@ -104,7 +105,7 @@ def test_list_new_and_start_open_nova_with_griffin_read_pack(env):
     assert (repo_id, files, extra["scope"], extra["target"]) == (0, [], "nova", "admin.cc")
     assert (extra["backend"], extra["model"], extra["effort"]) == ("claude", "opus", "high")
     h = extra["harness"]
-    assert (h["tools"], h["model"]) == (NOVA_TOOLS + list(nova_packs.TF_TOOLS), "claude-sonnet-5") and Path(h["cwd"]).is_dir()
+    assert (h["tools"], h["model"]) == (NOVA_TOOLS + list(nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS), "claude-sonnet-5") and Path(h["cwd"]).is_dir()
     assert "너는 노바다" in h["prompt"] and "moonlet://griffin/" in h["prompt"] and "owner_said" in h["prompt"]
     # 보냈으니 고른 것은 잊는다 — 다음 새 대화는 기본(Sonnet 5 · 기본 노력)
     chip = client.get("/api/cc/new", params=P, headers=owner).json()["composer"]["tools"][0]
@@ -132,7 +133,7 @@ def test_nova_agent_chip_switches_model_chip_and_opens_that_agent(env):
     assert r.status_code == 200, r.text
     [(*_, extra)] = [c for c in e.calls if c[0] == "create_session"]
     assert extra["backend"] == "codex" and "model" not in extra and "effort" not in extra
-    assert extra["harness"]["tools"] == NOVA_TOOLS + list(nova_packs.TF_TOOLS)
+    assert extra["harness"]["tools"] == NOVA_TOOLS + list(nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS)
     # grok(모델을 못 고름) — 모델 칩은 기본만 보여 주고, 보내면 모델 없이
     assert action(client, owner, "admin.cc/new", "draft", params=P, form={"backend": "grok"}).status_code == 200
     r = client.post("/api/cc/sessions", json={"text": "또", "backend": "grok", **P}, headers=owner)
@@ -190,7 +191,7 @@ def test_session_view_has_nova_bar_menu_and_send_carries_pack_harness(env):
     r = client.post("/api/cc/sessions/41/op/send", json={"args": {"text": "그 세션 대화도 읽어 줘", "cid": "m1"}}, headers=owner)
     assert r.status_code == 200, r.text
     [send] = [x for x in e.calls if x[0] == "send"]
-    assert send[1:5] == (41, "그 세션 대화도 읽어 줘", [], "m1") and send[5]["harness"]["tools"] == NOVA_TOOLS + list(nova_packs.TF_TOOLS)
+    assert send[1:5] == (41, "그 세션 대화도 읽어 줘", [], "m1") and send[5]["harness"]["tools"] == NOVA_TOOLS + list(nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS)
     # 모델 칩: 그리핀과 같은 options 명령
     r = client.post("/api/cc/sessions/41/op/options", json={"args": {"model": "haiku", "effort": "low"}}, headers=owner)
     assert r.status_code == 200, r.text

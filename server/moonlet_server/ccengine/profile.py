@@ -31,6 +31,8 @@ from .nova_mcp import TOOLS as NOVA_TOOLS
 from .rp_mcp import SERVER_NAME as RP_SERVER
 from .rp_mcp import HOME_TOOLS as RP_HOME_TOOLS
 from .rp_mcp import TOOLS as RP_TOOLS
+from .share_mcp import SERVER_NAME as SHARE_SERVER
+from .share_mcp import TOOLS as SHARE_TOOLS
 from .stock_mcp import SERVER_NAME as STOCK_SERVER
 from .stock_mcp import TOOLS as STOCK_TOOLS
 from .ui_mcp import SERVER_NAME as UI_SERVER
@@ -58,7 +60,9 @@ NOVA_STOCK = "stock"
 # 롤플레이 도구(RP_TOOLS, rp_mcp.py — 그 세션 plays/<번호>/ 설정 읽기·고치기)를 여는 노바 대상 — `rp:<세션 번호>`만(LEADER-1210, AR-63 P2)
 NOVA_RP = "rp"
 # 롤플레이 홈 도구(RP_HOME_TOOLS — 공통 파일 읽기·쓰기, 롤플레이 목록, 모든 plays/<번호>/ 읽기·쓰기 UP-371 B)는 대상 정확히 `rp`만(LEADER-1229, UX-375). 세션 도구와 서로 못 싣는다
-ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
+# 파일 보내기(SHARE_TOOLS, share_mcp.py — 글 파일을 대화 보낸 파일 폴더에 쓰고 📎 줄)는 노바면 대상과 상관없이 연다(LEADER-1304 — 모든 노바 팩).
+# 가족 대화는 서버가 싣지 않고, 엔진 훅(Engine.share_file)도 하네스 sender가 있으면 거절한다
+ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS + SHARE_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
@@ -108,7 +112,7 @@ class AgentProfile:
         하네스 소속은 늘 한도가 있다."""
         out = self.tool_limit or READ_TOOLS
         if scope == NOVA:
-            out += TF_TOOLS
+            out += TF_TOOLS + SHARE_TOOLS
         if news_allowed(scope, target):
             out += NEWS_TOOLS
         if calc_allowed(scope, target):
@@ -145,7 +149,8 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # (docs/chat-core.md 노바 백엔드 표, Moonlet #733 — 셸·쓰기·밖 읽기·다른 MCP가 실행 전에 막힘)
     # 브리핑 홈(NOVA_NEWS_TARGETS)만 구성 쓰기 `moonlet_news`(설계 AR-52 4절), 계산기 대상(calc_allowed)만 계산 `moonlet_calc`(LEADER-1047),
     # 주식 대상(stock_allowed)만 주식 `moonlet_stock`(LEADER-1141), 롤플레이 대상(rp_allowed)만 `moonlet_rp`(LEADER-1210)
-    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, CALC_SERVER, STOCK_SERVER, RP_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
+    # 파일 보내기 `moonlet_share`는 모든 집주인 노바 팩(LEADER-1304)
+    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, CALC_SERVER, STOCK_SERVER, RP_SERVER, SHARE_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
                  backends=("claude", "codex", "grok", "kimi", "opencode")),
 )}
 

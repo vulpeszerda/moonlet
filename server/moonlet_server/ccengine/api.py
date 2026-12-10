@@ -646,6 +646,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         """롤플레이 도구(rp_mcp.py → rpdesk.py, LEADER-1210) — 노바 롤플레이 대화(`rp:<세션 번호>`)만, 그 세션 plays/<번호>/ 안만."""
         return await rpdesk.call(eng(request), body.session, body.turn, body.op, body.args)
 
+    @app.post("/v1/hook/share")
+    async def hook_share(request: Request, body: TfHookIn):
+        """노바 파일 보내기(share_mcp.py → Engine.share_file, LEADER-1304) — 집주인 노바 대화만, 그 대화 보낸 파일 폴더에만."""
+        return await eng(request).share_file(body.session, body.turn, body.op, body.args)
+
     # ── 그리핀 스킬 (훅 토큰, DV-436) ──
     @app.post("/v1/hook/file")
     async def hook_file(request: Request, body: SkillIn):

@@ -67,7 +67,7 @@ def test_server_pack_names_the_same_tools_as_the_engine():
     """서버는 엔진 코드를 import하지 않아 도구 이름을 글로 적는다 — 둘이 같아야 엔진이 받는다."""
     assert nova_packs.RP_TOOLS == profile.RP_TOOLS == rp_mcp.TOOLS
     p = nova_packs.pack("rp:338")
-    assert p.tools == nova_packs.RP_TOOLS + nova_packs.TF_TOOLS and p.label == "롤플레이"
+    assert p.tools == nova_packs.RP_TOOLS + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS and p.label == "롤플레이"
     assert set(p.tools) <= set(profile.of("nova").limit("nova", "rp:338"))
     assert nova_packs.greeting(p) == GREETING
     from moonlet_server.ccengine.api import HarnessIn
@@ -136,7 +136,7 @@ def test_roleplay_nova_new_list_start_and_view(env, tmp_path):
     assert r.status_code == 200, r.text
     [(*_, extra)] = [c for c in e.calls if c[0] == "create_session"]
     assert (extra["scope"], extra["target"]) == ("nova", "rp:338")
-    assert extra["harness"]["tools"] == list(nova_packs.RP_TOOLS + nova_packs.TF_TOOLS)
+    assert extra["harness"]["tools"] == list(nova_packs.RP_TOOLS + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS)
     assert "1. 이대로 고치기 · 2. 다르게 · 3. 그만" in extra["harness"]["prompt"] and "owner_said" in extra["harness"]["prompt"]
     # 롤플레이가 아닌 세션 · 보관한 세션 · 없는 세션 · 꼴이 틀린 대상은 노바가 없다
     for bad in ("rp:340", "rp:339", "rp:3", "rp:999", "rp:", "rp:x", "rp:338:1"):  # 정확히 `rp`는 홈 팩(UX-375 — 아래 시험)
@@ -172,7 +172,7 @@ def test_engine_allows_rp_tools_only_for_rp_targets(cfg, tmp_path):  # noqa: F81
             e._check_harness(_h(home, profile.RP_TOOLS[:1]), scope, target)
         assert err.value.code == "bad_harness", (scope, target)
     p = profile.of("nova").with_harness(e._check_harness(_h(home, nova_packs.pack("rp:338").tools), "nova", "rp:338"), {})
-    assert p.servers() == ("moonlet_tf", "moonlet_rp", "moonlet_ui") and p.env == profile.MCP_ENV
+    assert p.servers() == ("moonlet_tf", "moonlet_rp", "moonlet_share", "moonlet_ui") and p.env == profile.MCP_ENV
     assert e.engine_servers(("moonlet_rp",))["moonlet_rp"]["args"] == ["-m", "moonlet_server.ccengine.rp_mcp"]
 
 
@@ -285,7 +285,7 @@ def test_home_and_session_packs_differ():
     assert home is nova_packs.RP_HOME and play is nova_packs.PACKS["rp"]
     assert home.prompt != play.prompt and home.label == play.label == "롤플레이"
     assert nova_packs.greeting(home) == HOME_GREETING and nova_packs.greeting(play) == GREETING
-    assert home.tools == nova_packs.RP_HOME_TOOLS + nova_packs.TF_TOOLS
+    assert home.tools == nova_packs.RP_HOME_TOOLS + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS
     assert not set(nova_packs.RP_HOME_TOOLS) & set(nova_packs.RP_TOOLS)  # 두 팩의 도구는 겹치지 않는다
     # 서버 글 이름 = 엔진 이름, 엔진 한도 안
     assert nova_packs.RP_HOME_TOOLS == profile.RP_HOME_TOOLS == rp_mcp.HOME_TOOLS
@@ -350,7 +350,7 @@ def test_roleplay_home_nova_new_start_and_owner_only(env, tmp_path):
     assert r.status_code == 200, r.text
     [(*_, extra)] = [c for c in e.calls if c[0] == "create_session"]
     assert (extra["scope"], extra["target"]) == ("nova", "rp")
-    assert extra["harness"]["tools"] == list(nova_packs.RP_HOME_TOOLS + nova_packs.TF_TOOLS)
+    assert extra["harness"]["tools"] == list(nova_packs.RP_HOME_TOOLS + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS)
     client.post("/api/admin/members", json={"email": FAMILY, "role_key": "crew"}, headers=owner)
     kid = login(client, FAMILY)
     assert client.get("/api/cc/new", params=P, headers=kid).status_code == 403
@@ -374,7 +374,7 @@ def test_engine_splits_home_and_session_tools(cfg, tmp_path):  # noqa: F811
             e._check_harness(_h(home, tools), scope, target)
         assert err.value.code == "bad_harness", (tools, scope, target)
     p = profile.of("nova").with_harness(e._check_harness(_h(home, nova_packs.pack("rp").tools), "nova", "rp"), {})
-    assert p.servers() == ("moonlet_tf", "moonlet_rp", "moonlet_ui") and p.env == profile.MCP_ENV
+    assert p.servers() == ("moonlet_tf", "moonlet_rp", "moonlet_share", "moonlet_ui") and p.env == profile.MCP_ENV
 
 
 @pytest.fixture

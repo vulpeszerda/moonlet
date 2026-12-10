@@ -41,7 +41,7 @@ def test_news_tool_only_for_nova_news_target(cfg, tmp_path):  # noqa: F811
             e._check_harness(_h(home, ("Read", tool)), scope, target)
         assert err.value.code == "bad_harness", (scope, target)
     # 그리핀 팩·tf 모듈 대화의 한도는 그대로다
-    assert profile.of("nova").limit("nova", "admin.cc") == runner.READ_TOOLS + runner.NOVA_TOOLS + runner.TF_TOOLS
+    assert profile.of("nova").limit("nova", "admin.cc") == runner.READ_TOOLS + runner.NOVA_TOOLS + runner.TF_TOOLS + profile.SHARE_TOOLS
     assert profile.of("tf_module").limit("tf_module", "moonlet:/DV") == runner.READ_TOOLS
     # 브리핑 홈도 셸·쓰기 도구는 못 싣는다
     for bad in ("Bash", "Write", "Edit", "mcp__moonlet__ask_choice"):

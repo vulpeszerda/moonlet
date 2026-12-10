@@ -102,7 +102,7 @@ def test_files_and_library_nova_new_chat_names_the_place(client):  # noqa: F811
         first = d["greeting"]["note"].split("\n")[0]
         assert first == ("보고 있는 폴더·파일을 알고 있어요" if target.startswith("files") else "읽고 있는 책과 위치를 알고 있어요")
         p = nova_packs.pack(target)
-        assert p.tools == nova_packs.TF_TOOLS, "올리기·지우기·옮기기 도구 없음 — 팩 도구 0 + tf 창구"
+        assert p.tools == nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS, "올리기·지우기·옮기기 도구 없음 — 팩 도구 0 + tf 창구 + 파일 보내기"
         assert set(p.tools) <= set(profile.of("nova").limit("nova", target)), "엔진이 그대로 받는다(대상 꼴과 무관)"
 
 

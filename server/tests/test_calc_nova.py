@@ -84,7 +84,7 @@ def test_calc_pack_names_engine_tools_and_greeting_ends_with_tf_line(client):  #
     p = nova_packs.pack("calc")
     assert (p.menu, p.label, p.greeting) == ("calc", "부동산 계산기", "계산기 이름과 값을 말하면 대신 계산해요")
     assert p.own_tools == nova_packs.CALC_TOOLS == profile.CALC_TOOLS == calc_mcp.TOOLS  # 서버 글 = 엔진 도구 이름
-    assert p.tools == nova_packs.CALC_TOOLS + nova_packs.TF_TOOLS  # tf 창구는 모든 팩에(LEADER-1176)
+    assert p.tools == nova_packs.CALC_TOOLS + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS  # tf 창구·파일 보내기는 모든 팩에(LEADER-1176·1304)
     assert nova_packs.pack("calc:loan") is p
     for need in ("만원", "100000", "한 번에", "기본값으로 둔 것", "출처: [부동산계산기.com](https://eznm.me/realestate)",
                  '"route": "calc/result"', '"route": "calc/form"', "check_ui", "지어내지", "moonlet_tf", "owner_said"):
@@ -118,7 +118,7 @@ def test_calc_slug_context_has_last_values_and_result(client):  # noqa: F811
     e = engine(client)
     # 메뉴 전체 대화: 맥락 없이 팩 프롬프트만, 도구는 계산 셋 + tf 창구(LEADER-1176)
     h = _harness(client, owner, e, "calc", "c1")
-    assert h["prompt"] == nova_packs.CALC_PROMPT and h["tools"] == list(nova_packs.CALC_TOOLS + nova_packs.TF_TOOLS)
+    assert h["prompt"] == nova_packs.CALC_PROMPT and h["tools"] == list(nova_packs.CALC_TOOLS + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS)
     # 계산기에서 연 대화, 아직 넣은 값 없음: 지금 연 계산기만
     p = _harness(client, owner, e, "calc:acquisition", "c2")["prompt"]
     assert "## 지금 연 계산기\n- slug: acquisition · 이름: 취득세" in p

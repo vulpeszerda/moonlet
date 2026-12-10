@@ -3,6 +3,7 @@
 노바(Nova)는 Moonlet 메뉴마다 붙는 AI 도우미다. 소속(scope)은 `nova`, 대상(target)은 메뉴 키(예: `admin.cc` = 그리핀)다.
 - 팩 더하기 = 아래 `PACKS`에 한 줄. 버튼은 그 메뉴 화면이 직접 넣는다(앱 `NovaButton(menu)` — 공통 토글·설정 없음).
 - 모든 팩: tf 창구 `moonlet_tf` 다섯(LEADER-934·1176 — 그리핀 세션과 같은 도구·같은 확인 규칙, NovaPack.tools가 늘 붙인다).
+- 집주인 팩 모두: 파일 보내기 `moonlet_share` save_file(LEADER-1304 — 만든 HTML 보고서를 대화 📎 줄로, NovaPack.tools가 늘 붙인다. 가족 대화는 뺀다).
 - 그리핀 팩: 엔진 MCP `moonlet_nova`(ccengine/nova_mcp.py)의 읽기 도구. 파일 수정·명령 실행·세션 열기·보관·예약 등록은 없다.
 - 주식 팩(LEADER-1141): 엔진 MCP `moonlet_stock`의 읽기 도구(뉴스·공시 포함, LEADER-1175) + 주문 초안. 주문을 보내는 도구는 없다 — 확정은 앱 확인 화면 + 지문.
 - 에이전트(BACKENDS)·모델·노력은 대화에서 고른다(새 대화 에이전트 칩·입력창 모델 칩). MODEL은 Claude의 기본값일 뿐이다.
@@ -20,6 +21,9 @@ TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show", "inbox", "ans
 # 가족(집주인 아닌 사람) 대화의 tf 도구(집주인 결정 LEADER-1177, UX-353): 보내기와 이 대화에서 보낸 티켓 읽기만.
 # 답하기(answer)는 집주인 몫의 결정이고, inbox는 집주인 앞 결정 목록 전체, cancel도 집주인만 둔다
 GUEST_TF_TOOLS = tuple(f"mcp__moonlet_tf__{t}" for t in ("send", "show"))
+# 엔진 파일 보내기 도구(ccengine/share_mcp.TOOLS와 같다 — test_nova_share가 맞댄다, LEADER-1304): 노바가 만든 HTML 보고서 등을
+# 대화의 📎 줄로 보내 집주인이 [받기]로 연다. 집주인 노바 팩 모두에 붙고, 가족 대화는 뺀다(링크가 집주인만 열려서 — nova.resolve)
+SHARE_TOOLS = ("mcp__moonlet_share__save_file",)
 # 엔진 브리핑 구성 쓰기 도구(ccengine/news_mcp.TOOLS와 같다 — test_nova가 맞댄다). 엔진은 대상 정확히 `news`에만 허락한다
 NEWS_TOOLS = ("mcp__moonlet_news__update_config",)
 MODEL = "claude-sonnet-5"  # 노바 기본 모델(Leader 결정, LEADER-889) — 대화에서 고르지 않았을 때
@@ -38,12 +42,13 @@ class NovaPack:
     own_tools: tuple[str, ...]  # 이 팩만의 도구(엔진이 nova 소속에만 허락하는 이름)
     greeting: str  # 새 대화 빈 화면 안내 아래 줄
     tf_tools: tuple[str, ...] = TF_TOOLS  # 가족 대화면 GUEST_TF_TOOLS(nova.resolve가 바꾼다)
+    share_tools: tuple[str, ...] = SHARE_TOOLS  # 가족 대화면 ()(nova.resolve가 바꾼다)
 
     @property
     def tools(self) -> tuple[str, ...]:
         """보이고 허용하는 도구 = 팩 도구 + tf 창구(LEADER-1176 "모든 노바는 moonlet tf에 티켓 보낼 수 있어야" — 새 팩도 빠지지 않게
-        팩마다 적지 않고 여기서 늘 붙인다. 확인 규칙은 엔진이 tf 도구를 실은 턴에 붙이는 tf_rules.md 그대로)."""
-        return self.own_tools + self.tf_tools
+        팩마다 적지 않고 여기서 늘 붙인다. 확인 규칙은 엔진이 tf 도구를 실은 턴에 붙이는 tf_rules.md 그대로) + 파일 보내기(LEADER-1304)."""
+        return self.own_tools + self.tf_tools + self.share_tools
 
 
 # 팩 프롬프트에 넣는 tf 한 줄 — 쓰는 법·확인 규칙 전문은 엔진이 tf 도구를 실은 턴에 붙인다(ccengine/tf_rules.md)

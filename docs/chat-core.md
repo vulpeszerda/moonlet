@@ -153,7 +153,7 @@ flowchart LR
 | 칸 | 그리핀 | tf_module | nova |
 |---|---|---|---|
 | 맥락 층(공통 → 집주인 공통 → 프로필 → 사용자) | `common.md` → `<worker>/common.md` → `worker/context.md` → 사용자 `context.md` | `common.md` → `<worker>/common.md` → 하네스 프롬프트 | `common.md` → `<worker>/common.md` → 하네스 프롬프트(팩) + tf 도구를 실었으면 `tf_rules.md` |
-| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf`·`moonlet_ui` · 사용자 MCP·레포 `.mcp.json`도 | `moonlet_ui` | `moonlet_nova`·`moonlet_tf`·`moonlet_news`·`moonlet_calc`(각각 그 도구를 실었을 때만) · `moonlet_ui` |
+| `mcp` · `user_mcp` | `moonlet`·`moonlet_tf`·`moonlet_ui` · 사용자 MCP·레포 `.mcp.json`도 | `moonlet_ui` | `moonlet_nova`·`moonlet_tf`·`moonlet_news`·`moonlet_calc`·`moonlet_stock`·`moonlet_rp`·`moonlet_share`(각각 그 도구를 실었을 때만) · `moonlet_ui` |
 | `skills` | 엔진 그리핀 스킬 + 사용자 skills·plugins | 없음 | 없음 |
 | `tools` · `tool_limit` | `ask_choice`·tf 다섯·`check_ui` 미리 허락 · 한도 없음(승인 카드·훅) | 하네스 + `check_ui` · `Read`·`Glob`·`Grep` | 하네스 + `check_ui` · 읽기 셋 + 노바 읽기 도구 (+ `NOVA_TF_TARGETS` 대상만 tf 다섯, `NOVA_NEWS_TARGETS`(`news`)만 구성 쓰기 — `limit(scope, target)`) |
 
