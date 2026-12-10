@@ -110,6 +110,10 @@ private const val FILES_PREFIX = "api/files/"
  */
 private const val DEVICE_WAIT_MS = 40_000L
 
+/** 받아쓰기 응답(`POST /api/cc/transcribe`). */
+@kotlinx.serialization.Serializable
+internal data class Transcript(val text: String = "")
+
 internal val MoonletJson = Json {
     ignoreUnknownKeys = true
     explicitNulls = false
@@ -200,6 +204,16 @@ class MoonletApi(
         call(HttpMethod.Post, "api/cc/repos/${rid.encodeURLParameter()}/switch") { setBody(request) }
 
     internal suspend fun griffinStart(request: StartRequest): Started = call(HttpMethod.Post, "api/cc/sessions") { setBody(request) }
+
+    /**
+     * 입력창 받아쓰기(LEADER-1305): 녹음 WAV(16kHz 모노 16비트)를 올리면 서버(맥미니 whisper)가 한국어 글을 준다. 말이 없으면 "".
+     * 서버 재시작 뒤 첫 번째는 모델을 읽느라 20초 넘게 걸릴 수 있어 한도를 넉넉히 둔다.
+     */
+    suspend fun transcribe(wav: ByteArray): String =
+        call<Transcript>(HttpMethod.Post, "api/cc/transcribe", json = false) {
+            setBody(ByteArrayContent(wav, ContentType("audio", "wav")))
+            timeout { requestTimeoutMillis = 120_000; socketTimeoutMillis = 120_000 }
+        }.text
 
     // ---- 그리핀 레포 추가·빼기(DV-957) ----
     internal suspend fun griffinAddRepo(request: RepoRequest): AddedRepo = call(HttpMethod.Post, "api/cc/repos") { setBody(request) }

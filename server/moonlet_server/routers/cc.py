@@ -14,6 +14,8 @@
   POST /api/cc/sessions/{sid}/op/rename {title} → {toast, session(엔진이 다듬은 제목의 요약)}
   POST /api/cc/sessions/{sid}/op/archive {worktree: keep|remove} → 세션 보관 화면의 고른 것도 이 길
   POST /api/cc/repos {path, name} → {repo, toast} · DELETE /api/cc/repos/{id} → {}
+
+입력창 받아쓰기(LEADER-1305): POST /api/cc/transcribe (본문 audio/wav) → {text}
 """
 
 import mimetypes
@@ -28,7 +30,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import cc, cc_view, chat_plugins, chat_routes, nova, nova_guest, roleplay, tf_chat
+from .. import cc, cc_view, chat_plugins, chat_routes, dictation, nova, nova_guest, roleplay, tf_chat
 from ..deps import CurrentUser, SessionDep
 from ..models import User, UserStatus
 from ..ui import audience, delta
@@ -226,6 +228,25 @@ async def griffin_state(user: CurrentUser, session: SessionDep, request: Request
         return await run_in_threadpool(cc_view.state_data, ctx)
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
+
+
+@router.post("/transcribe")
+async def transcribe(user: CurrentUser, request: Request) -> dict:
+    """입력창 받아쓰기(LEADER-1305, dictation.py): 본문 = 녹음 WAV(16kHz 모노 16비트) → {text}. 그리핀 사용자(집주인)만.
+    소리는 메모리에서만 쓰고 버린다 — 저장·로그 없음."""
+    _owner(user)
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > dictation.MAX_BYTES:
+        raise HTTPException(413, "2분까지 받아써요")
+    data = await request.body()
+    request.state.usage = ("action", "chat/composer", "transcribe")
+    try:
+        text = await run_in_threadpool(dictation.transcribe, data)
+    except dictation.DictationError as e:
+        raise HTTPException(e.status, str(e)) from None
+    finally:
+        del data
+    return {"text": text}
 
 
 @router.get("/repos/{rid}/git")
