@@ -102,6 +102,13 @@ private val READ_ONLY_POSTS = setOf("api/ui/screen")
 /** 서버 재시작 중 Cloudflare Tunnel이 돌려주는 일시적 오류 — 읽기 요청만 잠깐 뒤 한 번 다시 보낸다(#499). */
 private val TRANSIENT_STATUSES = setOf(502, 503)
 private const val TRANSIENT_RETRY_DELAY_MS = 1_500L
+private const val FILES_PREFIX = "api/files/"
+/**
+ * 파일 대상 요청의 읽기·전체 한도. 서버는 기기 답을 fs_list·fs_preview 15초, fs_trash 30초, 나머지 10초까지 기다린다
+ * (`server/moonlet_server/rc.py` FS_TIMEOUTS). 엔진 기본 읽기 한도(OkHttp 10초)로는 10~15초에 온 답을 놓친다(#1013).
+ * 서버의 가장 긴 기다림보다 길게 둔다.
+ */
+private const val DEVICE_WAIT_MS = 40_000L
 
 internal val MoonletJson = Json {
     ignoreUnknownKeys = true
@@ -447,6 +454,14 @@ class MoonletApi(
 
     private fun isReadOnly(method: HttpMethod, path: String) = method == HttpMethod.Get || path in READ_ONLY_POSTS
 
+    /** 파일 대상 요청(`api/files/{target}/…`) — 서버가 기기에 rc로 묻고 답을 기다린다. 기기를 거치지 않는 targets·xfer는 뺀다. */
+    private fun asksDevice(path: String): Boolean {
+        if (!path.startsWith(FILES_PREFIX)) return false
+        // `api/files/targets`는 뒤에 '/'가 없어 빈 값이 된다
+        val target = path.removePrefix(FILES_PREFIX).substringBefore('/', missingDelimiterValue = "")
+        return target.isNotEmpty() && target != "xfer"
+    }
+
     private suspend fun request(
         base: String,
         method: HttpMethod,
@@ -458,7 +473,14 @@ class MoonletApi(
         this.method = method
         // 바이트 본문(파일 조각)은 본문이 자기 Content-Type을 갖는다
         if (json) contentType(ContentType.Application.Json)
-        if (route.isLan(base)) timeout { connectTimeoutMillis = ServerRoute.LAN_CONNECT_TIMEOUT_MS }
+        val asksDevice = asksDevice(path)
+        if (route.isLan(base) || asksDevice) timeout {
+            if (route.isLan(base)) connectTimeoutMillis = ServerRoute.LAN_CONNECT_TIMEOUT_MS
+            if (asksDevice) {
+                requestTimeoutMillis = DEVICE_WAIT_MS
+                socketTimeoutMillis = DEVICE_WAIT_MS
+            }
+        }
         token?.let { bearerAuth(it) }
         // 렌더러 번호는 모든 요청에 — SDUI·로그인·/me만이 아니라 대화 데이터(api/cc/…)도 이 번호로 경로 이름(chat/… 또는 admin.cc/…)을 고른다(LEADER-936)
         header(UI_VERSION_HEADER, UI_RENDERER_VERSION)
