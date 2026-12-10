@@ -37,10 +37,10 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from .. import claude_token
-from . import bang, cron, menus, profile, regen, worker, workspace
+from . import bang, cron, menus, profile, regen, share_mcp, worker, workspace
 from . import files as filestore
 from . import screen as screenlink
 from .backends import BACKENDS, Backend
@@ -131,7 +131,7 @@ def mcp_servers(names: tuple[str, ...] = profile.PROFILES[profile.GRIFFIN].mcp) 
     """엔진 MCP 서버(기본 = 그리핀 프로필의 둘: 승인·선택지 `moonlet`와 tf 창구 `moonlet_tf`). claude는 `--mcp-config` 파일로,
     grok·Codex·OpenCode는 각자 설정 꼴로 받는다(DV-618 — 모든 에이전트 세션이 같은 도구를 쓴다)."""
     mods = {"moonlet": "permission_mcp", "moonlet_tf": "tf_mcp", "moonlet_news": "news_mcp", "moonlet_calc": "calc_mcp",
-            "moonlet_stock": "stock_mcp", "moonlet_rp": "rp_mcp", "moonlet_ui": "ui_mcp"}
+            "moonlet_stock": "stock_mcp", "moonlet_rp": "rp_mcp", "moonlet_ui": "ui_mcp", "moonlet_share": "share_mcp"}
     return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mods[name]}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
             for name in names}
 
@@ -250,6 +250,7 @@ class Engine:
         self.stock_mcp_file = cfg.data_dir / "stock_mcp.json"  # moonlet_stock 서버(주식 읽기·초안, LEADER-1141) — 노바 주식 대상에만
         self.rp_mcp_file = cfg.data_dir / "rp_mcp.json"  # moonlet_rp 서버(롤플레이 설정, LEADER-1210) — 노바 롤플레이 대상에만
         self.ui_mcp_file = cfg.data_dir / "ui_mcp.json"  # moonlet_ui 서버(답 꾸미기 검사 check_ui, LEADER-1014) — 모든 소속
+        self.share_mcp_file = cfg.data_dir / "share_mcp.json"  # moonlet_share 서버(노바 파일 보내기, LEADER-1304) — 집주인 노바 대화에만
         self.tf = TfDesk(self)
         self.files = filestore.FileStore(cfg.data_dir)  # 올린·맡긴·보낸 파일 폴더(#574 4단계)
         self._spawned: collections.deque[float] = collections.deque()
@@ -274,7 +275,8 @@ class Engine:
                     {"type": "command", "command": f"PYTHONPATH={pp} {py} -m moonlet_server.ccengine.hook stop", "timeout": 10},
                 ]}]},
         }
-        servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER, "moonlet_news", "moonlet_calc", "moonlet_stock", "moonlet_rp", "moonlet_ui"))
+        servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER, "moonlet_news", "moonlet_calc", "moonlet_stock", "moonlet_rp", "moonlet_ui",
+                                       "moonlet_share"))
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
         for name in servers:
             self._mcp_file(name).write_text(json.dumps({"mcpServers": {name: servers[name]}}, ensure_ascii=False, indent=1))
@@ -1385,7 +1387,8 @@ class Engine:
         """엔진 MCP 서버 하나의 `--mcp-config` 파일(start()가 쓴다)."""
         return {"moonlet": self.mcp_file, "moonlet_tf": self.tf_mcp_file, NOVA_SERVER: self.nova_mcp_file,
                 "moonlet_news": self.news_mcp_file, "moonlet_calc": self.calc_mcp_file,
-                "moonlet_stock": self.stock_mcp_file, "moonlet_rp": self.rp_mcp_file, "moonlet_ui": self.ui_mcp_file}[server]
+                "moonlet_stock": self.stock_mcp_file, "moonlet_rp": self.rp_mcp_file, "moonlet_ui": self.ui_mcp_file,
+                "moonlet_share": self.share_mcp_file}[server]
 
     async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
         sid = turn.session_id
@@ -1794,6 +1797,35 @@ class Engine:
         shown = dest.name.split("-", 1)[1]
         self.emit(sid, turn.id, "file", {"name": shown, "path": str(dest)})
         return {"ok": True, "name": shown, "path": str(dest)}
+
+    async def share_file(self, sid: int, turn_id: int, op: str, args: dict) -> dict:
+        """노바 save_file(share_mcp, LEADER-1304): 글 내용을 그 대화 보낸 파일 폴더에 쓰고 `file` 줄을 낸다 — send_file과 같은 줄·같은 [받기].
+        노바 대화 · 이번 턴 하네스에 그 도구를 실음 · 가족 대화(sender) 아님일 때만. 거절·실패는 {ok: False, error}(노바가 그대로 전한다)."""
+        self._live_turn(sid, turn_id)
+        s = self._session(sid)
+        h = self.harnesses.get(sid) or {}
+        if s["scope"] != profile.NOVA or op not in share_mcp.OPS or f"mcp__{share_mcp.SERVER_NAME}__{op}" not in (h.get("tools") or []) \
+                or h.get("sender"):
+            return {"ok": False, "error": "이 대화는 파일을 보낼 수 없다"}
+        name, content = str(args.get("name") or "").strip(), args.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return {"ok": False, "error": "content에 파일 내용을 글로 넣어라"}
+        data = content.encode("utf-8")
+        if len(data) > share_mcp.CONTENT_MAX:
+            return {"ok": False, "error": f"파일이 {share_mcp.CONTENT_MAX // 1024 // 1024}MB를 넘는다. 줄여서 다시 보내라"}
+        name = PurePath(name or "report").name or "report"
+        if PurePath(name).suffix.lower() not in share_mcp.EXTS:
+            name += ".html"
+        dest = self.files.outbox_slot(sid, name)
+        try:
+            await asyncio.to_thread(dest.write_bytes, data)
+        except OSError as e:
+            dest.unlink(missing_ok=True)
+            return {"ok": False, "error": f"파일을 쓰지 못했다: {e}"}
+        shown = dest.name.split("-", 1)[1]
+        self.emit(sid, turn_id, "file", {"name": shown, "path": str(dest)})
+        return {"ok": True, "name": shown, "bytes": len(data),
+                "note": f"대화에 📎 {shown} 줄이 생겼다. 집주인에게 그 줄의 [받기]를 누르면 열린다고 알려라(링크 주소는 쓰지 마라)."}
 
     def hook_call(self, sid: int, turn_id: int | None, op: str, data: dict) -> None:
         """영향이 큰 훅 호출(새 세션·예약·알림·다른 세션 읽기)의 기록(#820): 엔진 로그 한 줄 + 그 세션의 `hook_call` 이벤트.

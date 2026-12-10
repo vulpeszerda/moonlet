@@ -288,6 +288,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   서버가 레포 git config `ikran.nova = rp`인 레포의 열린 그리핀 세션 화면 데이터에만 `nova: "rp:<번호>"`를 싣고(`cc_view.nova_of`), 앱은 그 값이 있을 때만 [⋮] 왼쪽에 `NovaButton`을 그린다.
   엔진 MCP `moonlet_rp`(`ccengine/rp_mcp.py` → 훅 `/v1/hook/rp` `rpdesk.py`): read_play · write_file · use_scene — 그 세션 레포 `plays/<번호>/`의 play.md·scenes/·prompts/만.
   쓰기는 owner_said(그 노바 대화의 집주인 말 원문)가 있어야 돌고, 고친 파일만 커밋한다. 상황극 대화에는 아무것도 넣지 않는다(다음 턴 `rp turn`이 싣는다).
+- **파일 보내기**(LEADER-1304): 집주인 노바 팩 모두(`NovaPack.share_tools`, 가족 대화는 뺌)에 엔진 MCP `moonlet_share`의 save_file(name, content).
+  `ccengine/share_mcp.py` → 훅 `/v1/hook/share` `Engine.share_file`이 글 내용(HTML·SVG·MD·CSV·JSON·TXT, 2MB까지)을 그 대화 outbox에 쓰고 `file` 줄(📎 [받기])을 낸다 —
+  그리핀 moonlet-files와 같은 줄. [받기]는 그릴 때마다 집주인 앞으로 새로 서명한 `/api/cc/file` 링크라 대화를 나중에 열어도 되고, HTML은 inline·sandbox로 열린다.
 - **집주인 공통 층**(LEADER-949): 노바는 격리라 `~/.claude/CLAUDE.md`를 안 읽는다. 그래서 집주인 지침(말투 등)은 레포 밖 `<worker>/common.md`
   (운영 `~/srv/moonlet/data/cc/worker/common.md`)에 두고, 엔진이 패키지 `common.md` 바로 뒤에 그리핀·노바·tf 모듈 대화 모든 백엔드에 붙인다(`profile.context`).
   없거나 비면 건너뛰고, 매 턴 새로 읽는다. 내용은 레포에 커밋하지 않는다 — 층 순서·위치는 `docs/chat-core.md` "에이전트 프로필".

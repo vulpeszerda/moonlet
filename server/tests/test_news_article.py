@@ -293,7 +293,7 @@ def test_article_nova_pack_carries_the_article_and_is_owner_and_person_only(env)
     [(_, _, text, files, extra)] = [c for c in e.calls if c[0] == "create_session"]
     assert (extra["scope"], extra["target"], text) == ("nova", target, "한국 금리엔 어떤 영향?")
     h = extra["harness"]
-    assert list(h["tools"]) == list(nova_packs.TF_TOOLS)  # tf 창구만(LEADER-1176) — 기사는 프롬프트로
+    assert list(h["tools"]) == list(nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS)  # tf 창구·파일 보내기만(LEADER-1176·1304) — 기사는 프롬프트로
     assert "브리핑 메뉴" in h["prompt"] and ISSUES[0][1] in h["prompt"] and f"원제: {ISSUES[0][2]}" in h["prompt"]
     assert "본문 본문" in h["prompt"] and ISSUES[0][4] in h["prompt"]
     # 다른 사람 대상 · 꼴이 틀린 대상 · 없는 기사는 거절

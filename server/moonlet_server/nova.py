@@ -42,7 +42,7 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         found = nova_packs.parse_article(target)
         p = replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{_article_context(ctx, found[0])}")
         if not ctx.user.is_owner:
-            p = replace(p, tf_tools=nova_packs.GUEST_TF_TOOLS, prompt=f"{p.prompt}\n\n{nova_packs.GUEST_PROMPT}")
+            p = replace(p, tf_tools=nova_packs.GUEST_TF_TOOLS, share_tools=(), prompt=f"{p.prompt}\n\n{nova_packs.GUEST_PROMPT}")
         return p
     if p.menu == nova_packs.NEWS:
         ui._owner_only(ctx)

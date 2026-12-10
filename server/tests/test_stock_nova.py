@@ -36,12 +36,13 @@ from moonlet_server.ui.screens import stock_nova
 SERVER = Path(nova_packs.__file__).parent
 # 팩 안내 → 지문 줄 → tf 줄(UX-352)
 GREETING = "장 상황·뉴스를 묻거나 주문 초안을 맡겨요\n주문은 앱 화면에서 지문으로 확인해야 나가요\ntf에 보내거나 답하기 전엔 먼저 물어봐요"
-# 다른 팩의 도구 — 주식 도구가 섞이지 않는다. tf 창구는 모든 팩에 붙는다(LEADER-1176)
+# 다른 팩의 도구 — 주식 도구가 섞이지 않는다. tf 창구·파일 보내기는 모든 팩에 붙는다(LEADER-1176·1304)
+_ALL = nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS
 BEFORE = {
-    "admin.cc": nova_packs.NOVA_READ_TOOLS + nova_packs.TF_TOOLS,
-    "news": ("mcp__moonlet_news__update_config", *nova_packs.TF_TOOLS),
-    "news.article": nova_packs.TF_TOOLS,
-    "calc": ("mcp__moonlet_calc__list_calcs", "mcp__moonlet_calc__describe_calc", "mcp__moonlet_calc__calculate", *nova_packs.TF_TOOLS),
+    "admin.cc": nova_packs.NOVA_READ_TOOLS + _ALL,
+    "news": ("mcp__moonlet_news__update_config", *_ALL),
+    "news.article": _ALL,
+    "calc": ("mcp__moonlet_calc__list_calcs", "mcp__moonlet_calc__describe_calc", "mcp__moonlet_calc__calculate", *_ALL),
 }
 SECRETS = (ACCOUNT_NO, ID, SECRET, "FAKE-token", "accountSeq", "accountNo", '"account"', '"client"')
 
@@ -87,7 +88,7 @@ def test_stock_pack_names_engine_tools_and_greeting():
     assert nova_packs.STOCK_TOOLS == profile.STOCK_TOOLS == stock_mcp.TOOLS  # 서버 글 = 엔진 도구 이름
     assert nova_packs.WEB_TOOLS == profile.WEB_TOOLS == ("WebSearch", "WebFetch")  # 웹 리서치(LEADER-1284)
     assert p.own_tools == nova_packs.STOCK_TOOLS + nova_packs.WEB_TOOLS
-    assert p.tools == nova_packs.STOCK_TOOLS + nova_packs.WEB_TOOLS + nova_packs.TF_TOOLS  # tf 창구가 늘 붙는다(LEADER-1175·1176)
+    assert p.tools == nova_packs.STOCK_TOOLS + nova_packs.WEB_TOOLS + _ALL  # tf 창구가 늘 붙는다(LEADER-1175·1176)
     assert nova_packs.pack("stock:000001") is p
     assert nova_packs.greeting(p) == GREETING
     for need in ("초안만", "지문", "주문했어요", "check_ui", '"route": "stock/confirm"', "지어내지", "1억원",
@@ -169,7 +170,7 @@ def test_new_chat_and_context_per_message(client, auth, svc, book, desk, me):  #
         assert r.status_code == 400 and "노바가 없는 메뉴예요" in r.text, bad
     desk.draft(me, "buy", "000001", 2, price="78000", made_on="nova")
     h = _harness(client, auth, e, "stock", "s1")
-    assert h["tools"] == list(nova_packs.STOCK_TOOLS + nova_packs.WEB_TOOLS + nova_packs.TF_TOOLS)
+    assert h["tools"] == list(nova_packs.STOCK_TOOLS + nova_packs.WEB_TOOLS + _ALL)
     p = h["prompt"]
     assert p.startswith(nova_packs.STOCK_PROMPT)
     ctx = json.loads(p.split("## 지금 장(market_status와 같다)\n")[1].split("\n")[0])
@@ -381,8 +382,9 @@ def test_engine_allows_stock_tools_only_for_stock_targets(cfg, tmp_path):  # noq
         assert not [t for t in profile.of(scope).limit(scope, target) if "stock" in t], (scope, target)
     # 다른 노바 대상의 한도는 전과 같다
     n = profile.of("nova")
-    assert n.limit("nova", "calc:loan") == profile.READ_TOOLS + nova_mcp.TOOLS + profile.TF_TOOLS + profile.CALC_TOOLS
-    assert n.limit("nova", "stock") == profile.READ_TOOLS + nova_mcp.TOOLS + profile.TF_TOOLS + profile.STOCK_TOOLS + profile.WEB_TOOLS
+    nt = profile.TF_TOOLS + profile.SHARE_TOOLS
+    assert n.limit("nova", "calc:loan") == profile.READ_TOOLS + nova_mcp.TOOLS + nt + profile.CALC_TOOLS
+    assert n.limit("nova", "stock") == profile.READ_TOOLS + nova_mcp.TOOLS + nt + profile.STOCK_TOOLS + profile.WEB_TOOLS
     # 웹 도구는 주식 대상만(LEADER-1284) — 다른 노바·tf 모듈 대화는 못 싣는다
     for scope, target in (("nova", "admin.cc"), ("nova", "news"), ("nova", "news.article:1:u1"), ("nova", "calc"), ("nova", "rp"),
                           ("nova", "rp:3"), ("tf_module", "stock")):
@@ -396,7 +398,7 @@ def test_engine_allows_stock_tools_only_for_stock_targets(cfg, tmp_path):  # noq
     p = n.with_harness(e._check_harness(_h(home, profile.STOCK_TOOLS), "nova", "stock:000001"), {})
     assert p.servers() == ("moonlet_stock", "moonlet_ui") and p.env == profile.MCP_ENV
     p = n.with_harness(e._check_harness(_h(home, nova_packs.pack("stock").tools), "nova", "stock:000001"), {})
-    assert p.servers() == ("moonlet_tf", "moonlet_stock", "moonlet_ui") and "tf에 일 맡기기" in p.prompt
+    assert p.servers() == ("moonlet_tf", "moonlet_stock", "moonlet_share", "moonlet_ui") and "tf에 일 맡기기" in p.prompt
     assert e.engine_servers(("moonlet_stock",))["moonlet_stock"]["args"] == ["-m", "moonlet_server.ccengine.stock_mcp"]
     # claude 노바 턴: 웹 둘이 내장 도구(--tools)와 허락 목록에 실린다. 셸·쓰기는 여전히 없다(LEADER-1284)
     h = e._check_harness(_h(home, nova_packs.pack("stock").tools), "nova", "stock:NVDA")
