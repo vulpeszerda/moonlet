@@ -123,6 +123,31 @@ class MoonletApiTest {
         }
     }
 
+    /**
+     * PC 폴더 목록처럼 서버가 기기 답을 15초까지 기다리는 요청은, 10초를 넘겨 온 답도 받는다(#1013 — 운영 12-09 10.5초 답을 앱이 10초에 놓침).
+     * 엔진 기본 읽기 한도(OkHttp 10초)를 쓰면 이 시험은 '서버에 연결할 수 없습니다'로 실패한다.
+     */
+    @Test
+    fun deviceFileListWaitsPastTenSeconds() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = java.util.concurrent.Executors.newCachedThreadPool()
+            createContext("/") { ex ->
+                Thread.sleep(11_000)
+                val body = """{"target":"pc-1","path":"C:\\Users","entries":[]}""".encodeToByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
+            start()
+        }
+        try {
+            val list = MoonletApi("http://127.0.0.1:${server.address.port}", tokenProvider = { null }).fileList("pc-1", "C:\\Users")
+            assertEquals("C:\\Users", list.path)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     /** 진짜 연결 실패는 그대로 ApiException(0)이다 — 이용 기록의 'network' 오류는 계속 남는다. */
     @Test
     fun connectionFailureIsStillNetworkError() = runBlocking {
