@@ -5,7 +5,7 @@ import json
 import logging
 import sqlite3
 import threading
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -570,6 +570,18 @@ def test_calendar_and_fx_are_kept_briefly(svc, toss, me):
     svc._memo.clear()
     svc.exchange_rate(me)
     assert len(toss.seen) == 5
+
+
+def test_day_ago_fx_is_kept_per_hour(svc, toss, me):
+    """issue #1020: 하루 전 환율은 분 단위 키라 1분마다 토스를 다시 불렀다 — 정시로 내려 같은 시간 안에는 한 번만 부른다."""
+    svc.register(me, ID, SECRET)
+    toss.seen.clear()
+    base = datetime(2026, 12, 10, 3, 0, tzinfo=UTC)
+    for minute in (1, 17, 42, 59):
+        svc.exchange_rate(me, base + timedelta(minutes=minute, seconds=13))
+    svc.exchange_rate(me, base + timedelta(hours=1, minutes=2))  # 다음 시간은 따로
+    got = [dict(r.url.params).get("dateTime") for r in toss.seen if r.url.path.endswith("/exchange-rate")]
+    assert got == ["2026-12-10T03:00:00Z", "2026-12-10T04:00:00Z"]
 
 
 def test_bad_query_input_never_leaves(svc, toss, me):
