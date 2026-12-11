@@ -423,10 +423,11 @@ class StockService:
 
     def exchange_rate(self, user_id: int, at: datetime | None = None, fresh: bool = False) -> dict[str, Any]:
         """1달러의 원화 참고 환율 {rate, midRate(매매기준율), rateChangeType…}(1분마다 바뀜, 실제 거래 환율과 다를 수 있음).
-        at을 주면 그때의 환율(분 단위로 맞춰 든다 — 홈의 원/달러 등락이 하루 전 값을 쓴다).
+        at을 주면 그때의 환율(정시로 내려 한 시간 든다 — 홈의 원/달러 등락이 하루 전 값을 쓴다).
+        분 단위로 맞추면 1분마다 새 키라 지금 환율과 함께 매분 토스를 두 번 불러 429가 났다(issue #1020).
         지금 환율은 FX_SECONDS 동안 든다(issue #949). 주문 검사는 fresh로 늘 새로 본다."""
         params = {"baseCurrency": "USD", "quoteCurrency": "KRW",
-                  "dateTime": at.astimezone(UTC).replace(second=0, microsecond=0).isoformat().replace("+00:00", "Z") if at else None}
+                  "dateTime": at.astimezone(UTC).replace(minute=0, second=0, microsecond=0).isoformat().replace("+00:00", "Z") if at else None}
         if at is None and fresh:
             return as_dict(self._get(user_id, "/api/v1/exchange-rate", params))
         if at is None:
