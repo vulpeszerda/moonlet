@@ -30,6 +30,11 @@ interface ExplorerMenu {
 class DesktopViewer(val explorerMenu: ExplorerMenu? = null) {
     /** 뷰어가 앱 창을 전체화면으로 해 달라고 하나. 데스크톱 창이 이것을 보고 창 모양을 바꾼다. */
     var fullscreen by mutableStateOf(false)
+    /**
+     * 앱 창이 지금 전체화면인가(데스크톱 창이 채운다). OS 버튼(맥 초록 버튼·Ctrl+Cmd+F)으로 들어가고 나가도 바뀐다.
+     * 열린 뷰어는 이것이 바뀌면 [fullscreen]을 맞춘다(DV-12256 — 안 맞추면 메뉴·Esc·F11이 어긋났다).
+     */
+    var windowFullscreen by mutableStateOf(false)
     /** 탐색기 우클릭·실행 인자로 연 책. '서재'가 받아 열고 null로 비운다. */
     val openBook = MutableStateFlow<LocalBook?>(null)
 }

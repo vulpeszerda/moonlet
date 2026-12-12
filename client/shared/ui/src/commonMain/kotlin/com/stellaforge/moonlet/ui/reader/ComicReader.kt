@@ -98,6 +98,7 @@ import com.stellaforge.moonlet.ui.theme.ReaderColors
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.decodeToImageBitmap
@@ -212,6 +213,11 @@ internal fun ComicReader(
     }
     // 전체화면은 뷰어가 닫히면 풀어 원래 창으로(A6)
     if (desktop != null) DisposableEffect(desktop) { onDispose { desktop.fullscreen = false } }
+    // 뷰어가 열린 동안 OS 버튼으로 창 전체화면을 켜고 끄면 그대로 따른다(DV-12256). 열 때의 창 상태는 따르지 않는다 —
+    // 뷰어 밖에서 켠 전체화면을 뷰어 닫기가 풀어 버리지 않게.
+    if (desktop != null) LaunchedEffect(desktop) {
+        snapshotFlow { desktop.windowFullscreen }.drop(1).collect { desktop.fullscreen = it }
+    }
 
     val focus = remember { FocusRequester() }
     var refocus by remember { mutableStateOf(0) }
