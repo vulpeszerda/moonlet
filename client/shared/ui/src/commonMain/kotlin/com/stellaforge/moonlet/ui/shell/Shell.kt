@@ -413,6 +413,14 @@ internal fun Shell(core: MoonletCore, me: Me) {
         menuStacks.toRoot(it)
         selectedKey = it
     }
+    // 데스크톱 탐색기 우클릭 "Moonlet으로 보기"(UX-410 B4): '서재' 홈으로 간다 — 책은 서재 화면이 받아 연다
+    val desktop = com.stellaforge.moonlet.ui.reader.LocalDesktopViewer.current
+    if (desktop != null) LaunchedEffect(desktop) {
+        desktop.openBook.collect { book ->
+            val library = com.stellaforge.moonlet.ui.files.LIBRARY_MENU
+            if (book != null && selectedMenu(me, library) != null) tap(library)
+        }
+    }
 
     // 업데이트 뒤 첫 실행 때 바뀐 점 팝업(LEADER-1159, 안 A LEADER-1160) — 받은 업데이트. 받을 업데이트 띠(UpdateBanner)는 그대로 둔다.
     // 무엇으로 닫든 이 버전은 본 것으로 기록한다. [업데이트 기록 보기]는 홈 탭 위에 업데이트 기록을 쌓는다(알림과 같은 길).

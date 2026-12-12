@@ -32,16 +32,35 @@ import com.stellaforge.moonlet.core.chat.FileChatStore
 import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import com.stellaforge.moonlet.ui.MoonletApp
 import com.stellaforge.moonlet.ui.news.DesktopWeb
+import com.stellaforge.moonlet.ui.reader.DesktopViewer
+import com.stellaforge.moonlet.ui.reader.LocalBook
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
 import javax.swing.JOptionPane
 
-fun main() {
+fun main(args: Array<String>) {
+    // 탐색기 우클릭 "Moonlet으로 보기"가 넘긴 zip·cbz(UX-410 B4). 그 밖의 인자는 지금처럼 무시한다
+    val book = bookArg(args)
+    val portFile = File(appDataDir(), "instance.port")
     // 한 번에 하나만 켠다. 둘이 켜지면 같은 기기 ID로 웹소켓을 서로 밀어내며 1초마다 다시 붙었다(DV-480).
     if (!SingleInstance.acquire(File(appDataDir(), "instance.lock"))) {
+        // 책을 들고 왔으면 켜진 앱에 넘기고 끝낸다(켜진 창이 앞으로 와 서재에서 연다). 못 넘기면 지금처럼 안내
+        if (book != null && SingleInstance.send(portFile, book.path)) return
         JOptionPane.showMessageDialog(null, "Moonlet이 이미 켜져 있어요. 작업 표시줄에서 Moonlet 창을 열어 주세요.", "Moonlet",
             JOptionPane.INFORMATION_MESSAGE)
         return
     }
+    val explorer = WindowsExplorerMenu.forThisApp()
+    // 업데이트로 exe 경로가 바뀌었으면 우클릭 메뉴를 다시 쓴다(켜 둔 사람만, B2)
+    if (explorer != null) Thread({ runCatching { explorer.refresh() } }, "moonlet-explorer-menu").apply { isDaemon = true }.start()
+    val desktop = DesktopViewer(explorer)
+    // 받을 때마다 하나씩 올려 창을 앞으로 부른다(책은 서재가 곧바로 비우니 그것만 보면 놓칠 수 있다)
+    val raise = MutableStateFlow(0)
+    val open = { f: File -> desktop.openBook.value = LocalBook(f.path, f.name, f.length()); raise.update { it + 1 } }
+    book?.let(open)
+    SingleInstance.listen(portFile) { p -> bookArg(arrayOf(p))?.let(open) }
     initCrashReporting(
         dsn = System.getProperty("moonlet.sentryDsn").orEmpty(),
         versionName = System.getProperty("moonlet.versionName").orEmpty(),
@@ -98,13 +117,32 @@ fun main() {
             state = windowState,
             icon = MoonletAppIcon,
         ) {
+            // 책을 받으면 켜진 창을 앞으로(최소화면 되돌리고, B4)
+            LaunchedEffect(Unit) {
+                raise.collect { if (it > 0) {
+                    windowState.isMinimized = false
+                    // Windows는 뒤에 있던 앱의 toFront를 작업 표시줄 깜빡임으로만 바꾸곤 해서, 잠깐 맨 위로 올렸다 내린다
+                    window.isAlwaysOnTop = true
+                    window.toFront()
+                    window.isAlwaysOnTop = false
+                    window.requestFocus()
+                } }
+            }
+            // 만화 뷰어 전체화면(A6): 들어갈 때 창 모양을 기억해 두고, 나오면(뷰어를 닫아도) 그 모양으로
+            var before by remember { mutableStateOf(WindowPlacement.Floating) }
+            LaunchedEffect(Unit) {
+                snapshotFlow { desktop.fullscreen }.collect { on ->
+                    if (on && windowState.placement != WindowPlacement.Fullscreen) { before = windowState.placement; windowState.placement = WindowPlacement.Fullscreen }
+                    else if (!on && windowState.placement == WindowPlacement.Fullscreen) windowState.placement = before
+                }
+            }
             val windowsTitleBar = remember { if (isWindows()) installWindowsTitleBar(window) else null }
             // 메뉴 막대는 OS 제목 표시줄을 못 없앨 때(JetBrains Runtime이 아님)만 둔다. 없앴으면 그 항목은 제목 줄 버튼으로 옮겼다(DV-658).
             if (remote != null && windowsTitleBar == null) RemoteControlMenu(remote)
             if (windowsTitleBar != null) {
                 var dark by remember { mutableStateOf(false) }
                 Box(Modifier.fillMaxSize()) {
-                    MoonletApp(core, extraInsets = WindowInsets(top = WindowsTitleBarHeight), onDarkThemeChanged = { dark = it })
+                    MoonletApp(core, extraInsets = WindowInsets(top = WindowsTitleBarHeight), onDarkThemeChanged = { dark = it }, desktop = desktop)
                     WindowsTitleBarArea(window, windowsTitleBar, dark, remote)
                 }
             } else if (isMac()) {
@@ -117,7 +155,7 @@ fun main() {
                 }
                 LaunchedEffect(Unit) { MacEditKeys.install() }
                 Box(Modifier.fillMaxSize()) {
-                    MoonletApp(core, extraInsets = WindowInsets(top = MacTitleBarHeight))
+                    MoonletApp(core, extraInsets = WindowInsets(top = MacTitleBarHeight), desktop = desktop)
                     // 그 줄도 Compose 화면이 덮어 마우스를 가져가므로 OS가 창을 끌지 못했다(DV-655). 그 줄을 끌 자리로 둔다 —
                     // 끌면 창이 옮겨지고, 두 번 누르면 macOS 제목 표시줄처럼 창을 키우거나(확대) 되돌린다. 신호등 버튼은 OS 것이라 이 위에 있다.
                     WindowDraggableArea(Modifier.fillMaxWidth().height(MacTitleBarHeight).onDoubleClick { windowState.toggleZoom() }) {
@@ -125,7 +163,7 @@ fun main() {
                     }
                 }
             } else {
-                MoonletApp(core)
+                MoonletApp(core, desktop = desktop)
             }
         }
         if (remote != null) RemoteControlIndicator(remote)

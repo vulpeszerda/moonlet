@@ -1,0 +1,397 @@
+package com.stellaforge.moonlet.ui.reader
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import com.russhwolf.settings.PropertiesSettings
+import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.common.LocalTopBar
+import com.stellaforge.moonlet.ui.common.TopBarState
+import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import org.jetbrains.skia.EncodedImageFormat
+import java.io.File
+import java.util.Properties
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * 데스크톱 만화 뷰어 반디뷰식 보기(집주인 지시 LEADER-1326, 화면 UX-410): 두 장 짝짓기 · 키 · Esc 단계 · 휴대폰 그대로 + 스냅샷.
+ */
+@OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+class ComicDesktopTest {
+    private val tall = { _: Int -> false }
+
+    // ---- 짝짓기(A2) ----
+
+    @Test
+    fun coverOnFirstPageAloneThenPairs() {
+        assertEquals(listOf(listOf(0), listOf(1, 2), listOf(3, 4), listOf(5)), pairPages(6, two = true, cover = true, wide = tall))
+    }
+
+    @Test
+    fun coverOffPairsFromFirstAndLastLeftoverIsAlone() {
+        assertEquals(listOf(listOf(0, 1), listOf(2, 3), listOf(4)), pairPages(5, two = true, cover = false, wide = tall))
+    }
+
+    @Test
+    fun wideImageIsAloneAndPairingRestartsAfterIt() {
+        // 3쪽(번호 2)이 가로 그림: 1쪽 표지, 2쪽은 짝이 가로라 혼자, 3쪽 혼자, 그 뒤 4·5쪽부터 다시 짝(추정 동작)
+        val wide = { i: Int -> i == 2 }
+        assertEquals(listOf(listOf(0), listOf(1), listOf(2), listOf(3, 4), listOf(5)), pairPages(6, true, true, wide))
+    }
+
+    @Test
+    fun singleModeIsOnePageEach() {
+        assertEquals(listOf(listOf(0), listOf(1), listOf(2)), pairPages(3, two = false, cover = true, wide = tall))
+    }
+
+    @Test
+    fun anchorShiftsPairsByOnePage() {
+        // Shift+PageDown: [1,2]를 보다가 한 장만 → 2부터 다시 짝([2,3]), 앞의 1은 혼자
+        val s = pairPages(6, true, true, tall, anchor = 2)
+        assertEquals(listOf(listOf(0), listOf(1), listOf(2, 3), listOf(4, 5)), s)
+        assertEquals(2, spreadOf(s, 3))
+        assertEquals(s.size, spreadOf(s, 6)) // 마지막 장 뒤 = 끝 카드
+    }
+
+    @Test
+    fun unknownSizeCountsAsTallUntilLoaded() {
+        val sizes = mutableMapOf<Int, Boolean>()
+        val wide = { i: Int -> sizes[i] == true }
+        assertEquals(listOf(listOf(0), listOf(1, 2), listOf(3, 4)), pairPages(5, true, true, wide))
+        sizes[1] = true // 받아 보니 가로
+        assertEquals(listOf(listOf(0), listOf(1), listOf(2, 3), listOf(4)), pairPages(5, true, true, wide))
+    }
+
+    @Test
+    fun spreadLabels() {
+        assertEquals("12–13 / 180", spreadLabel(listOf(11, 12), 180))
+        assertEquals("1 / 180", spreadLabel(listOf(0), 180))
+    }
+
+    // ---- 키(A4) ----
+
+    @Test
+    fun keyTableMatchesBandiView() {
+        fun k(key: Key, shift: Boolean = false, ctrl: Boolean = false, alt: Boolean = false) = comicKey(key, shift, ctrl, alt)
+        assertEquals(ComicKey.RIGHT, k(Key.DirectionRight))
+        assertEquals(ComicKey.LEFT, k(Key.DirectionLeft))
+        assertEquals(ComicKey.NEXT, k(Key.PageDown))
+        assertEquals(ComicKey.NEXT, k(Key.Spacebar))
+        assertEquals(ComicKey.PREV, k(Key.PageUp))
+        assertEquals(ComicKey.PREV, k(Key.Backspace))
+        assertEquals(ComicKey.NEXT_ONE, k(Key.PageDown, shift = true))
+        assertEquals(ComicKey.PREV_ONE, k(Key.PageUp, shift = true))
+        assertEquals(ComicKey.NEXT_TEN, k(Key.PageDown, ctrl = true))
+        assertEquals(ComicKey.PREV_TEN, k(Key.PageUp, ctrl = true))
+        assertEquals(ComicKey.FIRST, k(Key.MoveHome))
+        assertEquals(ComicKey.LAST, k(Key.MoveEnd))
+        assertEquals(ComicKey.NEXT_BUNDLE, k(Key.RightBracket))
+        assertEquals(ComicKey.PREV_BUNDLE, k(Key.LeftBracket))
+        assertEquals(ComicKey.SINGLE_SCREEN, k(Key.One))
+        assertEquals(ComicKey.SINGLE_SCREEN, k(Key.Nine))
+        assertEquals(ComicKey.SINGLE_WIDTH, k(Key.Eight))
+        assertEquals(ComicKey.SINGLE_ORIGINAL, k(Key.Zero))
+        assertEquals(ComicKey.SINGLE_ORIGINAL, k(Key.Eight, shift = true)) // *
+        assertEquals(ComicKey.SINGLE_ORIGINAL, k(Key.NumPadMultiply))
+        assertEquals(ComicKey.TWO_LTR, k(Key.Seven))
+        assertEquals(ComicKey.TWO_RTL, k(Key.Six))
+        assertEquals(ComicKey.FLIP_DIR, k(Key.Two))
+        assertEquals(ComicKey.VERTICAL, k(Key.Five))
+        assertEquals(ComicKey.TOGGLE_COVER, k(Key.S, shift = true))
+        assertEquals(ComicKey.ZOOM_IN, k(Key.Equals, shift = true)) // +
+        assertEquals(ComicKey.ZOOM_IN, k(Key.NumPadAdd))
+        assertEquals(ComicKey.ZOOM_OUT, k(Key.Minus))
+        assertEquals(ComicKey.ZOOM_RESET, k(Key.Zero, alt = true))
+        assertEquals(ComicKey.FULLSCREEN, k(Key.F11))
+        assertEquals(ComicKey.FULLSCREEN, k(Key.Enter, alt = true))
+        assertEquals(ComicKey.ESC, k(Key.Escape))
+        // 뺀 것: 회전 Alt+방향키 · 확대 고정 Ctrl+K · Z · 그냥 S
+        assertNull(k(Key.DirectionLeft, alt = true))
+        assertNull(k(Key.K, ctrl = true))
+        assertNull(k(Key.Z))
+        assertNull(k(Key.S))
+    }
+
+    private val n = 8
+    private val pages = ComicPages((1..n).map { "$it.jpg" }) { error("시험은 미리 그린 장만") }
+    private fun cache(wide: Set<Int> = emptySet()) = PageCache(pages, (0 until n).associateWith { if (it in wide) page(it, 1200, 900) else page(it) })
+    private fun prefs(two: Boolean = true, cover: Boolean = true) = ComicPrefs(PropertiesSettings(Properties())).also { it.twoPage(two); it.cover(cover) }
+    private val rec = ReadingRecord("local", "이 PC", "C:\\만화\\원피스 01권.cbz", 48_000_000, "원피스 01권.cbz", KIND_COMIC, "\\", pos = 0, total = n)
+
+    @Test
+    fun keysTurnSpreadsInTwoPageRtl() {
+        val desktop = DesktopViewer()
+        var saved: ReadingRecord? = null
+        var nextOpened = 0
+        var prevOpened = 0
+        val p = prefs()
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                ComicReader("원피스 01권.cbz", pages, rec.copy(rtl = true), p, next = "원피스 02권.cbz", onNext = { nextOpened++ }, onRecord = { saved = it },
+                    onInfo = {}, onClose = {}, cache = remember { cache() }, onPrev = { prevOpened++ })
+            }
+        }
+        try {
+            frames(scene)
+            key(scene, Key.Spacebar); settle(scene)
+            assertEquals(1, saved?.pos, "표지 다음 짝 [2,3]의 앞 장")
+            // 오→왼: ← = 다음
+            key(scene, Key.DirectionLeft); settle(scene)
+            assertEquals(3, saved?.pos)
+            key(scene, Key.DirectionRight); settle(scene)
+            assertEquals(1, saved?.pos)
+            key(scene, Key.PageDown, shift = true); settle(scene)
+            assertEquals(2, saved?.pos, "한 장만 넘김")
+            key(scene, Key.PageDown); settle(scene)
+            assertEquals(4, saved?.pos, "밀린 짝 [2,3] 다음 [4,5]")
+            key(scene, Key.MoveHome); settle(scene)
+            assertEquals(0, saved?.pos)
+            key(scene, Key.PageDown, ctrl = true); settle(scene)
+            assertTrue(saved!!.pos in 6..7, "10장 다음 → 마지막 짝 ${saved?.pos}")
+            key(scene, Key.MoveEnd); settle(scene)
+            assertEquals(6, saved?.pos, "마지막 짝 [6,7]의 앞 장")
+            key(scene, Key.RightBracket); frames(scene)
+            key(scene, Key.LeftBracket); frames(scene)
+            assertEquals(1, nextOpened)
+            assertEquals(1, prevOpened)
+            key(scene, Key.Seven); frames(scene)
+            assertFalse(saved!!.rtl, "7 = 두 장 왼→오")
+            key(scene, Key.Two); frames(scene)
+            assertTrue(saved!!.rtl, "2 = 방향 바꾸기")
+            key(scene, Key.One); frames(scene)
+            assertFalse(p.twoPage)
+            assertEquals(ComicPrefs.FIT_SCREEN, p.fit)
+            key(scene, Key.Eight); frames(scene)
+            assertEquals(ComicPrefs.FIT_WIDTH, p.fit)
+            key(scene, Key.Zero); frames(scene)
+            assertEquals(ComicPrefs.FIT_ORIGINAL, p.fit)
+            key(scene, Key.Six); frames(scene)
+            assertTrue(p.twoPage)
+            key(scene, Key.S, shift = true); frames(scene)
+            assertFalse(p.cover)
+            key(scene, Key.Five); frames(scene)
+            assertTrue(p.vertical)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun escClosesSheetThenFullscreenThenViewer() {
+        val desktop = DesktopViewer()
+        var closed = 0
+        var show by mutableStateOf(true)
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                if (show) ComicReader("원피스 01권.cbz", pages, rec, prefs(), null, {}, {}, {}, onClose = { closed++; show = false }, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene)
+            key(scene, Key.F11); frames(scene)
+            assertTrue(desktop.fullscreen)
+            key(scene, Key.Escape); frames(scene)
+            assertFalse(desktop.fullscreen, "전체화면만 나감")
+            assertEquals(0, closed)
+            key(scene, Key.Escape); frames(scene)
+            assertEquals(1, closed)
+            // 뷰어가 닫힌 뒤에는 아무 키도 가로채지 않는다(닫기·전체화면이 다시 안 불림)
+            key(scene, Key.Escape); key(scene, Key.F11); frames(scene)
+            assertEquals(1, closed)
+            assertFalse(desktop.fullscreen)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun closingViewerInFullscreenRestoresWindow() {
+        val desktop = DesktopViewer()
+        var show by mutableStateOf(true)
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                if (show) ComicReader("원피스 01권.cbz", pages, rec, prefs(), null, {}, {}, {}, {}, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene)
+            key(scene, Key.F11); frames(scene)
+            assertTrue(desktop.fullscreen)
+            show = false; frames(scene)
+            assertFalse(desktop.fullscreen)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun atEndSettings() {
+        for ((mode, expectNext, expectPos) in listOf(Triple(ComicPrefs.AT_END_STOP, 0, 7), Triple(ComicPrefs.AT_END_FIRST, 0, 0), Triple(ComicPrefs.AT_END_NEXT, 1, 7))) {
+            val desktop = DesktopViewer()
+            var saved: ReadingRecord? = null
+            var nextOpened = 0
+            val p = prefs(two = false).also { it.atEnd(mode) }
+            val scene = scene(1600, 881) {
+                CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                    ComicReader("원피스 01권.cbz", pages, rec.copy(pos = 7), p, "원피스 02권.cbz", { nextOpened++ }, { saved = it }, {}, {}, cache = remember { cache() })
+                }
+            }
+            try {
+                frames(scene)
+                key(scene, Key.PageDown); settle(scene)
+                assertEquals(expectNext, nextOpened, mode)
+                assertEquals(expectPos, saved?.pos ?: 7, mode)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun wheelTurnsPages() {
+        val desktop = DesktopViewer()
+        var saved: ReadingRecord? = null
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                ComicReader("원피스 01권.cbz", pages, rec, prefs(), null, {}, { saved = it }, {}, {}, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene)
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(800f, 440f), scrollDelta = Offset(0f, 1f), timeMillis = clock / 1_000_000)
+            settle(scene)
+            assertEquals(1, saved?.pos)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun phoneIgnoresDesktopPrefsAndKeys() {
+        // 휴대폰(LocalDesktopViewer 없음): 두 장 설정이 켜져 있어도 한 장씩, 키를 안 받는다
+        var saved: ReadingRecord? = null
+        var closed = 0
+        val scene = scene(360, 780) {
+            ComicReader("원피스 01권.cbz", pages, rec, prefs(two = true), null, {}, { saved = it }, {}, { closed++ }, cache = remember { cache() })
+        }
+        try {
+            frames(scene)
+            key(scene, Key.Spacebar); key(scene, Key.Escape); settle(scene)
+            assertEquals(0, saved?.pos ?: 0)
+            assertEquals(0, closed)
+            // 한 번 누르기는 두 번 누르기 대기(300ms)가 지난 뒤에 불린다 — 실제 시간과 프레임을 함께 넉넉히 흘린다
+            tap(scene, Offset(330f, 400f))
+            repeat(3) { Thread.sleep(200); frames(scene, 20) }
+            settle(scene)
+            assertEquals(1, saved?.pos, "한 장씩 넘어간다")
+        } finally {
+            scene.close()
+        }
+    }
+
+    // ---- 스냅샷(MOONLET_UI_SNAPSHOT_DIR이 있을 때만) ----
+
+    @Test
+    fun drawDesktopComic() {
+        val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
+        val out = File(dir, "png").apply { mkdirs() }
+        fun shot(name: String, w: Int, h: Int, desktop: DesktopViewer?, wide: Set<Int> = emptySet(), pos: Int = 0, rtl: Boolean = true, gap: Int = 0,
+                 sheet: Boolean = false, keys: Boolean = false, bars: Boolean = false, two: Boolean = true) {
+            val p = prefs(two).also { it.gap(gap) }
+            val content: @Composable () -> Unit = {
+                CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                    ComicReader("원피스 01권.cbz", pages, rec.copy(pos = pos, rtl = rtl), p, "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache(wide) },
+                        initialSheet = sheet, initialKeys = keys, initialBars = bars)
+                }
+            }
+            File(out, "$name.png").writeBytes(png(scene(w, h, content)))
+        }
+        val win = DesktopViewer(object : ExplorerMenu { override fun isOn() = false; override fun set(on: Boolean) = true })
+        val mac = DesktopViewer()
+        shot("reader-comic-two-rtl-cover.desktop", 1600, 881, mac)
+        shot("reader-comic-two-rtl-second.desktop", 1600, 881, mac, pos = 1)
+        shot("reader-comic-two-wide-alone.desktop", 1600, 881, mac, wide = setOf(3), pos = 3)
+        shot("reader-comic-two-gap-wide.desktop", 1600, 881, mac, pos = 1, gap = 2)
+        shot("reader-comic-two-bars.desktop", 1600, 881, mac, pos = 1, bars = true)
+        shot("reader-comic-view-windows.desktop", 1600, 881, win, sheet = true)
+        shot("reader-comic-view-mac.desktop", 1600, 881, mac, sheet = true)
+        shot("reader-comic-view-windows-small.desktop", 1280, 720, win, sheet = true)
+        shot("reader-comic-keys.desktop", 1600, 881, mac, keys = true)
+        // 휴대폰 보기 설정 시트는 지금 그대로(세 줄)
+        shot("reader-comic-view-unchanged.phone", 360, 780, null, sheet = true, two = false)
+    }
+
+    private fun page(i: Int, w: Int = 600, h: Int = 900): ImageBitmap {
+        val bmp = ImageBitmap(w, h)
+        val canvas = Canvas(bmp)
+        canvas.drawRect(Rect(0f, 0f, w.toFloat(), h.toFloat()), Paint().apply { color = Color.White })
+        canvas.drawRect(Rect(40f, 40f, w - 40f, h / 2f), Paint().apply { color = Color(0xFF3B6EA5 + i * 0x101010) })
+        canvas.drawRect(Rect(40f, h / 2f + 20f, w / 2f, h - 40f), Paint().apply { color = Color(0xFF444444) })
+        // 쪽 번호만큼 작은 막대(어느 장이 왼쪽인지 그림으로 보이게)
+        repeat(i + 1) { k -> canvas.drawRect(Rect(w - 60f - k * 24f, h - 80f, w - 44f - k * 24f, h - 40f), Paint().apply { color = Color(0xFFD9534F) }) }
+        return bmp
+    }
+
+    private fun scene(w: Int, h: Int, content: @Composable () -> Unit): ImageComposeScene =
+        ImageComposeScene(w, h, Density(1f)) {
+            MoonletTheme(ThemeMode.LIGHT, 1f) {
+                Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
+                    val bar = remember { TopBarState() }
+                    CompositionLocalProvider(LocalTopBar provides bar) { Box(Modifier.fillMaxSize()) { content() } }
+                }
+            }
+        }
+
+    private var clock = 0L
+
+    private fun frames(scene: ImageComposeScene, n: Int = 4) = repeat(n) { clock += 16_000_000L; scene.render(clock) }
+
+    private fun settle(scene: ImageComposeScene) { frames(scene, 40); Thread.sleep(100); frames(scene, 10) }
+
+    private fun key(scene: ImageComposeScene, key: Key, shift: Boolean = false, ctrl: Boolean = false) {
+        for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) scene.sendKeyEvent(KeyEvent(key, type, isShiftPressed = shift, isCtrlPressed = ctrl))
+        frames(scene, 1)
+    }
+
+    private fun tap(scene: ImageComposeScene, at: Offset) {
+        val t = clock / 1_000_000
+        scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = t)
+        scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t + 5)
+        frames(scene, 1)
+        scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = t + 40)
+        frames(scene, 1)
+    }
+
+    private fun png(scene: ImageComposeScene): ByteArray = try {
+        frames(scene, 3)
+        Thread.sleep(200)
+        frames(scene, 3)
+        scene.render(clock + 1_000_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes
+    } finally {
+        scene.close()
+    }
+}

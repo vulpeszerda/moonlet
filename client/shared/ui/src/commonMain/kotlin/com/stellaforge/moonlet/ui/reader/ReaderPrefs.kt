@@ -47,11 +47,39 @@ internal class TextPrefs(private val settings: Settings = Settings()) {
     }
 }
 
-/** 만화 뷰어 보기 설정(UX-304 5절). 넘기는 방향은 묶음마다라 기록([ReadingRecord.rtl])에 둔다. */
+/**
+ * 만화 뷰어 보기 설정(UX-304 5절, 데스크톱 반디뷰식 UX-410 A1). 넘기는 방향은 묶음마다라 기록([ReadingRecord.rtl])에 둔다.
+ * 두 장·표지·간격·높이/원본 맞춤·묶음 끝 설정은 데스크톱만 쓴다 — 휴대폰은 읽혀도 무시한다(늘 한 장·화면/폭 맞춤·물어보기).
+ */
 internal class ComicPrefs(private val settings: Settings = Settings()) {
     var vertical by mutableStateOf(settings.getBoolean("moonlet.comic.vertical", false)); private set
-    var fitWidth by mutableStateOf(settings.getBoolean("moonlet.comic.fitwidth", false)); private set
+    /** screen·width·height·original. 옛 `fitwidth` 켬은 width로 옮긴다. */
+    var fit by mutableStateOf(settings.getStringOrNull("moonlet.comic.fit") ?: if (settings.getBoolean("moonlet.comic.fitwidth", false)) FIT_WIDTH else FIT_SCREEN); private set
+    var twoPage by mutableStateOf(settings.getBoolean("moonlet.comic.twopage", false)); private set
+    var cover by mutableStateOf(settings.getBoolean("moonlet.comic.cover", true)); private set
+    /** 두 장 사이 간격: 0 없음 · 1 좁게 · 2 넓게. */
+    var gap by mutableStateOf(settings.getInt("moonlet.comic.gap", 0)); private set
+    var atEnd by mutableStateOf(settings.getString("moonlet.comic.atend", AT_END_ASK)); private set
+
+    /** 휴대폰이 보는 맞춤: 폭이 아니면 화면. */
+    val fitWidth: Boolean get() = fit == FIT_WIDTH
 
     fun vertical(on: Boolean) { vertical = on; settings.putBoolean("moonlet.comic.vertical", on) }
-    fun fitWidth(on: Boolean) { fitWidth = on; settings.putBoolean("moonlet.comic.fitwidth", on) }
+    fun fitWidth(on: Boolean) = fit(if (on) FIT_WIDTH else FIT_SCREEN)
+    fun fit(v: String) { fit = v; settings.putString("moonlet.comic.fit", v) }
+    fun twoPage(on: Boolean) { twoPage = on; settings.putBoolean("moonlet.comic.twopage", on) }
+    fun cover(on: Boolean) { cover = on; settings.putBoolean("moonlet.comic.cover", on) }
+    fun gap(v: Int) { gap = v.coerceIn(0, 2); settings.putInt("moonlet.comic.gap", gap) }
+    fun atEnd(v: String) { atEnd = v; settings.putString("moonlet.comic.atend", v) }
+
+    companion object {
+        const val FIT_SCREEN = "screen"
+        const val FIT_WIDTH = "width"
+        const val FIT_HEIGHT = "height"
+        const val FIT_ORIGINAL = "original"
+        const val AT_END_STOP = "stop"
+        const val AT_END_ASK = "ask"
+        const val AT_END_FIRST = "first"
+        const val AT_END_NEXT = "next"
+    }
 }
