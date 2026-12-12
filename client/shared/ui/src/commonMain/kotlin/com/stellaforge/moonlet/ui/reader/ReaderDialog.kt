@@ -22,6 +22,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -52,7 +59,7 @@ internal val COMIC_PREFS by lazy { ComicPrefs() }
 /** 불러온 책. */
 private sealed interface Opened {
     class TextBook(val bytes: ByteArray, val auto: String) : Opened
-    class Comic(val pages: ComicPages, val start: Int, val next: ReadRequest?) : Opened
+    class Comic(val pages: ComicPages, val start: Int, val next: ReadRequest?, val prev: ReadRequest? = null) : Opened
 }
 
 /** 64MB 넘는 txt는 열지 않는다(한 번에 글로 풀어 메모리에 든다). */
@@ -70,7 +77,9 @@ internal fun ReaderDialog(
     onNova: ((String) -> Unit)? = null,
 ) {
     com.stellaforge.moonlet.ui.common.CoversWeb()
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // 데스크톱 만화는 Esc를 뷰어가 단계로 받는다(시트 → 전체화면 → 닫기, UX-410 A4). 휴대폰 뒤로·텍스트 뷰어는 그대로
+    val comicKeys = LocalDesktopViewer.current != null && req.kind == KIND_COMIC
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !comicKeys)) {
         ReaderSession(req, shelf, onInfo, onOpen, onClose, log, keepRecord, onNova)
     }
 }
@@ -126,9 +135,9 @@ internal fun ReaderSession(
                     val src = shelf.open(req.source, req.path, req.size, onWait)
                     val pages = zipComic(src)
                     if (pages.names.isEmpty()) throw ApiException(0, "이 묶음에는 볼 그림이 없어요")
-                    val next = runCatching { shelf.list(req.source, parentOf(req.path, req.sep)) }.getOrNull()?.let { nextBundle(it, req.name) }
-                        ?.let { ReadRequest(req.source, req.sourceName, it.path, it.name, it.size, req.sep, KIND_COMIC) }
-                    Opened.Comic(pages, record.pos, next)
+                    val siblings = runCatching { shelf.list(req.source, parentOf(req.path, req.sep)) }.getOrNull()
+                    val asRequest = { e: com.stellaforge.moonlet.core.files.FileEntry -> ReadRequest(req.source, req.sourceName, e.path, e.name, e.size, req.sep, KIND_COMIC) }
+                    Opened.Comic(pages, record.pos, siblings?.let { nextBundle(it, req.name) }?.let(asRequest), siblings?.let { prevBundle(it, req.name) }?.let(asRequest))
                 }
             }
         } catch (e: CancellationException) {
@@ -148,7 +157,7 @@ internal fun ReaderSession(
                 onInfo = { onInfo(req) }, onClose = onClose, onNova = nova)
         }
         is Opened.Comic -> ComicReader(displayName(req.name), o.pages, record.copy(pos = o.start), COMIC_PREFS, next = o.next?.name?.let(::displayName),
-            onNext = { o.next?.let(onOpen) }, onRecord = ::keep, onClose = onClose, onNova = nova,
+            onNext = { o.next?.let(onOpen) }, onPrev = o.prev?.let { p -> { onOpen(p) } }, onRecord = ::keep, onClose = onClose, onNova = nova,
             onInfo = { i -> onInfo(if (req.folder) req.copy(path = com.stellaforge.moonlet.ui.files.child(req.path, o.pages.names[i], req.sep), folder = false) else req) },
             onCover = { bmp -> if (keepRecord && log.cover(req.key) == null) encodePng(bmp, 144)?.let { log.putCover(req.key, it.png) } })
         null -> Loading(displayName(req.name), wait, error, onRetry = { tries++ }, onClose = onClose)
@@ -158,7 +167,14 @@ internal fun ReaderSession(
 @Composable
 private fun Loading(name: String, wait: Float?, error: String?, onRetry: () -> Unit, onClose: () -> Unit) {
     val c = MoonletTheme.colors
-    Box(Modifier.fillMaxSize().background(c.bg).testTag("reader-loading")) {
+    // 데스크톱: 만화 Dialog가 Esc로 닫히지 않게 해 두었으니(뷰어가 단계로 받는다) 불러오는 동안은 여기서 Esc = 닫기
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val desktop = LocalDesktopViewer.current != null
+    if (desktop) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val esc = if (!desktop) Modifier else Modifier.focusRequester(focus).focusable().onKeyEvent { e ->
+        (e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) onClose() }
+    }
+    Box(Modifier.fillMaxSize().background(c.bg).then(esc).testTag("reader-loading")) {
         IconButton(onClick = onClose, modifier = Modifier.padding(Space.XS).testTag("reader-back")) { Icon(MoonletIcons.Back, contentDescription = "닫기", tint = c.text) }
         Column(Modifier.align(Alignment.Center).widthIn(max = 360.dp).padding(Inset.PAGE), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Space.MD)) {

@@ -58,6 +58,9 @@ import com.stellaforge.moonlet.ui.reader.ReadingLog
 import com.stellaforge.moonlet.ui.reader.ReadingRecord
 import com.stellaforge.moonlet.ui.reader.ReadRequest
 import com.stellaforge.moonlet.ui.reader.dropOpen
+import com.stellaforge.moonlet.ui.reader.DropItem
+import com.stellaforge.moonlet.ui.reader.DropPlan
+import com.stellaforge.moonlet.ui.reader.KIND_COMIC
 import com.stellaforge.moonlet.ui.reader.planDrop
 import com.stellaforge.moonlet.ui.reader.readerKind
 import com.stellaforge.moonlet.ui.reader.readingKey
@@ -181,6 +184,17 @@ private class LibraryScreen(private val host: NativeHost) : NativeScreen {
             val plan = planDrop(items)
             if (plan == null) ui.launch { snackbar.showSnackbar(DROP_UNSUPPORTED, withDismissAction = true) }
             else dropped = dropOpen(plan, items, local = host.core.files.localOs != null, sep = sep)
+        }
+        // 탐색기 우클릭 "Moonlet으로 보기"·실행 인자로 받은 zip·cbz(UX-410 B4): 끌어다 놓기와 같이 "이 PC" 책으로 연다. 열린 뷰어는 새 책으로 바뀐다
+        val desktop = com.stellaforge.moonlet.ui.reader.LocalDesktopViewer.current
+        if (desktop != null) LaunchedEffect(desktop) {
+            desktop.openBook.collect { book ->
+                if (book == null) return@collect
+                desktop.openBook.value = null
+                val item = DropItem(book.name, book.path, book.size, isDir = false)
+                reading = null
+                dropped = dropOpen(DropPlan.One(item, KIND_COMIC), listOf(item), local = host.core.files.localOs != null, sep = sep)
+            }
         }
         Box(Modifier.fillMaxSize().then(drop?.modifier ?: Modifier)) {
             ScreenScaffold(

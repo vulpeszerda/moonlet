@@ -155,6 +155,11 @@ internal fun nextBundle(entries: List<FileEntry>, name: String): FileEntry? =
     entries.filter { !it.isDir && !it.hidden && isBundle(it.name) }.sortedWith(compareBy(NaturalOrder) { it.name })
         .firstOrNull { NaturalOrder.compare(it.name, name) > 0 }
 
+/** 같은 폴더에서 이름 순 앞 묶음(데스크톱 `[` 키, UX-410 A4). 없으면 null. */
+internal fun prevBundle(entries: List<FileEntry>, name: String): FileEntry? =
+    entries.filter { !it.isDir && !it.hidden && isBundle(it.name) }.sortedWith(compareBy(NaturalOrder) { it.name })
+        .lastOrNull { NaturalOrder.compare(it.name, name) < 0 }
+
 /** 경로의 부모 폴더. */
 internal fun parentOf(path: String, sep: String): String {
     val trimmed = path.trimEnd(sep.first())

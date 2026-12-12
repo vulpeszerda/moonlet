@@ -32,6 +32,8 @@ import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.common.keyboardInsets
 import com.stellaforge.moonlet.ui.login.LoginScreen
+import com.stellaforge.moonlet.ui.reader.DesktopViewer
+import com.stellaforge.moonlet.ui.reader.LocalDesktopViewer
 import com.stellaforge.moonlet.ui.sdui.DictationScope
 import com.stellaforge.moonlet.ui.shell.Shell
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
@@ -43,7 +45,16 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
  * [extraInsets]는 OS가 알려 주지 않는, 내용이 피할 자리(macOS 투명 제목 표시줄의 신호등 줄, DV-481).
  */
 @Composable
-fun MoonletApp(core: MoonletCore, extraInsets: WindowInsets = WindowInsets(0, 0, 0, 0), onDarkThemeChanged: (Boolean) -> Unit = {}) {
+fun MoonletApp(
+    core: MoonletCore,
+    extraInsets: WindowInsets = WindowInsets(0, 0, 0, 0),
+    /** 데스크톱 앱만 — 만화 뷰어 반디뷰식 보기·전체화면·탐색기로 연 책(UX-410). 끝 람다(onDarkThemeChanged)를 가로채지 않게 그 앞에 둔다. */
+    desktop: DesktopViewer? = null,
+    onDarkThemeChanged: (Boolean) -> Unit = {},
+) = CompositionLocalProvider(LocalDesktopViewer provides desktop) { App(core, extraInsets, onDarkThemeChanged) }
+
+@Composable
+private fun App(core: MoonletCore, extraInsets: WindowInsets, onDarkThemeChanged: (Boolean) -> Unit) {
     // 세션 복원은 MoonletCore가 생성 시점에 스스로 시작한다(화면 없이 푸시로 깨어난 경우도 포함).
     val state by core.session.state.collectAsState()
     // 서버 정의 화면의 이미지 로더. 네트워크 가져오기는 플랫폼마다 자동 등록에 기대지 않고 명시한다.
