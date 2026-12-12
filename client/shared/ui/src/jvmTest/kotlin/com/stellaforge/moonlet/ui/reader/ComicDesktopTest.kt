@@ -248,6 +248,57 @@ class ComicDesktopTest {
         }
     }
 
+    /** DV-12256: OS 버튼(맥 초록 버튼·Ctrl+Cmd+F)으로 창 전체화면을 켜고 끄면 뷰어도 따라, Esc·F11이 첫 번에 듣는다. */
+    @Test
+    fun osFullscreenButtonSyncsViewer() {
+        val desktop = DesktopViewer()
+        var closed = 0
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                ComicReader("원피스 01권.cbz", pages, rec, prefs(), null, {}, {}, {}, onClose = { closed++ }, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene)
+            // F11로 들어간 뒤 창이 따라 전체화면 → OS 버튼으로 나감
+            key(scene, Key.F11); desktop.windowFullscreen = true; frames(scene)
+            assertTrue(desktop.fullscreen)
+            desktop.windowFullscreen = false; frames(scene)
+            assertFalse(desktop.fullscreen, "OS 버튼으로 나가면 뷰어도 창 모드")
+            key(scene, Key.F11); frames(scene)
+            assertTrue(desktop.fullscreen, "F11 첫 번에 다시 전체화면")
+            desktop.windowFullscreen = true; frames(scene)
+            desktop.windowFullscreen = false; frames(scene)
+            key(scene, Key.Escape); frames(scene)
+            assertEquals(1, closed, "창 모드에서 Esc 첫 번에 뷰어 닫힘")
+            // OS 버튼으로 들어가면 뷰어도 전체화면 → Esc 첫 번은 전체화면만 나감
+            desktop.windowFullscreen = true; frames(scene)
+            assertTrue(desktop.fullscreen)
+            key(scene, Key.Escape); frames(scene)
+            assertFalse(desktop.fullscreen)
+            assertEquals(1, closed)
+        } finally {
+            scene.close()
+        }
+    }
+
+    /** 뷰어를 열 때 이미 전체화면이던 창은 뷰어 것으로 치지 않는다 — 뷰어를 닫아도 창 전체화면이 그대로 남게. */
+    @Test
+    fun windowFullscreenBeforeOpeningIsNotAdopted() {
+        val desktop = DesktopViewer().also { it.windowFullscreen = true }
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                ComicReader("원피스 01권.cbz", pages, rec, prefs(), null, {}, {}, {}, {}, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene)
+            assertFalse(desktop.fullscreen)
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun atEndSettings() {
         for ((mode, expectNext, expectPos) in listOf(Triple(ComicPrefs.AT_END_STOP, 0, 7), Triple(ComicPrefs.AT_END_FIRST, 0, 0), Triple(ComicPrefs.AT_END_NEXT, 1, 7))) {

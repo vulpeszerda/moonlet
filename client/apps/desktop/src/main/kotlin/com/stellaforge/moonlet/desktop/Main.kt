@@ -128,11 +128,18 @@ fun main(args: Array<String>) {
                     window.requestFocus()
                 } }
             }
-            // 만화 뷰어 전체화면(A6): 들어갈 때 창 모양을 기억해 두고, 나오면(뷰어를 닫아도) 그 모양으로
+            // 만화 뷰어 전체화면(A6): 전체화면 전 창 모양을 기억해 두고, 나오면(뷰어를 닫아도) 그 모양으로
             var before by remember { mutableStateOf(WindowPlacement.Floating) }
+            // 창 → 뷰어: OS 버튼(맥 초록 버튼·Ctrl+Cmd+F)으로 들어가고 나가도 뷰어가 알게(DV-12256)
+            LaunchedEffect(Unit) {
+                snapshotFlow { windowState.placement }.collect { p ->
+                    if (p != WindowPlacement.Fullscreen) before = p
+                    desktop.windowFullscreen = p == WindowPlacement.Fullscreen
+                }
+            }
             LaunchedEffect(Unit) {
                 snapshotFlow { desktop.fullscreen }.collect { on ->
-                    if (on && windowState.placement != WindowPlacement.Fullscreen) { before = windowState.placement; windowState.placement = WindowPlacement.Fullscreen }
+                    if (on && windowState.placement != WindowPlacement.Fullscreen) windowState.placement = WindowPlacement.Fullscreen
                     else if (!on && windowState.placement == WindowPlacement.Fullscreen) windowState.placement = before
                 }
             }
