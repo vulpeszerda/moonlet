@@ -61,7 +61,7 @@ def test_menu_after_stock_in_life_group_captain_only(client):
     menus = client.get("/api/me", headers=owner).json()["menus"]
     keys = [m["key"] for m in menus]
     item = next(m for m in menus if m["key"] == "cooking")
-    assert item["title"] == "요리" and item["group_title"] == "생활" and keys.index("cooking") == keys.index("stock") + 1
+    assert item["title"] == "요리" and item["group_title"] == "생활" and keys.index("cooking") == keys.index("people") + 1  # 주식·생일 다음
     assert item["icon"]  # restaurant — 렌더러가 그리는 경로째
     assert not item.get("pin")  # 하단 탭에 더하지 않는다
     client.post("/api/admin/members", json={"email": "crew@example.com", "role_key": "crew"}, headers=owner)
