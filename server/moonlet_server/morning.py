@@ -16,6 +16,7 @@ import logging
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -39,6 +40,7 @@ TITLE = "오늘 꼭 알 것"
 COLLECT_AT, SEND_AT, BUS_UNTIL = (8, 5), (8, 10), 9  # KST
 TICK = 60.0
 HOME_TIMEOUT, JOB_TIMEOUT = 3.0, 10.0  # 홈을 열 때는 짧게(홈이 늦지 않게), 아침 모으기는 넉넉히
+RETRY_WAIT = 2.0
 
 STATION, STATION_NAME, ROUTES = "24493", "송례초앞", ("343", "345", "3420")
 BUS_URL = "http://ws.bus.go.kr/api/rest/stationinfo/getStationByUid"
@@ -64,12 +66,34 @@ def datago_key() -> str | None:
         return None
 
 
+def why(e: Exception) -> str:
+    """로그에 남길 실패 까닭 — 종류와 HTTP 상태 코드만(URL·키는 남기지 않는다). 예 "HTTPError 503"."""
+    code = getattr(e, "code", None)
+    return f"{type(e).__name__} {code}" if isinstance(code, int) else type(e).__name__
+
+
+def _retryable(e: Exception) -> bool:
+    code = getattr(e, "code", None)
+    return isinstance(e, urllib.error.HTTPError) and (code >= 500 or code == 429) or \
+        not isinstance(e, urllib.error.HTTPError) and isinstance(e, (urllib.error.URLError, TimeoutError))
+
+
 def _get(url: str, key: str, params: dict, timeout: float) -> str:
+    """아침 모으기(넉넉한 시간)는 서버 쪽 일시 오류(5xx·429·연결)에 2초 뒤 한 번 더 부른다(운영 첫날 밤 HTTPError, DV-13622).
+    홈을 열 때(짧은 시간)는 다시 부르지 않는다 — 홈이 늦지 않게."""
     q = "serviceKey=" + urllib.parse.quote(key, safe="") + "".join(
         f"&{k}={urllib.parse.quote(str(v), safe='')}" for k, v in params.items())
     req = urllib.request.Request(f"{url}?{q}", headers={"User-Agent": "MoonletServer/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read().decode("utf-8", "replace")
+        except Exception as e:
+            if attempt == 2 or timeout < JOB_TIMEOUT or not _retryable(e):
+                raise
+            log.info("출근 알림: %s → 한 번 더", why(e))
+            time.sleep(RETRY_WAIT)
+    raise AssertionError("닿지 않음")
 
 
 class ApiError(Exception):
@@ -179,7 +203,7 @@ def is_workday(day: date, key: str | None, timeout: float = HOME_TIMEOUT) -> boo
         return day.strftime("%Y%m%d") not in holidays(key, day.year, day.month, timeout)
     except Exception as e:  # 시간 초과·형식까지
         _holiday_failed[month] = time.monotonic()
-        log.warning("출근 알림: 공휴일을 못 읽음 %s", type(e).__name__)
+        log.warning("출근 알림: 공휴일을 못 읽음 %s", why(e))
         return True
 
 
@@ -196,7 +220,7 @@ def _keep(name: str, seconds: float, get: Callable[[], Any]) -> Any:
     try:
         value = get()
     except Exception as e:  # 시간 초과·키 거절까지 — 그 줄만 뺀다
-        log.warning("출근 알림: %s 못 받음 %s", name, type(e).__name__)
+        log.warning("출근 알림: %s 못 받음 %s", name, why(e))
         value = None
     with _kept_lock:
         _kept[name] = (time.monotonic(), value)
@@ -325,7 +349,7 @@ class MorningBrief:
             try:
                 got[name] = step()
             except Exception as e:
-                log.warning("출근 알림: %s 못 모음 %s", name, type(e).__name__)
+                log.warning("출근 알림: %s 못 모음 %s", name, why(e))
         return got
 
     def _weather(self, now: datetime, key: str | None) -> dict | None:
@@ -399,7 +423,7 @@ class MorningBrief:
             try:
                 bus = bus_text(bus_arrivals(key, JOB_TIMEOUT))
             except Exception as e:
-                log.warning("출근 알림: 버스 못 받음 %s", type(e).__name__)
+                log.warning("출근 알림: 버스 못 받음 %s", why(e))
         body = "\n".join(t for _, t in lines(record, now, bus, record.get("temp")))
         record["sent_at"] = datetime.now(UTC).isoformat(timespec="seconds")
         self.store.save(record)  # 보내기 전에 — 다시 켜져도 두 번 보내지 않는다
