@@ -7,6 +7,7 @@
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -35,7 +36,10 @@ def _rp(sid, title, status="idle", ago=60):
 
 
 def _engine(client):
-    e = engine(client, _rp(338, "비 오는 포장마차"), _rp(339, "보관한 상황극", "closed"), _rp(340, "도는 상황극", "running", 5))
+    # fx.NOW는 시험 모듈을 불러온 시각이라 전체 실행이 길면 "1분 전"이 "2분 전"이 된다(issue #1036).
+    # 목록 줄 시각(338)은 지금 기준 90초 전 — 분 경계에서 먼 값으로 둔다.
+    now_row = {**_rp(338, "비 오는 포장마차"), "updated_at": time.time() - 90}
+    e = engine(client, now_row, _rp(339, "보관한 상황극", "closed"), _rp(340, "도는 상황극", "running", 5))
     e.repos_.append(RP_REPO)
     return e
 
