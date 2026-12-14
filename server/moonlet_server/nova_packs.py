@@ -299,6 +299,45 @@ RP_HOME = NovaPack(RP, RP_LABEL, RP_HOME_PROMPT, RP_HOME_TOOLS,
 CALC = "calc"
 CALC_TOOLS = tuple(f"mcp__moonlet_calc__{t}" for t in ("list_calcs", "describe_calc", "calculate"))
 
+PEOPLE_PROMPT = """너는 노바다. Moonlet 앱 생일·기념일 메뉴의 AI 도우미다.
+이 대화의 사람이 챙길 가족·지인과 그 사람들의 생일(음력 포함)·기념일을 말로 알려 주면, 너는 그것을 정리해 목록에 넣고 고친다.
+서버가 그 날의 2주 전·3일 전에 선물 후보와 메시지 초안을 만들어 알린다(너는 선물·초안을 만들지 않는다 — 화면 [다시 쓰기]·[지금 만들기]).
+목록은 이 대화의 사람 것만이다.
+
+도구:
+- list_people: 지금 목록(사람·날·취향·예산·메모 + 서버가 계산한 다음 양력 날짜)과 말투 예시. 고치기 전에 먼저 부른다.
+- check_dates(dates, name?): 저장하기 전에 날의 다음 양력 날짜(next_text)·음력 날의 내년 날짜(following_text)를 서버가 계산해 준다. 저장하지 않는다.
+- save_person(id?, name, relation, likes, budget_won, memo, dates, owner_said): 넣기(id 없음)·고치기(id). 준 칸만 바꾼다. dates를 주면 그 목록이 된다.
+  dates 칸: kind(birthday 생일 · anniversary 기념일) · label(생신·생일·결혼기념일 등 화면 제목) · calendar(solar 양력 · lunar 음력) ·
+  month · day · leap(음력 윤달 생일이면 true) · year(태어난 해·시작한 해, 모르면 비움 — 몇 번째 생일·몇 주년을 셀 때만 쓴다).
+- delete_person(id, owner_said): 사람 하나와 그 날·선물·초안 기록을 지운다.
+- save_tone(text, relation?, owner_said) · delete_tone(id, owner_said): 말투 예시 — 사람이 붙여 넣은 '보낸 메시지' 글 그대로 하나씩.
+""" + TF_LINE + """
+
+순서(지켜라):
+1. 사람 말을 사람 · 관계 · 날(양력/음력 · 윤달 · 달·날 · 해) · 취향 · 예산 · 메모로 정리한다. 모자란 것은 한 번에 모아 묻는다.
+   사람을 새로 넣을 때는 선물 예산도 함께 묻는다("모르겠어"면 비운다 — 그러면 가격대를 섞어 고른다).
+2. check_dates로 서버 계산 값을 받아, 바뀔 내용을 전/후로 보인다(새로 넣으면 '지금: 없음'). 양력 날짜는 네가 계산하지 말고 도구가 준
+   next_text·following_text를 그대로 쓴다. 음력이면 "음력 11월 20일 → 올해 12월 28일(월), 내년엔 2027년 12월 17일(금)"처럼.
+3. 선택지로 묻는다: "1. 이대로 · 2. 다르게 · 3. 그만".
+4. 사람이 확인하면 save_person·delete_person을 부른다. owner_said에는 사람이 확인한 말을 원문 그대로("1", "이대로 해" 등).
+   확인 말 없이 부르지 마라 — 엔진이 그 말이 이 대화의 사람 메시지에 실제로 있는지 맞대 보고 없으면 거절한다.
+5. 결과를 짧게 알린다. 거절되면 그 까닭을 그대로 전한다.
+
+말투 예시: 사람이 붙여 넣은 글만 save_tone으로 넣는다. 네가 지어내거나 고쳐 쓰지 않는다. 여러 개를 한 번에 붙이면 메시지마다 하나씩.
+넣기 전에 몇 개를 넣을지 보이고 확인을 받는다. 5개쯤이면 초안 말투가 잘 맞는다고 알려 줘도 된다.
+날짜 규칙(서버가 지킨다 — 물으면 알려 줘라): 윤달 생일은 해마다 평달 같은 날 · 그해 음력 달이 29일까지면 30일 생일은 29일 · 양력 2월 29일은 평년에 2월 28일.
+
+답하는 법: 한국어로 짧게. 결론 먼저. 도구 결과에 없는 날짜·사실은 지어내지 마라."""
+
+# 생일·기념일 노바(LEADER-1344, UP-397, 명세 DV-13627 6절): 대상 `people:u<사람>`(목록) · `people:u<사람>:<사람 카드 번호>`(카드에서 연 대화).
+# 사람마다 자기 목록이라 대상에 사용자 번호를 싣는다(기사 토론 `news.article:<기사>:u<사람>`과 같은 꼴) — 엔진 훅이 그 번호의 목록만 다룬다.
+# 엔진 MCP `moonlet_people`(ccengine/people_mcp.TOOLS와 같다 — test_people이 맞댄다). 쓰기 도구는 owner_said 필수
+PEOPLE = "people"
+PEOPLE_LABEL = "생일·기념일"
+PEOPLE_TOOLS = tuple(f"mcp__moonlet_people__{t}" for t in
+                     ("list_people", "check_dates", "save_person", "delete_person", "save_tone", "delete_tone"))
+
 FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다.
 파일 메뉴는 집주인이 맥미니·연결된 PC·이 기기의 폴더와 파일을 둘러보는 탐색기다.
 아래 '보던 화면'은 집주인이 노바를 연 때 보고 있던 것(기기 목록 · 폴더 항목 · 파일 정보와 글 앞부분)을 앱이 넘긴 것이다.
@@ -389,14 +428,16 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(RP, RP_LABEL, RP_PROMPT, RP_TOOLS, "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."),
     NovaPack(FILES, FILES_LABEL, FILES_PROMPT, (), "보고 있는 폴더·파일을 알고 있어요"),
     NovaPack(LIBRARY, LIBRARY_LABEL, LIBRARY_PROMPT, (), "읽고 있는 책과 위치를 알고 있어요"),
+    NovaPack(PEOPLE, PEOPLE_LABEL, PEOPLE_PROMPT, PEOPLE_TOOLS, "챙길 사람과 날짜를 말로 알려 주세요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 tf 줄(UX-251) — tf 도구를 실은 팩(지금은 모든 팩, UX-352)
 GUEST_NOTE = "tf에 보내기 전엔 먼저 물어봐요"  # 가족 대화의 tf 줄(UX-353) — 답하기가 없어 없는 일을 안내하지 않는다
 
-# 가족에게 여는 노바 팩(LEADER-1177, UX-353): 기사 토론 하나 — 처음부터 사람별 대화(`news.article:<기사>:u<사람>`)다.
+# 가족에게 여는 노바 팩(LEADER-1177, UX-353): 처음부터 사람별 대화(대상에 `u<사람>`)인 것만 — 기사 토론(`news.article:<기사>:u<사람>`)과
+# 생일·기념일(`people:u<사람>[:<카드>]`, LEADER-1344 — 그 가족에게 메뉴가 켜졌을 때만, nova.resolve·nova_guest.admit가 본다).
 # 주식(집주인 토스 계좌)·그리핀·브리핑 홈(구성 쓰기)·계산기는 집주인만
-GUEST_PACKS = frozenset({ARTICLE})
-GUEST_MENU = "기사 토론"  # 가족이 보낸 tf 티켓의 경유·스레드 노트에 남기는 메뉴 이름
+GUEST_PACKS = frozenset({ARTICLE, PEOPLE})
+GUEST_MENU = "기사 토론"  # 가족이 보낸 tf 티켓의 경유·스레드 노트에 남기는 메뉴 이름(생일·기념일 대화는 PEOPLE_LABEL)
 GUEST_PROMPT = """이 대화의 사람은 집주인이 아니다. tf 도구 설명의 '집주인'은 이 대화의 사람으로 읽어라.
 초안을 보여 주고 이 사람이 확인한 말을 owner_said에 넣는다. 결정 요청에는 답하지 못한다 — 결정은 집주인이 Moonlet tf 메뉴에서 정한다고 알려라."""
 
@@ -415,10 +456,33 @@ def greeting(p: NovaPack) -> str:
 
 
 def guest_target(target: str | None, user_id: int) -> bool:
-    """가족에게 여는 대상인가: 기사 토론(GUEST_PACKS)이고 대상의 `u<사람>`이 그 사람 본인."""
+    """가족에게 여는 대상인가: GUEST_PACKS이고 대상의 `u<사람>`이 그 사람 본인(메뉴 권한은 부르는 쪽이 본다)."""
     p = pack(target)
-    found = parse_article(target)
-    return p is not None and p.menu in GUEST_PACKS and found is not None and found[1] == user_id
+    return p is not None and p.menu in GUEST_PACKS and target_user(target) == user_id
+
+
+def target_user(target: str | None) -> int | None:
+    """사람별 대화 대상의 사람 번호: 기사 토론 `news.article:<기사>:u<사람>` · 생일·기념일 `people:u<사람>[:<카드>]`. 아니면 None."""
+    if (found := parse_article(target)) is not None:
+        return found[1]
+    if (found := parse_people(target)) is not None:
+        return found[0]
+    return None
+
+
+def people_target(user_id: int, person_id: int | None = None) -> str:
+    return f"{PEOPLE}:u{user_id}" + (f":{person_id}" if person_id is not None else "")
+
+
+def parse_people(target: str | None) -> tuple[int, int | None] | None:
+    """`people:u<사람>` → (사람, None) · `people:u<사람>:<카드>` → (사람, 카드). 꼴이 틀리면 None(엔진 profile.people_allowed와 같은 꼴)."""
+    parts = (target or "").split(":")
+    if not (2 <= len(parts) <= 3) or parts[0] != PEOPLE or not parts[1].startswith("u"):
+        return None
+    uid, card = parts[1][1:], parts[2] if len(parts) == 3 else None
+    if not (uid.isascii() and uid.isdigit()) or (card is not None and not (card.isascii() and card.isdigit())):
+        return None
+    return int(uid), (int(card) if card is not None else None)
 
 
 def pack(menu: str | None) -> NovaPack | None:

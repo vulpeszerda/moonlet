@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import time
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -285,6 +286,12 @@ SNAPSHOTS = [
     ("stock-device", "stock/device", {}),
     ("stock-device-none", "stock/device", {}),
     ("stock-device-pc", "stock/device", {}),
+    # 생일·기념일(LEADER-1344, UX-424 안 A1~A3): 빈 목록 · 목록(다가오는 날 D-칩 · 사람 4명) · 카드(초안·선물 있음 = 알림을 누른 화면) ·
+    # 먼 날 카드(만들기 전). 오늘은 PEOPLE_TODAY로 고정(people_scene) — 음력 날 D가 날마다 바뀌지 않게
+    ("people-empty", "people", {}),
+    ("people", "people", {}),
+    ("people-item", "people/item", {"id": "{people-father}"}),
+    ("people-item-far", "people/item", {"id": "{people-minsu}"}),
     ("tf", "tf", {}),
     ("tf-node", "tf/node", {"node": "tftf:/"}),
     # 인스턴스 멈춤(UX-243, NODE_SCENES): 멈춘 카드 · 멈춘 tf 화면 · 다시 켜기 실패 · 켜는 중(밀린 tf 업데이트)
@@ -836,6 +843,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     owner_id = next(u["id"] for u in client.get("/api/admin/members", headers=owner).json() if u["email"] == OWNER)
     stock_ids, broker = fill_stock(client.app, owner_id)
     studio_ids |= stock_ids
+    studio_ids |= fill_people(client.app, owner_id)
 
     out = []
     for name, route, params in SNAPSHOTS:
@@ -851,6 +859,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 node_scene(bin_dir, NODE_SCENES.get(name)), \
                 news_ai_scene(client, NEWS_AI.get(name), news["failed"]), \
                 stock_scene(client.app, name, stock_ids), \
+                people_scene(route, name), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext():
             broker.held = STOCK_HELD.get(name, HOLDINGS)
@@ -899,6 +908,53 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                                                               "action": "cancel_waiting", "args": {"id": 2}, "form": {"msg": "쓰던 글"}})
     out.append(("admin-cc-queued-cancel", _Rendered(r)))
     return out
+
+
+PEOPLE_TODAY = date(2026, 12, 14)  # 월요일 — 아버지 생신(음력 11.20)이 D-14
+
+
+def fill_people(app, uid) -> dict[str, int]:
+    """생일·기념일 장면 데이터(UX-424 시안 A1~A3의 사람들). 아버지 생신은 선물·초안을 만든 뒤(가짜 AI 답 — 실제 AI를 부르지 않음)."""
+    from moonlet_server.people import gifts as people_gifts
+    from moonlet_server.people import store as people_store
+    people = [
+        ("아버지", "아버지", "등산·막걸리", 100000, [("birthday", "생신", "lunar", 11, 20, 1960)]),
+        ("아내", "배우자", "", None, [("anniversary", "결혼기념일", "solar", 1, 9, 2017), ("birthday", "생일", "solar", 4, 2, None)]),
+        ("민수", "친구", "커피", 30000, [("birthday", "생일", "solar", 2, 3, None)]),
+        ("어머니", "어머니", "꽃·정원", 100000, [("birthday", "생신", "lunar", 8, 15, 1963)]),
+    ]
+    ids = {}
+    with app.state.db.open() as s:
+        for name, rel, likes, budget, rows in people:
+            out = people_store.save_person(s, uid, {
+                "name": name, "relation": rel, "likes": likes, "budget_won": budget, "owner_said": "1",
+                "dates": [dict(zip(("kind", "label", "calendar", "month", "day", "year"), r)) for r in rows]}, PEOPLE_TODAY)
+            ids[name] = out["person"]["dates"][0]["id"]
+        for t in ("아빠 생신 축하드려요! 건강하게 오래오래 산에 같이 다녀요 🙂", "엄마 오늘 고마웠어요~ 조심히 들어가세요",
+                  "민수야 생일 축하한다 ㅋㅋ 조만간 커피 한잔하자", "여보 오늘 저녁 내가 할게! 일찍 와", "아버지 주말에 등산 가실 때 연락 주세요"):
+            people_store.save_tone(s, uid, {"text": t, "owner_said": "1"})
+        o = people_store.occ_of_date(s, uid, ids["아버지"], PEOPLE_TODAY)
+
+        def ask(system, prompt):
+            return {"gifts": [{"kind": "등산용 경량 패딩 조끼", "price_range": "7~10만원", "why": "주말 등산(취향)"},
+                              {"kind": "전통주 선물 세트", "price_range": "5~8만원", "why": "막걸리를 즐기심(취향)"},
+                              {"kind": "등산 스틱 한 쌍", "price_range": "4~7만원", "why": "산행 무릎 부담 줄이기(취향)"}],
+                    "draft": "아빠, 생신 축하드려요! 올해도 건강하게 산에 같이 다녀요. 주말에 막걸리 한잔하러 갈게요 🙂"}
+        people_gifts.make(s, uid, o, ask)
+    return {"{people-father}": str(ids["아버지"]), "{people-minsu}": str(ids["민수"])}
+
+
+@contextlib.contextmanager
+def people_scene(route: str, name: str):
+    """생일·기념일 장면: 오늘을 PEOPLE_TODAY로, people-empty는 빈 목록으로."""
+    if route.split("/")[0] != "people":
+        yield
+        return
+    from moonlet_server.people import store as people_store
+    from moonlet_server.ui.screens import people as people_screen
+    with mock.patch.object(people_screen, "_today", lambda: PEOPLE_TODAY), \
+            (mock.patch.object(people_store, "people", lambda s, uid: []) if name == "people-empty" else contextlib.nullcontext()):
+        yield
 
 
 CALC_EXAMPLES = {  # 부동산계산기.com 문서 예시 요청(DV-1666)을 화면 폼 값으로(금액은 만원)

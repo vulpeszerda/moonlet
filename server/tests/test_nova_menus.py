@@ -30,11 +30,16 @@ def test_every_nova_button_menu_is_registered_in_app():
     """서버 화면 파일(메뉴 키 = 파일 이름) 중 노바 버튼을 다는 것 = 앱이 노바 대화 앱 화면을 등록한 메뉴."""
     with_button = {f.stem for f in (SERVER / "moonlet_server/ui/screens").glob("*.py")
                    if re.search(r'navigate\("chat/new", scope=', f.read_text())}
-    assert with_button == {"news", "calc", "stock"}
+    assert with_button == {"news", "calc", "stock"} | SDUI_ONLY
     src = CLIENT_SCREEN.read_text()
     (menus,) = re.findall(r"NOVA_BUTTON_MENUS = setOf\(([^)]*)\)", src)
     keys = {re.search(rf'const val {name.strip()} = "([^"]+)"', src).group(1) for name in menus.split(",")}
-    assert keys == with_button, "서버가 노바 버튼을 다는 메뉴는 앱 MENU_SCREENS·NOVA_BUTTON_MENUS에도 등록한다"
+    assert keys == with_button - SDUI_ONLY, "서버가 노바 버튼을 다는 메뉴는 앱 MENU_SCREENS·NOVA_BUTTON_MENUS에도 등록한다"
+
+
+# 앱 배포 없이 낸 메뉴(생일·기념일, LEADER-1344 명세 9절 '서버만') — 앱 화면을 등록하기 전에는 [노바]가 SDUI 노바 새 대화(아래 시험,
+# test_people.test_sdui_nova_new_from_people)로 열린다. 다음 앱 배포 때 앱에 등록하면 여기서 뺀다
+SDUI_ONLY = {"people"}
 
 
 def test_sdui_nova_new_is_nova_chat_not_repo_picker(client):  # noqa: F811

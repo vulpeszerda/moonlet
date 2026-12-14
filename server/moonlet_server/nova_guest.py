@@ -1,7 +1,8 @@
 """가족(집주인 아닌 사람)에게 여는 노바 대화 길(집주인 결정 LEADER-1177, 설계 UX-353).
 
 노바 대화는 그리핀 대화 길(SDUI `admin.cc/…`·REST `/api/cc/…`)을 그대로 써서 모두 집주인만이었다. 가족에게는 자기 기사 토론
-(`news.article:<기사>:u<자기>`) 대화만 연다. 그리핀 세션·다른 팩 노바·남의 대화는 그대로 막는다.
+(`news.article:<기사>:u<자기>`) 대화와, 메뉴가 켜졌으면 자기 생일·기념일(`people:u<자기>[:<카드>]`, LEADER-1344) 대화만 연다.
+그리핀 세션·다른 팩 노바·남의 대화는 그대로 막는다.
 
 - 입구: 아래 표의 화면·액션·동작만 가족에게 연다. 들어온 요청은 [admit]이 그 대화(세션 s 또는 소속 target)가 그 사람의
   기사 토론인지 보고, 맞으면 `ctx.nova_guest`를 켠다. 아니면 "없는 대화"(남의 대화가 있는지조차 알리지 않는다).
@@ -60,8 +61,8 @@ def not_others(ctx: UiContext, s: dict | None) -> None:
     """세션(엔진 요약)이 다른 사람의 기사 토론 대화면 "없는 대화" — 집주인도 가족 대화를 열거나 메시지를 넣지 못한다(UX-353:
     owner_said는 그 세션 사람 메시지와 맞대므로, 그 세션에 글을 넣는 사람이 그 가족뿐이어야 확인이 그 사람 것이 된다).
     이미 세션을 읽은 곳(대화 화면·보내기)에서 부른다 — 엔진을 더 부르지 않게."""
-    found = nova_packs.parse_article(target_of(s))
-    if found is not None and found[1] != ctx.user.id:
+    uid = nova_packs.target_user(target_of(s))
+    if uid is not None and uid != ctx.user.id:
         raise UiError(GONE)
 
 
@@ -72,11 +73,18 @@ def admit(ctx: UiContext, sid: int | None = None, target: str | None = None) -> 
         return
     if sid is None and target is None:
         raise UiError(GONE)
-    if target is not None and not nova_packs.guest_target(target, ctx.user.id):
+    if target is not None and not _mine(ctx, target):
         raise UiError(GONE)
-    if sid is not None and not nova_packs.guest_target(target_of(_session(ctx, sid)), ctx.user.id):
+    if sid is not None and not _mine(ctx, target_of(_session(ctx, sid))):
         raise UiError(GONE)
     ctx.nova_guest = True
+
+
+def _mine(ctx: UiContext, target: str | None) -> bool:
+    """그 사람의 대화이고, 생일·기념일 대화면 그 사람에게 메뉴가 켜져 있다(LEADER-1344 — 역할에서 끄면 대화 길도 닫힌다)."""
+    if not nova_packs.guest_target(target, ctx.user.id):
+        return False
+    return nova_packs.parse_people(target) is None or ctx.can(nova_packs.PEOPLE)
 
 
 def _arg_sid(ctx: UiContext) -> int | None:
@@ -124,10 +132,10 @@ async def announce(app, ctx: UiContext) -> bool:
 
 def person(s: dict | None, owners: set[int]) -> int | None:
     """그 세션 대화의 사람이 가족이면 그 번호, 아니면 None(집주인 — 지금처럼 집주인에게). 엔진 감시·tf watch가 쓴다."""
-    found = nova_packs.parse_article(target_of(s))
-    if found is None or found[1] in owners:
+    uid = nova_packs.target_user(target_of(s))
+    if uid is None or uid in owners:
         return None
-    return found[1]
+    return uid
 
 
 def guest_link(link: dict[str, Any], owners: set[int]) -> int | None:

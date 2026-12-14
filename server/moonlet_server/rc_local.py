@@ -136,7 +136,41 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
             await stock_nova.tell_home(public_app, owner)
         return {"ok": True, "data": data}
 
+    # 생일·기념일 노바 도구(LEADER-1344, UP-397) — 엔진 훅 `/v1/hook/people`(ccengine/peopledesk.py)이 부른다. 엔진이 세션 대상
+    # (`people:u<사람>[:<카드>]`)을 그대로 넘기고, 여기서 그 사람 목록만 다룬다(그 사람에게 메뉴가 꺼졌으면 거절). 쓰기의 확인 말은 엔진이 봤다
+    @app.post("/people/{op}")
+    async def people(op: str, body: PeopleRequest):
+        from .nova_packs import PEOPLE, parse_people
+        from .people import dates as people_dates
+        from .people import store as people_store
+        from .views import granted_keys
+        found = parse_people(body.target)
+        if found is None:
+            return {"ok": True, "data": {"ok": False, "error": "이 대화는 생일·기념일 목록을 볼 수 없다"}}
+        uid = found[0]
+
+        def run() -> dict:
+            from .models import User
+            with public_app.state.db.open() as s:
+                user = s.get(User, uid)
+                if user is None or PEOPLE not in granted_keys(user):
+                    return {"ok": False, "error": "이 사람에게는 생일·기념일 메뉴가 꺼져 있다 — 그대로 알려라"}
+                return people_store.nova(s, uid, op, body.args, people_dates.today_kst())
+
+        data = await asyncio.to_thread(run)
+        if data.get("ok") and op in people_store.WRITE_OPS:
+            try:
+                await public_app.state.hub.broadcast({"type": "ui", "topics": [PEOPLE, "home"]}, user_ids={uid})
+            except Exception:  # 화면 갱신 알림은 덤 — 실패해도 도구 결과는 그대로
+                log.warning("people: 갱신 알림을 보내지 못함")
+        return {"ok": True, "data": data}
+
     return app
+
+
+class PeopleRequest(BaseModel):
+    target: str = Field(default="", max_length=60)
+    args: dict[str, Any] = {}
 
 
 class StockRequest(BaseModel):

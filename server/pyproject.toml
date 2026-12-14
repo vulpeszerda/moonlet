@@ -9,6 +9,8 @@ dependencies = [
     "fastapi>=0.143.1",
     "google-auth>=2.62.0",
     "httpx>=0.28.1",
+    # 생일·기념일 음력 → 양력(집주인 지시 LEADER-1344, 결정 UP-397) — 한국천문연구원 데이터 기반, 인터넷 없이 돈다
+    "korean-lunar-calendar>=0.4.0",
     # 그리핀 입력창 받아쓰기(LEADER-1305, 집주인 답 UP-388 — 맥미니 whisper). Apple Silicon 맥에서만 깔린다
     "mlx-whisper>=0.4.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "pydantic-settings>=2.16.0",

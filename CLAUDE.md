@@ -288,6 +288,12 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   서버가 레포 git config `ikran.nova = rp`인 레포의 열린 그리핀 세션 화면 데이터에만 `nova: "rp:<번호>"`를 싣고(`cc_view.nova_of`), 앱은 그 값이 있을 때만 [⋮] 왼쪽에 `NovaButton`을 그린다.
   엔진 MCP `moonlet_rp`(`ccengine/rp_mcp.py` → 훅 `/v1/hook/rp` `rpdesk.py`): read_play · write_file · use_scene — 그 세션 레포 `plays/<번호>/`의 play.md·scenes/·prompts/만.
   쓰기는 owner_said(그 노바 대화의 집주인 말 원문)가 있어야 돌고, 고친 파일만 커밋한다. 상황극 대화에는 아무것도 넣지 않는다(다음 턴 `rp turn`이 싣는다).
+- **생일·기념일 팩**(LEADER-1344, 결정 UP-397): 대상 `people:u<사람>`(목록 앱 바) · `people:u<사람>:<사람 카드>`(카드 앱 바) — 사람마다 자기 목록이라
+  대상에 사용자 번호를 싣는다(기사 토론과 같은 꼴). 메뉴가 켜진 가족도 자기 대상만(`nova_guest` — tf 보내기·읽기만, 파일 보내기 없음).
+  엔진 MCP `moonlet_people`(`ccengine/people_mcp.py` → 훅 `/v1/hook/people` `peopledesk.py` → 서버 로컬 창구 `rc_local.py` `/people/*` → `people/store.py`):
+  list_people · check_dates(서버 계산 양력 날짜 — 노바는 짓지 않는다) · save_person · delete_person · save_tone · delete_tone. 쓰기는 owner_said가 그 대화 사람 말에 있어야 돈다.
+  선물·초안은 노바가 아니라 서버 예약(`people/scheduler.py`, 8:55 D-14 AI 한 번 · 9:00 집주인 Android 알림)과 카드 [지금 만들기]·[다시 쓰기]가 만든다(`people/gifts.py`).
+  음력 → 양력은 `people/dates.py`(`korean-lunar-calendar`, 인터넷 없음): 윤달 → 평달, 작은달 30 → 29, 2/29 → 평년 2/28.
 - **파일 보내기**(LEADER-1304): 집주인 노바 팩 모두(`NovaPack.share_tools`, 가족 대화는 뺌)에 엔진 MCP `moonlet_share`의 save_file(name, content).
   `ccengine/share_mcp.py` → 훅 `/v1/hook/share` `Engine.share_file`이 글 내용(HTML·SVG·MD·CSV·JSON·TXT, 2MB까지)을 그 대화 outbox에 쓰고 `file` 줄(📎 [받기])을 낸다 —
   그리핀 moonlet-files와 같은 줄. [받기]는 그릴 때마다 집주인 앞으로 새로 서명한 `/api/cc/file` 링크라 대화를 나중에 열어도 되고, HTML은 inline·sandbox로 열린다.
