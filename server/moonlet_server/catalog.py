@@ -54,6 +54,10 @@ FEATURES: tuple[Feature, ...] = (
     # 화면 ui/screens/people.py. 역할 권한 메뉴(UP-397 ②) — Captain만 자동, Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다.
     # 가족에게 켜면 각자 자기 목록만 본다(people/store.py가 owner_user_id로 거른다).
     Feature("people", "생일·기념일", "life", 27, "cake"),
+    # 레시피 AI 정리·양 바꾸기·장보기·냉장고 추천(집주인 지시 LEADER-1343, 화면 UX-422 · 결정 LEADER-1345 — 안 A). 화면 ui/screens/cooking.py.
+    # 부동산 계산기와 같이 역할 권한 메뉴 — Captain만 자동으로 갖고, 가족은 '역할' 화면 스위치로 연다(UP-395 3).
+    # 주식·생일 다음(생일·기념일 PR이 먼저 27을 가져감).
+    Feature("cooking", "요리", "life", 28, "restaurant"),
     Feature("admin.members", "구성원", "admin", 42, "person"),
     Feature("admin.roles", "역할", "admin", 43, "star"),
 )
