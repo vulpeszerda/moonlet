@@ -49,6 +49,27 @@ def test_bus_text_and_minutes():
     assert morning.bus_text([]) is None
 
 
+def test_job_retries_once_on_server_error_and_logs_code_without_key(monkeypatch, caplog):
+    """운영 첫날 밤 apis.data.go.kr HTTPError(DV-13622): 아침 모으기는 5xx에 한 번 더, 홈(짧은 시간)은 바로 포기. 로그엔 코드만."""
+    import io
+    import urllib.error
+    calls = []
+
+    def urlopen(req, timeout):
+        calls.append(timeout)
+        if len(calls) % 2:
+            raise urllib.error.HTTPError(req.full_url, 503, "Service Unavailable", {}, None)
+        return io.BytesIO(b"ok")
+    monkeypatch.setattr(morning.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(morning, "RETRY_WAIT", 0)
+    assert morning._get("http://x", "SECRETKEY", {}, morning.JOB_TIMEOUT) == "ok" and len(calls) == 2
+    calls.clear()
+    with pytest.raises(urllib.error.HTTPError) as e:
+        morning._get("http://x", "SECRETKEY", {}, morning.HOME_TIMEOUT)
+    assert len(calls) == 1 and morning.why(e.value) == "HTTPError 503"
+    assert "SECRETKEY" not in caplog.text
+
+
 def test_parse_pick_orders_and_limits():
     got = morning.parse_pick({"lines": [{"kind": "tf", "text": "tf: 집주인 차례 2건"}, {"kind": "news", "text": "x"},
                                         {"kind": "weather", "text": ""}, {"kind": "tf", "text": "다시"}, {"kind": "bus", "text": "x"}]})
