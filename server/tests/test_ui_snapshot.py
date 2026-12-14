@@ -8,7 +8,7 @@ import contextlib
 import json
 import os
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -220,6 +220,8 @@ SNAPSHOTS = [
     ("home", "home", {}),
     ("home.family", "home", {}),  # 이름이 .family로 끝나면 가족 계정으로 그린다
     ("home.morning", "home", {}),  # 집주인 평일 아침 '오늘' 카드 — 버스·날씨·AI 줄(LEADER-1342, morning_scene)
+    # 같은 아침 카드에 7일 안 생일 줄(LEADER-1344 8절): 버스 줄 다음 cake 줄, AI 줄은 1개까지(PEOPLE_SOON, DV-13663)
+    ("home.birthday", "home", {}),
     ("all", "home/all", {}),
     ("all.family", "home/all", {}),
     ("releases.family", "home/releases", {}),  # 업데이트 기록(LEADER-418): 게시 서버 기록 + 옛 기록
@@ -898,7 +900,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 news_ai_scene(client, NEWS_AI.get(name), news["failed"]), \
                 stock_scene(client.app, name, stock_ids), \
                 people_scene(route, name), \
-                morning_scene(client.app.state.settings, name == "home.morning"), \
+                morning_scene(client.app.state.settings, name in ("home.morning", "home.birthday")), \
+                home_people_scene(name), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext():
             broker.held = STOCK_HELD.get(name, HOLDINGS)
@@ -993,6 +996,21 @@ def people_scene(route: str, name: str):
     from moonlet_server.ui.screens import people as people_screen
     with mock.patch.object(people_screen, "_today", lambda: PEOPLE_TODAY), \
             (mock.patch.object(people_store, "people", lambda s, uid: []) if name == "people-empty" else contextlib.nullcontext()):
+        yield
+
+
+PEOPLE_SOON = PEOPLE_TODAY + timedelta(days=11)  # 아버지 생신(음력 11.20 → 12.28) D-3 — 홈 '오늘' 카드에 생일 줄이 나온다
+
+
+@contextlib.contextmanager
+def home_people_scene(name: str):
+    """home.birthday 장면만: 홈 생일 줄을 PEOPLE_SOON 날로 계산한다(home_line은 진짜로 돈다 — 날만 고정)."""
+    if name != "home.birthday":
+        yield
+        return
+    from moonlet_server.people import store as people_store
+    real = people_store.home_line
+    with mock.patch.object(people_store, "home_line", lambda s, uid, today: real(s, uid, PEOPLE_SOON)):
         yield
 
 
@@ -1342,6 +1360,13 @@ def test_snapshot_screens_render(env):
             menus = [(n.get("action") or {}).get("key") for n in rows]
             assert len(rows) == 1 + len(MORNING_LINES), (name, menus)
             assert {"stock", "news", "tf"} <= set(menus), (name, menus)
+        if name == "home.birthday":  # 버스 → 생일(cake, 아버지 카드로) → AI 1줄(LEADER-1344 8절) — 묶음 검증이 생일 줄을 본다(DV-13663)
+            rows = [n for n in walk(r.json()["body"]) if n.get("type") == "list_item" and n.get("leading", {}).get("type") == "icon"]
+            icons = [n["leading"]["name"] for n in rows]
+            assert len(rows) == 3 and icons[1] == "cake", (name, icons)
+            assert rows[1]["headline"].startswith("3일 뒤 아버지 생신"), rows[1]
+            act = rows[1]["action"]
+            assert (act["type"], act["key"], act["route"]) == ("open_menu", "people", "people/item"), act
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
             if name == "calc-result-loan":  # 상환표 펼친 모습(UX-297 5절)

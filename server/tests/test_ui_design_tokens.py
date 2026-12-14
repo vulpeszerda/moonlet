@@ -50,7 +50,7 @@ def test_screens_use_only_token_names(env):
 
 def test_card_screens_use_grouped_background(env):
     # 카드·묶음을 쓰는 화면만 회색 바탕 + 흰 카드(moonlet #181). 목록만 있는 화면은 흰 바탕(bg) 그대로
-    grouped = {"home", "home.family", "home.morning", "all", "all.family", "releases.family", "releases-version.family", "releases-version-none.family", "deploy.family", "deploy", "tf", "tf-node", "tf-paused", "tf-node-paused", "tf-node-login-out", "tf-node-limit", "tf-resume-failed", "tf-resuming", "tf-module", "tf-module-info", "tf-module-info-viewonly", "tf-settings", "tf-module-doc", "tf-module-chat-old-app", "tf-ticket", "tf-ticket-chat", "tf-ticket-thread", "tf-ticket-waiting", "tf-ticket-waiting-progress",
+    grouped = {"home", "home.family", "home.morning", "home.birthday", "all", "all.family", "releases.family", "releases-version.family", "releases-version-none.family", "deploy.family", "deploy", "tf", "tf-node", "tf-paused", "tf-node-paused", "tf-node-login-out", "tf-node-limit", "tf-resume-failed", "tf-resuming", "tf-module", "tf-module-info", "tf-module-info-viewonly", "tf-settings", "tf-module-doc", "tf-module-chat-old-app", "tf-ticket", "tf-ticket-chat", "tf-ticket-thread", "tf-ticket-waiting", "tf-ticket-waiting-progress",
                    "tf-ticket-await", "tf-ticket-two-blockers", "tf-ticket-long-chain", "tf-ticket-idle", "tf-ticket-doing", "tf-ticket-done", "tf-past", "tf-access", "tf-access-instance",
                "admin-secrets", "admin-secrets-add", "admin-secrets-edit", "admin-usage", "admin-usage-logout", "admin-usage-token-none", "admin-usage-token-wait",
                "news", "news-ai", "news-saved", "news-article", "news-pick", "news-pick-mix", "news-pick-off", "news-pick-fail"}
