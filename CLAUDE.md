@@ -310,6 +310,16 @@ dist/                   (git 제외) 수동 배포용 APK 사본
     (`profile.news_allowed`·`calc_allowed`·`stock_allowed` — 하네스 검사와 훅이 함께 본다).
 - 시험: `tests/test_nova.py`(서버·엔진·읽기 도구) · `tests/test_cc_nova_tf.py`(tf 권한 경계·모델·노력·env) · 앱 `NovaTest`(홈 버튼·문양 색·대비·대화 앱 바·모델 칩·[⋮]).
 
+## 요리 (`cooking`, 집주인 지시 LEADER-1343 · 화면 UX-422 안 A)
+
+- '생활' 묶음 역할 권한 메뉴(Captain 자동, 가족은 '역할' 스위치). 전부 SDUI(`ui/screens/cooking.py`), 데이터·AI는 `cooking.py`.
+  레시피는 범용 표 `Record` collection `recipe`(새 표 없음). 장보기는 기존 '할 일'(`checklist`)에 줄을 더한다(memo "장보기 · <레시피>", 알림 없음).
+- AI는 브리핑과 같은 `news/ai.ClaudeCli`(집주인 구독, 도구 없음). 사진은 도구 대신 stream-json 입력의 그림 조각(`_PhotoClaude`), 큰 사진·HEIC는 `sips`로 줄인다.
+  유튜브는 그리핀 스킬 `yt-transcript` 스크립트(`cooking_yt_script`) + `yt-dlp` 제목·설명. 인분·재료 하나 기준 양은 코드 비례, 재료 둘 이상은 AI 한 번.
+- 넣기·냉장고 찾기는 서버 스레드(동시 2) + 화면 `refresh`. 서버를 다시 켜면 돌던 정리는 "눌러서 다시". 바꾼 양(저장 전)·냉장고 결과는 서버 메모리.
+  냉장고 사진 썸네일은 서명 링크 `GET /api/cooking/photo`. 옛 qol 레시피북(바질페스토)은 집주인이 처음 요리 화면을 열 때 한 번 넣는다.
+- 시험: `tests/test_cooking.py`(가짜 AI `cooking_fixtures.FakeAi`) · 진짜 AI는 `-m live tests/test_cooking_live.py`.
+
 ## tf 모니터링 (`tf`)
 
 - 이 맥에서 도는 tf(taskforce, `vulpeszerda/taskforce-engine`) 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox(`@up`)를

@@ -31,6 +31,7 @@ from moonlet_server.ui.screens import cc as cc_screen
 
 import cc_fixtures as cc_fx
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
+from cooking_fixtures import fill_cooking
 from news_fixtures import fill_history, fill_news
 from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, SIX, fill_stock
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
@@ -251,6 +252,15 @@ SNAPSHOTS = [
     ("calc-form-holding", "calc/form", {"slug": "holding"}),
     ("calc-result-acquisition", "calc/result", {"slug": "acquisition"}),
     ("calc-result-loan", "calc/result", {"slug": "loan"}),
+    # 요리(LEADER-1343, UX-422 안 A): A1 첫 화면(이번 주 · 레시피북 · 실패 줄, [＋ 넣기] → -fabsheet A2) · A3 넣기 · A4 장조림(#401 재료 둘 맞춤 띠,
+    # ⋮ -menusheet · 재료 줄 -havesheet A5 · [이번 주에 해 먹기] -buysheet A6) · 옮긴 바질페스토 · A7 입력 · 결과. AI는 가짜(cooking_fixtures)
+    ("cooking", "cooking", {}),
+    ("cooking-add", "cooking/add", {}),
+    ("cooking-recipe", "cooking/recipe", {"id": "cooking-jangjorim"}),
+    ("cooking-pesto", "cooking/recipe", {"id": "cooking-pesto"}),
+    ("cooking-edit", "cooking/edit", {"id": "cooking-pesto"}),
+    ("cooking-fridge-new", "cooking/fridge/new", {}),
+    ("cooking-fridge", "cooking/fridge", {"j": "cooking-fridge-job"}),
     # 주식(LEADER-1081, UX-314): 홈(보통 · 큰 금액 · 보유 없음 · 키 없음) · 찾기 · 종목(보통 · 1주 미만) · 입력(보통 · 등록 전 · PC) · 확인은 상태마다 · 내역 ·
     # 확인 필요 · 증권 키 · 주문용 휴대폰(등록됨 · 등록 전 · PC). 값은 모두 가짜(stock_fixtures)
     ("stock", "stock", {}),
@@ -871,6 +881,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     stock_ids, broker = fill_stock(client.app, owner_id)
     studio_ids |= stock_ids
     studio_ids |= fill_people(client.app, owner_id)
+    studio_ids |= fill_cooking(client, owner, owner_id)
 
     out = []
     for name, route, params in SNAPSHOTS:
@@ -1251,12 +1262,14 @@ def model_sheet_screen(j: dict) -> dict:
     return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh")} | {"title": s["title"], "body": s["body"]}
 
 
-MENU_SHEETS = {"stock", "tf-module", "tf-node", "admin-usage", "news", "news-pick-fail"}
+MENU_SHEETS = {"stock", "tf-module", "tf-node", "admin-usage", "news", "news-pick-fail", "cooking-recipe"}
+FAB_SHEETS = {"cooking"}  # 떠 있는 버튼이 여는 바텀시트(요리 A2 [＋ 넣기])
 # 본문 줄을 누르면 여는 바텀시트: 장면 → [(파일 뒤 이름, 시트 제목)]
 ROW_SHEETS = {"tf-module-info": [("modelsheet", "모델 · 노력"), ("agentsheet", "에이전트")],
               "tf-settings": [("modelsheet", "모델 · 노력")],
               "news-pick": [("agentsheet", "에이전트"), ("modelsheet", "모델"), ("effortsheet", "노력(생각 깊이)"), ("stagesheet", "순위")],
-              "news-pick-mix": [("modelsheet", "모델"), ("effortsheet", "노력(생각 깊이)"), ("stagesheet", "카드 글")]}
+              "news-pick-mix": [("modelsheet", "모델"), ("effortsheet", "노력(생각 깊이)"), ("stagesheet", "카드 글")],
+              "cooking-recipe": [("havesheet", "소고기 (홍두깨) — 가진 양"), ("buysheet", "할 일에 넣을 재료")]}
 
 
 def row_sheet_screen(j: dict, title: str) -> dict:
@@ -1264,6 +1277,13 @@ def row_sheet_screen(j: dict, title: str) -> dict:
     s = next(c for n in walk(j["body"]) for c in (n.get("click"), n.get("action"))
              if isinstance(c, dict) and c.get("type") == "sheet" and c.get("title") == title)
     return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh", "actions")} | {"title": s["title"], "body": s["body"]}
+
+
+def fab_sheet_screen(j: dict) -> dict:
+    """떠 있는 버튼(fab)이 여는 바텀시트를 같은 route의 화면 한 장으로."""
+    s = j["fab"]["action"]
+    assert s["type"] == "sheet", s
+    return {k: v for k, v in j.items() if k not in ("composer", "dock", "refresh", "actions", "fab")} | {"title": s["title"], "body": s["body"]}
 
 
 def menu_sheet_screen(j: dict) -> dict:
@@ -1332,6 +1352,8 @@ def test_snapshot_screens_render(env):
                 (Path(out) / "json" / f"{name}-modelsheet.json").write_text(json.dumps(model_sheet_screen(r.json()), ensure_ascii=False, indent=1))
             if name in MENU_SHEETS:  # 앱 바 ⋮를 누른 바텀시트(UP-236 — 모듈 메뉴)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-menusheet.json").write_text(json.dumps(menu_sheet_screen(r.json()), ensure_ascii=False, indent=1))
+            if name in FAB_SHEETS:
+                (Path(out) / "json" / f"{name}-fabsheet.json").write_text(json.dumps(fab_sheet_screen(r.json()), ensure_ascii=False, indent=1))
             for suffix, title in ROW_SHEETS.get(name, ()):  # 본문 줄을 누른 바텀시트(LEADER-733·883 — 고르기)를 화면 한 장으로
                 (Path(out) / "json" / f"{name}-{suffix}.json").write_text(
                     json.dumps(row_sheet_screen(r.json(), title), ensure_ascii=False, indent=1))

@@ -78,6 +78,18 @@ def _fresh_tf_caches():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_cooking(monkeypatch):
+    # 요리 화면의 바꾼 양·냉장고 찾기는 모듈 전역이고 (사람 id, 레시피 id)로 찾는다 — 시험마다 같은 id라 비운다(tf 캐시와 같은 까닭, #492).
+    # 유튜브 자막은 진짜 yt-dlp·스킬을 부르지 않게 막는다(test_cooking.py가 가짜로 바꿔 시험).
+    from moonlet_server import cooking
+    from moonlet_server.ui.screens import cooking as cooking_screen
+
+    cooking_screen._VIEWS.clear()
+    cooking_screen._FRIDGE.clear()
+    monkeypatch.setattr(cooking, "youtube_text", lambda *a: (_ for _ in ()).throw(AssertionError("진짜 유튜브")))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_claude_usage(monkeypatch):
     # 이 맥에는 진짜 Claude 로그인이 있다. 시험이 키체인을 읽거나 Anthropic을 부르지 않게 조회를 끈다(UP-177).
     # 조회 자체는 test_claude_quota.py가 가짜 토큰·응답으로 시험한다.
