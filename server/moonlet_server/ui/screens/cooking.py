@@ -410,7 +410,8 @@ def recipe_screen(ctx: UiContext) -> dict:
         chips("servings", [(cooking.fmt_qty(o), f"{cooking.fmt_qty(o)}인분") for o in opts], value, action=call("serve"), style="scroll"),
         _band(d, v, shown),
         section("재료 · 줄을 누르면 가진 양에 맞춰요"),
-        list_group(*head, rest and disclosure(fold_title, *rest) or None),
+        list_group(*head),
+        rest and disclosure(fold_title, list_group(*rest)),  # list_group 안에 두면 좌우 여백 없이 화면 끝에 붙는다(a4 캡처)
         button("이번 주에 해 먹기", _buy_sheet(key, d, shown), variant="tonal", width="fill"),
         steps and section("만드는 법"),
         steps and column(*steps, spacing="sm"),
