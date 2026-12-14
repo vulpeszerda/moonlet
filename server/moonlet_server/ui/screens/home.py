@@ -74,19 +74,20 @@ def _owner_today(ctx: UiContext, now: datetime) -> dict:
                     variant="tinted", spacing="xs")
     # 생일·기념일 줄(LEADER-1344 명세 8절): 버스 줄 다음, AI 줄 앞. 있으면 AI 줄은 1개까지(카드 2~3줄 유지)
     bus, picked = [r for r in rows if r[0] == "bus"], [r for r in rows if r[0] != "bus"]
+    granted = granted_keys(ctx.user)  # ctx.can은 역할 권한만 — 사람마다 주는 tf 메뉴는 여기서만 보인다(DV-13643)
     return card(
         _date_line(now),
-        *[_morning_row(ctx, kind, t) for kind, t in bus],
+        *[_morning_row(granted, kind, t) for kind, t in bus],
         people,
-        *[_morning_row(ctx, kind, t) for kind, t in (picked[:1] if people else picked)],
+        *[_morning_row(granted, kind, t) for kind, t in (picked[:1] if people else picked)],
         variant="tinted",
         spacing="xs",
     )
 
 
-def _morning_row(ctx: UiContext, kind: str, t: str) -> dict:
+def _morning_row(granted: set[str], kind: str, t: str) -> dict:
     return list_item(t, leading=icon(morning.ICONS[kind], color="accent"),
-                     action=open_menu(morning.MENUS[kind]) if kind in morning.MENUS and ctx.can(morning.MENUS[kind]) else None)
+                     action=open_menu(morning.MENUS[kind]) if morning.MENUS.get(kind) in granted else None)
 
 
 def _people_row(ctx: UiContext, now: datetime) -> dict | None:

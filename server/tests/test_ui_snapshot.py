@@ -8,7 +8,7 @@ import contextlib
 import json
 import os
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -93,6 +93,32 @@ STOCK_MANDATES = {"stock-mandate-home-draft": ("m-draft",), "stock-mandate-home-
                   "stock-mandate-home-both": ("m-draft", "m-active"), "stock-mandate-orders": ("m-done",)}
 OLD_UI = {"stock-r33": {"X-Moonlet-UI": "33"},  # 노바 문양을 못 그리는 옛 앱 — 주식 홈 앱 바에 노바가 없다(⋮만)
           "stock-item-r40": {"X-Moonlet-UI": "40"}}  # info(파랑) 선을 모르는 앱 — 내린 선이 chart_1(UP-346 (가) compat)
+
+
+# 집주인 홈 평일 아침(LEADER-1342, UX-423 안 A): 그날 기록(morning.json)과 버스·기온은 가짜. AI 줄은 보유 종목·브리핑·tf로 이어지는 것 하나씩
+MORNING_BUS = "343 4분 · 3420 9분 · 345 13분 뒤(송례초앞)"
+MORNING_LINES = [{"kind": "weather", "text": "오후 3시부터 눈 60% — 우산 챙기세요"},
+                 {"kind": "stock", "text": "삼성전자 장 시작 전 −3.2% — 오늘 사기로 한 주문 확인"},
+                 {"kind": "news", "text": "미 연준 금리 동결, 오늘 밤 기자회견 — 브리핑에 정리"},
+                 {"kind": "tf", "text": "tf 결정 2건이 답을 기다려요 — 앱 배포 승인 포함"}]
+
+
+@contextlib.contextmanager
+def morning_scene(settings, on: bool):
+    """home.morning 장면만: 오늘 기록을 쓰고, 평일·9시 전·공공데이터 값(버스·−6°C)을 흉내 낸다.
+    card_lines·lines는 진짜로 돈다 — 시험 시각(주말·9시 뒤)과 상관없이 줄이 모두 나온다."""
+    if not on:
+        yield
+        return
+    from moonlet_server import morning
+    store = morning.store_for(settings)
+    store.save({"day": datetime.now(morning.KST).date().isoformat(), "lines": MORNING_LINES, "ai": True, "temp": -6.0})
+    with mock.patch.object(morning, "datago_key", lambda: "fake"), \
+            mock.patch.object(morning, "is_workday", lambda *a, **kw: True), \
+            mock.patch.object(morning, "BUS_UNTIL", 24), \
+            mock.patch.object(morning, "live", lambda key, now, bus: (MORNING_BUS if bus else None, -6.0)):
+        yield
+    store.path.unlink()
 
 
 def stock_scene(app, name: str, ids: dict[str, str]):
@@ -192,6 +218,7 @@ FAMILY = "family@example.com"  # crew(가족) 계정 — '전체' 화면에 메�
 SNAPSHOTS = [
     ("home", "home", {}),
     ("home.family", "home", {}),  # 이름이 .family로 끝나면 가족 계정으로 그린다
+    ("home.morning", "home", {}),  # 집주인 평일 아침 '오늘' 카드 — 버스·날씨·AI 줄(LEADER-1342, morning_scene)
     ("all", "home/all", {}),
     ("all.family", "home/all", {}),
     ("releases.family", "home/releases", {}),  # 업데이트 기록(LEADER-418): 게시 서버 기록 + 옛 기록
@@ -860,6 +887,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 news_ai_scene(client, NEWS_AI.get(name), news["failed"]), \
                 stock_scene(client.app, name, stock_ids), \
                 people_scene(route, name), \
+                morning_scene(client.app.state.settings, name == "home.morning"), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext():
             broker.held = STOCK_HELD.get(name, HOLDINGS)
@@ -1289,6 +1317,11 @@ def test_snapshot_screens_render(env):
         if name in STALL_LINES:  # 멈춤 이유 줄이 기존 멈춤 줄 색(status_blocked_text)으로 나온다(LEADER-1253)
             assert [n for n in walk(r.json()["body"]) if n.get("type") == "text" and n.get("text", "").startswith(STALL_LINES[name])
                     and n.get("color") == "status_blocked_text"], name
+        if name == "home.morning":  # 버스·날씨·AI 줄이 모두 그림에 나온다 — 비면 묶음 검증이 날짜 한 줄만 본다(DV-13643)
+            rows = [n for n in walk(r.json()["body"]) if n.get("type") == "list_item" and n.get("leading", {}).get("type") == "icon"]
+            menus = [(n.get("action") or {}).get("key") for n in rows]
+            assert len(rows) == 1 + len(MORNING_LINES), (name, menus)
+            assert {"stock", "news", "tf"} <= set(menus), (name, menus)
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
             if name == "calc-result-loan":  # 상환표 펼친 모습(UX-297 5절)
