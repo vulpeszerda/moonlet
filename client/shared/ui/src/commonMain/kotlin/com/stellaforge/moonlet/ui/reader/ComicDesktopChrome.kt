@@ -333,13 +333,15 @@ private fun SettingsBody(prefs: ComicPrefs, explorer: ExplorerMenu?) {
         val scope = rememberCoroutineScope()
         LaunchedEffect(explorer) { on = withContext(Dispatchers.Default) { explorer.isOn() } }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("탐색기 zip·cbz 우클릭에 'Moonlet으로 보기'", color = c.text, style = type.bodyMedium, modifier = Modifier.weight(1f))
+            // 한 줄에 들어가게 "zip·cbz"는 아래 도움말로 옮김(UX 명세 DV-13244, 팝오버 폭 320dp 그대로)
+            Text("탐색기 우클릭에 'Moonlet으로 보기'", color = c.text, style = type.bodyMedium, modifier = Modifier.weight(1f))
             MoonletSwitch(on == true, { want ->
                 on = want
                 scope.launch { on = withContext(Dispatchers.Default) { explorer.set(want); explorer.isOn() } }
             }, Modifier.testTag("comic-explorer"), enabled = on != null)
         }
-        Text("Windows 11은 '더 많은 옵션 표시' 안에 있어요", style = type.bodySmall, color = c.textMuted,
+        // 한 문장으로 이으면 낱말 가운데서 끊기니 두 줄로 나눈다
+        Text("zip·cbz 파일에 생겨요\nWindows 11은 '더 많은 옵션 표시' 안에 있어요", style = type.bodySmall, color = c.textMuted,
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = Space.XS))
     }
     HorizontalDivider(Modifier.padding(top = Space.SM))
