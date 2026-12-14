@@ -97,7 +97,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 배지 단 떠 있는 버튼 | 원형 떠 있는 버튼 + 오른쪽 위 숫자 배지, 누르면 드롭다운 목록(행 = `[상태] 번호 · 담당` `labelSmall` `text_muted` / 제목 `bodyMedium` 두 줄까지, LEADER-797) | 그리핀 대화(tf 진행) | — | `BadgedIconButton` |
 | 아이콘 버튼 | — | 모든 곳 | `icon_button` | (Material 그대로) |
 | 텍스트 입력 | — | 체크리스트·메시지 | `text_field` | (Material 그대로) |
-| 분할 버튼 | segmented | 나·미디어 스튜디오 | `chips` style="segmented" | `Segmented` |
+| 분할 버튼 | segmented · 작은 변형(도구 막대용, `small = true`): 높이 28dp(바깥 2dp 포함) · `labelMedium` · 칸 폭 = 글 폭 + 좌우 `Space.SM` · 고른 칸 = `accent_fill` 면 + `on_accent` 굵게(다크 `track` 위 `surface_raised`는 대비 약 1.3:1이라, UX-416) | 나·미디어 스튜디오 · 작은 변형은 데스크톱 만화 뷰어 막대 | `chips` style="segmented" | `Segmented` |
 | 칩 | 테두리 없는 알약(36dp) · 고른 칩 = `text` 면 + `bg` 글자 + ✓ · 안 고른 칩 = `track` 면 + `text` 글자 · 글자 양옆 안쪽 여백은 Material 기본보다 4dp씩 좁다(칩 하나 8dp 좁음 — 브리핑 관점 칩 다섯이 360dp 폰 한 줄에, UP-288 칩 A) · 누르는 칸은 높이 48dp(알약이 가운데), 폭은 알약 그대로 — 짧은 칩도 폰은 누를 때 48dp까지 넓혀 받는다 | tf 답하기·체크리스트·미디어 스튜디오·구성원·역할·브리핑 관점·기사 추천 질문 | `chips` | `MoonletChip` |
 | 칩 줄(옆으로 밀기) | 한 줄로 두고 넘친 칩은 옆으로 민다 · 줄은 본문 오른쪽 여백 밖 화면 끝까지, 끝까지 밀면 마지막 칩 뒤 16dp(`Inset.PAGE`) · 밀어 볼 것이 남은 쪽 끝 32dp 흐림(`fadeEdges`) · 고른 칩이 화면 밖이면 보이게 스크롤. 언제 쓰나: 개수가 늘어날 수 있는 하나만 고르는 필터 줄(UP-289 안 B) | 브리핑 관점 | `chips` style="scroll" | `sdui/UiNode.kt` `ScrollChipRow` |
 | 알약(떠 있는 시작 버튼) | 화면 바닥에서 좌우·아래 16dp 띄운 높이 56dp 둥근 끝 면 · 먹색 반전(`text` 면 + `bg` 글자, titleSmall 굵게) · 옅은 그림자 · 뒤에 `BottomFade` | 브리핑 기사 상세("✦ 노바와 이 기사 이야기하기" / "✦ 노바 대화 이어 가기 · N") | — | `news/NewsScreens.kt` `Pill` |

@@ -77,7 +77,7 @@ internal fun ReaderDialog(
     onNova: ((String) -> Unit)? = null,
 ) {
     com.stellaforge.moonlet.ui.common.CoversWeb()
-    // 데스크톱 만화는 Esc를 뷰어가 단계로 받는다(시트 → 전체화면 → 닫기, UX-410 A4). 휴대폰 뒤로·텍스트 뷰어는 그대로
+    // 데스크톱 만화는 Esc를 뷰어가 단계로 받는다(메뉴 → 전체화면 → 닫기, UX-410 A4 · UX-416 F). 휴대폰 뒤로·텍스트 뷰어는 그대로
     val comicKeys = LocalDesktopViewer.current != null && req.kind == KIND_COMIC
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !comicKeys)) {
         ReaderSession(req, shelf, onInfo, onOpen, onClose, log, keepRecord, onNova)

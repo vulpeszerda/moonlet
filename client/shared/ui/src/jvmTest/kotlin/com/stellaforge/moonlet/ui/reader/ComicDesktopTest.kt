@@ -21,7 +21,10 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import org.jetbrains.skia.Bitmap
 import androidx.compose.ui.unit.Density
 import com.russhwolf.settings.PropertiesSettings
 import com.stellaforge.moonlet.core.settings.ThemeMode
@@ -364,6 +367,207 @@ class ComicDesktopTest {
         }
     }
 
+    // ---- 데스크톱 틀(집주인 지시 LEADER-1337, 화면 UX-416): 자동 숨김 · 우클릭 메뉴 · Esc ----
+
+    /** 막대가 보이나: 위 막대 가운데 빈 자리(800, 5) — 막대가 없으면 표지(흰 쪽)가 보인다. */
+    private fun barShown(scene: ImageComposeScene): Boolean {
+        val bmp = Bitmap.makeFromImage(scene.render(clock))
+        return (bmp.getColor(800, 5) shr 16 and 0xFF) < 128
+    }
+
+    private fun move(scene: ImageComposeScene, at: Offset) {
+        scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = clock / 1_000_000)
+        frames(scene, 1)
+    }
+
+    private fun rightClick(scene: ImageComposeScene, at: Offset) {
+        val t = clock / 1_000_000
+        val right = PointerButtons(isSecondaryPressed = true)
+        scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t, buttons = right, button = PointerButton.Secondary)
+        frames(scene, 1)
+        scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = t + 40, buttons = PointerButtons(), button = PointerButton.Secondary)
+        frames(scene, 10)
+    }
+
+    /** 1.5초 넘게(프레임 시계) + 페이드 150ms. */
+    private fun waitHide(scene: ImageComposeScene) = frames(scene, 110)
+
+    @Test
+    fun barsShowOnMoveAndHideAfterIdle() {
+        val desktop = DesktopViewer()
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                ComicReader("원피스 01권.cbz", pages, rec, prefs(), null, {}, {}, {}, {}, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene, 15)
+            assertTrue(barShown(scene), "열 때 잠깐 보인다")
+            waitHide(scene)
+            assertFalse(barShown(scene), "1.5초 뒤 숨는다")
+            move(scene, Offset(800f, 440f)); frames(scene, 15)
+            assertTrue(barShown(scene), "마우스가 움직이면 보인다")
+            waitHide(scene)
+            assertFalse(barShown(scene))
+            // 같은 자리에서 가운데 클릭: 막대를 띄우지 않는다(F)
+            tap(scene, Offset(800f, 440f))
+            repeat(3) { Thread.sleep(200); frames(scene, 20) }
+            assertFalse(barShown(scene), "가운데 클릭은 아무것도 안 함")
+            // 막대 위에 있는 동안은 숨지 않는다
+            move(scene, Offset(800f, 20f)); frames(scene, 15)
+            move(scene, Offset(810f, 22f)); frames(scene, 5)
+            waitHide(scene)
+            assertTrue(barShown(scene), "막대 위 hover 중에는 안 숨음")
+            move(scene, Offset(800f, 440f))
+            waitHide(scene)
+            assertFalse(barShown(scene), "막대를 떠나면 1.5초 뒤 숨음")
+            // 창 밖으로 나가면 바로 숨음
+            move(scene, Offset(700f, 440f)); frames(scene, 15)
+            assertTrue(barShown(scene))
+            scene.sendPointerEvent(PointerEventType.Exit, Offset(700f, -5f), timeMillis = clock / 1_000_000)
+            frames(scene, 15)
+            assertFalse(barShown(scene), "창 밖 = 바로 숨김")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun openMenuKeepsBarsAndRightClickDoesNotTurnPage() {
+        val desktop = DesktopViewer()
+        var saved: ReadingRecord? = null
+        val p = prefs()
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                ComicReader("원피스 01권.cbz", pages, rec.copy(rtl = true), p, null, {}, { saved = it }, {}, {}, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene, 15)
+            // 오→왼이라 왼쪽 1/3 클릭은 '다음' — 우클릭은 넘기지 않고 메뉴만 연다
+            rightClick(scene, Offset(400f, 300f))
+            settle(scene)
+            assertEquals(0, saved?.pos ?: 0, "우클릭은 쪽을 넘기지 않는다")
+            waitHide(scene)
+            assertTrue(barShown(scene), "메뉴가 열린 동안은 막대가 안 숨음")
+            // 커서 자리 아래 첫 줄 "한 장씩"(위 여백 8 + 32dp 줄 가운데)
+            tap(scene, Offset(460f, 300f + 8f + 16f))
+            frames(scene, 10)
+            assertFalse(p.twoPage, "메뉴 '한 장씩'")
+            waitHide(scene)
+            assertFalse(barShown(scene), "메뉴가 닫히면 1.5초 뒤 숨음")
+        } finally {
+            scene.close()
+        }
+    }
+
+    /** 메뉴 줄 i의 가운데 y(커서 y=300). 줄 32dp, 위 여백 8dp, 묶음 사이 1dp 선(보기 3 | 방향 1 | 맞춤 4 | 두 장 4 | 그 밖 3). */
+    private fun rowY(i: Int): Float {
+        val dividers = listOf(3, 4, 8, 12).count { i >= it }
+        return 300f + 8f + 32f * i + dividers + 16f
+    }
+
+    @Test
+    fun menuRowsDoWhatTheirKeysDo() {
+        // fullscreen은 뷰어가 닫히면(scene.close) 풀리니 닫기 전에 읽어 둔다
+        class Out(val p: ComicPrefs, val full: Boolean, val saved: ReadingRecord?)
+        fun run(two: Boolean, pos: Int, act: (ImageComposeScene) -> Unit): Out {
+            val desktop = DesktopViewer()
+            var saved: ReadingRecord? = null
+            val p = prefs(two)
+            val scene = scene(1600, 881) {
+                CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                    ComicReader("원피스 01권.cbz", pages, rec.copy(rtl = true, pos = pos), p, null, {}, { saved = it }, {}, {}, cache = remember { cache() })
+                }
+            }
+            try {
+                frames(scene, 15)
+                act(scene)
+                settle(scene)
+                return Out(p, desktop.fullscreen, saved)
+            } finally {
+                scene.close()
+            }
+        }
+        fun viaMenu(two: Boolean, row: Int, pos: Int = 0) = run(two, pos) { s -> rightClick(s, Offset(400f, 300f)); settle(s); tap(s, Offset(460f, rowY(row))) }
+        fun viaKey(two: Boolean, k: Key, shift: Boolean = false, pos: Int = 0) = run(two, pos) { s -> key(s, k, shift = shift) }
+        // 보기: 한 장씩 = 1 · 두 장씩 = 7 · 세로 = 5
+        listOf(Triple(0, Key.One, true), Triple(1, Key.Seven, false), Triple(2, Key.Five, true)).forEach { (row, k, two) ->
+            val m = viaMenu(two, row)
+            val kk = viaKey(two, k)
+            assertEquals(kk.p.twoPage to kk.p.vertical, m.p.twoPage to m.p.vertical, "보기 줄 $row = $k")
+        }
+        // 방향 = 2
+        assertEquals(viaKey(true, Key.Two).saved?.rtl, viaMenu(true, 3).saved?.rtl, "방향 줄 = 2")
+        assertEquals(false, viaMenu(true, 3).saved?.rtl)
+        // 표지 = Shift+S
+        assertEquals(viaKey(true, Key.S, shift = true).p.cover, viaMenu(true, 8).p.cover, "표지 줄 = Shift+S")
+        assertFalse(viaMenu(true, 8).p.cover)
+        // 전체화면 = F11
+        assertTrue(viaMenu(true, 12).full, "전체화면 줄 = F11")
+        assertTrue(viaKey(true, Key.F11).full)
+        // 처음부터 = Home
+        assertEquals(0, viaMenu(true, 13, pos = 5).saved?.pos, "처음부터 줄 = Home")
+        assertEquals(0, viaKey(true, Key.MoveHome, pos = 5).saved?.pos)
+    }
+
+    @Test
+    fun escClosesMenuThenFullscreenThenViewer() {
+        val desktop = DesktopViewer()
+        var closed = 0
+        var show by mutableStateOf(true)
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                if (show) ComicReader("원피스 01권.cbz", pages, rec, prefs(), null, {}, {}, {}, onClose = { closed++; show = false }, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene)
+            key(scene, Key.F11); frames(scene)
+            assertTrue(desktop.fullscreen)
+            rightClick(scene, Offset(800f, 300f))
+            key(scene, Key.Escape); frames(scene, 25)
+            assertTrue(desktop.fullscreen, "첫 Esc는 메뉴만 닫는다")
+            assertEquals(0, closed)
+            key(scene, Key.Escape); frames(scene, 10)
+            assertFalse(desktop.fullscreen, "둘째 Esc는 전체화면만 나감")
+            assertEquals(0, closed)
+            key(scene, Key.Escape); frames(scene, 10)
+            assertEquals(1, closed, "셋째 Esc는 뷰어 닫기")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun hiddenBarDoesNotCatchClicks() {
+        val desktop = DesktopViewer()
+        var saved: ReadingRecord? = null
+        var closed = 0
+        val scene = scene(1600, 881) {
+            CompositionLocalProvider(LocalDesktopViewer provides desktop) {
+                ComicReader("원피스 01권.cbz", pages, rec.copy(rtl = true), prefs(), null, {}, { saved = it }, {}, { closed++ }, cache = remember { cache() })
+            }
+        }
+        try {
+            frames(scene, 15)
+            waitHide(scene)
+            assertFalse(barShown(scene))
+            // 숨은 [←] 자리를 누름 = 만화 왼쪽 1/3(오→왼이라 다음)
+            val at = Offset(20f, 20f)
+            val t = clock / 1_000_000
+            scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t)
+            frames(scene, 1)
+            scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = t + 40)
+            repeat(3) { Thread.sleep(200); frames(scene, 20) }
+            settle(scene)
+            assertEquals(0, closed, "숨은 닫기 버튼이 누름을 받지 않는다")
+            assertEquals(1, saved?.pos, "만화가 누름을 받아 넘어감")
+        } finally {
+            scene.close()
+        }
+    }
+
     // ---- 스냅샷(MOONLET_UI_SNAPSHOT_DIR이 있을 때만) ----
 
     @Test
@@ -371,27 +575,34 @@ class ComicDesktopTest {
         val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
         val out = File(dir, "png").apply { mkdirs() }
         fun shot(name: String, w: Int, h: Int, desktop: DesktopViewer?, wide: Set<Int> = emptySet(), pos: Int = 0, rtl: Boolean = true, gap: Int = 0,
-                 sheet: Boolean = false, keys: Boolean = false, bars: Boolean = false, two: Boolean = true) {
-            val p = prefs(two).also { it.gap(gap) }
+                 sheet: Boolean = false, menu: Offset? = null, hidden: Boolean = false, two: Boolean = true, vertical: Boolean = false) {
+            val p = prefs(two).also { it.gap(gap); it.vertical(vertical) }
             val content: @Composable () -> Unit = {
                 CompositionLocalProvider(LocalDesktopViewer provides desktop) {
                     ComicReader("원피스 01권.cbz", pages, rec.copy(pos = pos, rtl = rtl), p, "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache(wide) },
-                        initialSheet = sheet, initialKeys = keys, initialBars = bars)
+                        initialSheet = sheet, initialMenu = menu)
                 }
             }
-            File(out, "$name.png").writeBytes(png(scene(w, h, content)))
+            val s = scene(w, h, content)
+            frames(s, 15)
+            if (hidden) waitHide(s)
+            File(out, "$name.png").writeBytes(png(s))
         }
         val win = DesktopViewer(object : ExplorerMenu { override fun isOn() = false; override fun set(on: Boolean) = true })
         val mac = DesktopViewer()
-        shot("reader-comic-two-rtl-cover.desktop", 1600, 881, mac)
-        shot("reader-comic-two-rtl-second.desktop", 1600, 881, mac, pos = 1)
-        shot("reader-comic-two-wide-alone.desktop", 1600, 881, mac, wide = setOf(3), pos = 3)
-        shot("reader-comic-two-gap-wide.desktop", 1600, 881, mac, pos = 1, gap = 2)
-        shot("reader-comic-two-bars.desktop", 1600, 881, mac, pos = 1, bars = true)
-        shot("reader-comic-view-windows.desktop", 1600, 881, win, sheet = true)
-        shot("reader-comic-view-mac.desktop", 1600, 881, mac, sheet = true)
-        shot("reader-comic-view-windows-small.desktop", 1280, 720, win, sheet = true)
-        shot("reader-comic-keys.desktop", 1600, 881, mac, keys = true)
+        // 두 장 짝(막대 숨음)
+        shot("reader-comic-two-rtl-cover.desktop", 1600, 881, mac, hidden = true)
+        shot("reader-comic-two-rtl-second.desktop", 1600, 881, mac, pos = 1, hidden = true)
+        shot("reader-comic-two-wide-alone.desktop", 1600, 881, mac, wide = setOf(3), pos = 3, hidden = true)
+        shot("reader-comic-two-gap-wide.desktop", 1600, 881, mac, pos = 1, gap = 2, hidden = true)
+        // UX-416 G ①~⑥
+        shot("reader-comic-two-bars.desktop", 1600, 881, mac, pos = 1)
+        shot("reader-comic-two-hidden.desktop", 1600, 881, mac, pos = 1, hidden = true)
+        shot("reader-comic-context-menu.desktop", 1600, 881, mac, pos = 1, menu = Offset(900f, 200f))
+        shot("reader-comic-settings-windows.desktop", 1600, 881, win, pos = 1, sheet = true)
+        shot("reader-comic-vertical-bars.desktop", 1600, 881, mac, vertical = true)
+        shot("reader-comic-narrow-bars.desktop", 700, 881, mac, pos = 1)
+        shot("reader-comic-settings-windows-small.desktop", 1280, 720, win, sheet = true)
         // 휴대폰 보기 설정 시트는 지금 그대로(세 줄)
         shot("reader-comic-view-unchanged.phone", 360, 780, null, sheet = true, two = false)
     }
