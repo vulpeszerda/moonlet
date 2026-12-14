@@ -40,8 +40,9 @@ def _me_row(ctx: UiContext) -> dict:
     )
 
 
-def _today(now: datetime, items) -> dict:
-    """가족 '오늘' 카드: 날짜 + 할 일 줄, 누르면 할 일(집주인은 _owner_today — 개인 줄은 가족 응답에 넣지 않는다)."""
+def _today(now: datetime, items, people: dict | None = None) -> dict:
+    """가족 '오늘' 카드: 날짜 + 할 일 줄, 누르면 할 일(집주인은 _owner_today — 개인 줄은 가족 응답에 넣지 않는다).
+    그 가족에게 생일·기념일 메뉴가 켜져 있으면 자기 목록의 7일 안 날 줄(people, LEADER-1344 8절)을 끝에 단다."""
     if items is None:
         line = None
     elif items:
@@ -52,6 +53,7 @@ def _today(now: datetime, items) -> dict:
     return card(
         _date_line(now),
         line and text(line, style="body_medium", color="on_accent_soft"),
+        people,
         variant="tinted",
         spacing="xs",
         click=open_menu("checklist") if items is not None else None,
@@ -66,17 +68,39 @@ def _owner_today(ctx: UiContext, now: datetime) -> dict:
     """집주인 '오늘' 카드(결정 UP-396 ①②⑤, UX-423 안 A): 평일은 "오늘 꼭 알 것" 줄 — 9시 전 버스 맨 위 + 아침에 AI가 고른 1~2줄
     (기온은 열 때마다 새 값). 줄마다 따로 누르므로 카드 전체 click은 없다. 주말·공휴일은 날짜 + 기온 한 줄. 할 일 수는 하단 막대 숫자에만."""
     workday, rows = morning.card_lines(ctx.app.state.settings, now)
+    people = _people_row(ctx, now)
     if not workday:
-        return card(_date_line(now), *[text(t, style="body_medium", color="on_accent_soft") for _, t in rows],
+        return card(_date_line(now), *[text(t, style="body_medium", color="on_accent_soft") for _, t in rows], people,
                     variant="tinted", spacing="xs")
+    # 생일·기념일 줄(LEADER-1344 명세 8절): 버스 줄 다음, AI 줄 앞. 있으면 AI 줄은 1개까지(카드 2~3줄 유지)
+    bus, picked = [r for r in rows if r[0] == "bus"], [r for r in rows if r[0] != "bus"]
     return card(
         _date_line(now),
-        *[list_item(t, leading=icon(morning.ICONS[kind], color="accent"),
-                    action=open_menu(morning.MENUS[kind]) if kind in morning.MENUS and ctx.can(morning.MENUS[kind]) else None)
-          for kind, t in rows],
+        *[_morning_row(ctx, kind, t) for kind, t in bus],
+        people,
+        *[_morning_row(ctx, kind, t) for kind, t in (picked[:1] if people else picked)],
         variant="tinted",
         spacing="xs",
     )
+
+
+def _morning_row(ctx: UiContext, kind: str, t: str) -> dict:
+    return list_item(t, leading=icon(morning.ICONS[kind], color="accent"),
+                     action=open_menu(morning.MENUS[kind]) if kind in morning.MENUS and ctx.can(morning.MENUS[kind]) else None)
+
+
+def _people_row(ctx: UiContext, now: datetime) -> dict | None:
+    """'오늘' 카드의 생일·기념일 줄(LEADER-1344 명세 8절, 코드로 — AI가 고르는 줄이 아니다): 그 사람 목록에 7일 안(당일 포함) 날이 있으면.
+    메뉴가 꺼진 사람(가족 기본)은 없다. 한 건은 그 카드로, 여럿은 목록으로."""
+    if not ctx.can("people"):
+        return None
+    from ...people import store as people_store
+    found = people_store.home_line(ctx.session, ctx.user.id, now.date())
+    if found is None:
+        return None
+    line, where = found
+    go = open_menu("people", route=where["route"], id=where["id"]) if "id" in where else open_menu("people")
+    return list_item(line, leading=icon("cake", color="accent"), action=go, max_lines=2)
 
 
 def _recent_count(ctx: UiContext) -> int:
@@ -199,7 +223,7 @@ def home(ctx: UiContext) -> dict:
     return screen(
         "홈",
         _me_row(ctx),
-        _owner_today(ctx, now) if ctx.user.is_owner else _today(now, _checklist_items(ctx)),
+        _owner_today(ctx, now) if ctx.user.is_owner else _today(now, _checklist_items(ctx), _people_row(ctx, now)),
         *_family_row(ctx, granted),
         topics=["home", "checklist"],
         bg="bg_grouped",

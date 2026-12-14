@@ -560,6 +560,44 @@ def test_gifts_prompt_uses_tones_and_parse_rejects_bad_answers(client):  # noqa:
 # ── 8절 홈 줄 ──
 
 
+def _home_card(client, headers):
+    page = _screen(client, headers, "home").json()
+    return next(n for n in page["body"] if n.get("type") == "card" and n.get("variant") == "tinted")
+
+
+def _real_in(days, label="생신"):
+    d = dt.today_kst() + timedelta(days=days)
+    return [{"kind": "birthday", "label": label, "calendar": "solar", "month": d.month, "day": d.day}]
+
+
+def test_home_card_line_owner_and_family(client, monkeypatch):  # noqa: F811
+    from moonlet_server import morning
+    owner = login(client, OWNER)
+    rows = [("bus", "343 4분 · 3420 9분"), ("weather", "지금 −6°C"), ("news", "브리핑 한 줄")]
+    monkeypatch.setattr(morning, "card_lines", lambda settings, now: (True, list(rows)))
+    oid = _uid(client, OWNER)
+    _add(client, oid, "민수", "친구", _real_in(7, "생일"))  # 8일째 — 줄 없음
+    card = _home_card(client, owner)
+    assert [n["headline"] for n in card["children"] if n.get("type") == "list_item"] == [r[1] for r in rows]
+    _, [did] = _add(client, oid, "아버지", "아버지", _real_in(3))
+    card = _home_card(client, owner)
+    items = [n for n in card["children"] if n.get("type") == "list_item"]
+    assert [n["headline"] for n in items] == ["343 4분 · 3420 9분", "3일 뒤 아버지 생신", "지금 −6°C"]  # 버스 다음, AI 줄은 1개까지
+    assert items[1]["leading"]["name"] == "cake" and items[1]["max_lines"] == 2
+    assert items[1]["action"] == {"type": "open_menu", "key": "people", "route": "people/item", "params": {"id": str(did)}}
+    # 주말·공휴일(날짜 + 기온)에도 줄이 나온다
+    monkeypatch.setattr(morning, "card_lines", lambda settings, now: (False, [("weather", "지금 −6°C")]))
+    card = _home_card(client, owner)
+    assert [n.get("headline") or n.get("text") for n in card["children"]][1:] == ["지금 −6°C", "3일 뒤 아버지 생신"]
+    # 가족: 메뉴가 꺼져 있으면 없음 · 켜면 자기 목록 것만
+    fam = _family(client, owner, people_on=False)
+    _add(client, _uid(client, FAMILY), "할머니", "할머니", _real_in(0))
+    assert not [n for n in _home_card(client, fam)["children"] if n.get("type") == "list_item"]
+    _crew_people(client)
+    body = json.dumps(_home_card(client, fam), ensure_ascii=False)
+    assert "오늘 할머니 생신" in body and "아버지" not in body
+
+
 def test_home_line_within_7_days(client):  # noqa: F811
     login(client, OWNER)
     oid = _uid(client, OWNER)
