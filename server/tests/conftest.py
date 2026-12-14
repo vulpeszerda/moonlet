@@ -14,12 +14,15 @@ os.environ["MOONLET_STOCK_KEY"] = ""
 
 
 @pytest.fixture(autouse=True)
-def _no_real_media_tools(monkeypatch):
+def _no_real_media_tools(monkeypatch, tmp_path):
     # 기본 도구 위치(~/workspace/image-gen 등)는 이 맥에 실제로 있다. 시험이 진짜 도구를 부르거나 watch를 띄우지 않게
     # 끄고, 미디어 도구 시험(test_tools.py)만 가짜 도구를 넣는다.
     monkeypatch.setenv("MOONLET_STUDIO_TOOLS", "")
     monkeypatch.setenv("MOONLET_STUDIO_WATCH", "false")
     monkeypatch.setenv("MOONLET_GPU_WATCH", "false")  # 이 맥의 진짜 디스패처 파일을 보지 않게(test_gpu_watch.py가 가짜 파일로)
+    # 출근 알림(morning.py)은 공공데이터 API·claude를 부른다 — 띄우지 않고, 그날 줄 파일도 임시로(test_morning.py가 가짜로 시험)
+    monkeypatch.setenv("MOONLET_MORNING_WATCH", "false")
+    monkeypatch.setenv("MOONLET_MORNING_FILE", str(tmp_path / "morning.json"))
 
 
 @pytest.fixture(autouse=True)

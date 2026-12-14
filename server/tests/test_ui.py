@@ -192,14 +192,14 @@ def _menu_keys(nodes):
 
 def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     owner = login(client, OWNER)
-    texts = [n.get("text") for n in walk(screen(client, owner, "home").json()["body"])]
-    assert "오늘 할 일이 아직 없어요" in texts
-
     action(client, owner, "checklist", "add", form={"text": "휴지"})
     data = _v3(client, owner, "home")
     assert data["title"] == "홈"
     nodes = list(walk(data["body"]))
-    assert "오늘 할 일 1개 남음 · 0/1 끝냄" in [n.get("text") for n in nodes]
+    # 집주인 '오늘' 카드는 "오늘 꼭 알 것" 줄(결정 UP-396 ①, test_morning.py) — 할 일 수는 하단 막대 숫자에만 남는다
+    assert not [n for n in nodes if str(n.get("text") or "").startswith("오늘 할 일")]
+    today = next(n for n in nodes if n.get("type") == "card" and n.get("variant") == "tinted")
+    assert "click" not in today or today["click"] is None
     # 홈에는 메뉴 목록을 두지 않는다(폰 막대 끝 '전체'가 연다)
     assert [n["title"] for n in nodes if n.get("type") == "section"] == ["가족"]
     assert _menu_keys(nodes) == ["me"]
