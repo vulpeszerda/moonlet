@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
+from ... import morning
 from ...catalog import ALL_FEATURES, GROUPS
 from ...messaging import IS_NOTICE
 from ...news import feed as news_feed
@@ -40,7 +41,7 @@ def _me_row(ctx: UiContext) -> dict:
 
 
 def _today(now: datetime, items) -> dict:
-    weekday = "월화수목금토일"[now.weekday()]
+    """가족 '오늘' 카드: 날짜 + 할 일 줄, 누르면 할 일(집주인은 _owner_today — 개인 줄은 가족 응답에 넣지 않는다)."""
     if items is None:
         line = None
     elif items:
@@ -49,11 +50,32 @@ def _today(now: datetime, items) -> dict:
     else:
         line = "오늘 할 일이 아직 없어요"
     return card(
-        text(f"{now.month}월 {now.day}일 {weekday}요일 · 오늘", style="label_large", color="accent"),
+        _date_line(now),
         line and text(line, style="body_medium", color="on_accent_soft"),
         variant="tinted",
         spacing="xs",
         click=open_menu("checklist") if items is not None else None,
+    )
+
+
+def _date_line(now: datetime) -> dict:
+    return text(f"{now.month}월 {now.day}일 {'월화수목금토일'[now.weekday()]}요일 · 오늘", style="label_large", color="accent")
+
+
+def _owner_today(ctx: UiContext, now: datetime) -> dict:
+    """집주인 '오늘' 카드(결정 UP-396 ①②⑤, UX-423 안 A): 평일은 "오늘 꼭 알 것" 줄 — 9시 전 버스 맨 위 + 아침에 AI가 고른 1~2줄
+    (기온은 열 때마다 새 값). 줄마다 따로 누르므로 카드 전체 click은 없다. 주말·공휴일은 날짜 + 기온 한 줄. 할 일 수는 하단 막대 숫자에만."""
+    workday, rows = morning.card_lines(ctx.app.state.settings, now)
+    if not workday:
+        return card(_date_line(now), *[text(t, style="body_medium", color="on_accent_soft") for _, t in rows],
+                    variant="tinted", spacing="xs")
+    return card(
+        _date_line(now),
+        *[list_item(t, leading=icon(morning.ICONS[kind], color="accent"),
+                    action=open_menu(morning.MENUS[kind]) if kind in morning.MENUS and ctx.can(morning.MENUS[kind]) else None)
+          for kind, t in rows],
+        variant="tinted",
+        spacing="xs",
     )
 
 
@@ -173,10 +195,11 @@ def _family_row(ctx: UiContext, granted: set[str]) -> list:
 @ui_screen("home")
 def home(ctx: UiContext) -> dict:
     granted = granted_keys(ctx.user)
+    now = datetime.now(KST)
     return screen(
         "홈",
         _me_row(ctx),
-        _today(datetime.now(KST), _checklist_items(ctx)),
+        _owner_today(ctx, now) if ctx.user.is_owner else _today(now, _checklist_items(ctx)),
         *_family_row(ctx, granted),
         topics=["home", "checklist"],
         bg="bg_grouped",

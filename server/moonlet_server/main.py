@@ -19,6 +19,7 @@ from .files import FilesError, Transfers, tmp_dir_for
 from .files_local import LocalFiles
 from .files_remote import RemoteFiles
 from .gpu_watch import GpuWatch
+from .morning import MorningBrief
 from .harden import SecurityHeaders, private_log_fds, private_paths, sqlite_dir
 from .messaging import Messenger
 from .news.scheduler import NewsScheduler
@@ -151,6 +152,10 @@ def create_app(
             gpu_watch = GpuWatch(Path.home() / ".local" / "share" / "media-gpu", Path.home() / ".config" / "media-gpu",
                                  Path(settings.releases_dir).parent / "gpu-watch.json", db, app.state.messenger)
             gpu_watch.start()
+        # 평일 아침 출근 알림(LEADER-1342, 결정 UP-396) — 8:05 모으고 AI가 고름 → 8:10 집주인 Android. 그날 줄은 홈 카드도 읽는다
+        morning_brief = MorningBrief(settings, db, app.state.messenger, app) if settings.morning_watch else None
+        if morning_brief:
+            morning_brief.start()
         app.state.release_queue.warm()  # 재시작 뒤 첫 '배포 상태' 열기가 git fetch를 기다리지 않게(issue #708)
         app.state.rc = RemoteControl(settings, db, app.state.hub)
         app.state.screen = ScreenView(db, app.state.hub, app)  # 그리핀 화면 보기(LEADER-1029) — 사진은 메모리에만
@@ -178,6 +183,8 @@ def create_app(
         await app.state.agent_updates.close()
         if gpu_watch:
             await gpu_watch.close()
+        if morning_brief:
+            await morning_brief.close()
         app.state.claude_login.close()
         await app.state.messenger.drain()
         try:

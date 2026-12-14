@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     studio_scan_seconds: float = 15.0
     # GPU 디스패처(미디어 도구의 GPU 작업을 줄 세우는 상시 프로세스)가 멈추면 집주인에게 알린다(gpu_watch.py). 시험은 끈다.
     gpu_watch: bool = True
+    # 평일 아침 출근 알림(morning.py, 결정 UP-396): 8:05 KST에 모아 AI가 고르고 8:10에 집주인 Android로. 시험은 끈다.
+    morning_watch: bool = True
+    # 그날 아침 줄을 둘 파일. 비우면 releases_dir 옆 morning.json.
+    morning_file: str = ""
     # 원격 조종(rc.py) 로컬 창구 포트. 0이면 기능 꺼짐. 켜면 127.0.0.1에만 연다(공개 포트·Tunnel에는 없다).
     rc_local_port: int = 0
     # 로컬 창구 토큰 파일. 없으면 서버가 만든다(0600). 맥미니의 CLI(scripts/moonlet-rc)가 같은 파일을 읽는다.
