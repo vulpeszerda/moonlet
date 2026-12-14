@@ -11,6 +11,7 @@
     기사 토론만 가족도 자기 대화를 연다(LEADER-1177) — 그리핀 대화 길에 들이는 입구 검사는 nova_guest.py.
 """
 
+import json
 import tempfile
 import time
 from dataclasses import replace
@@ -44,6 +45,8 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if not ctx.user.is_owner:
             p = replace(p, tf_tools=nova_packs.GUEST_TF_TOOLS, share_tools=(), prompt=f"{p.prompt}\n\n{nova_packs.GUEST_PROMPT}")
         return p
+    if p.menu == nova_packs.PEOPLE:
+        return _people(ctx, p, target)
     if p.menu == nova_packs.NEWS:
         ui._owner_only(ctx)
         if target != nova_packs.NEWS:  # `news:…` 같은 꼴은 받지 않는다 — 대상은 정확히 news(설계 4절, PR-6 쓰기 도구 경계)
@@ -87,6 +90,29 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         return replace(p, menu=str(target), label=nova_packs.files_place(str(target), _device_name(ctx, target)))
     if p.menu == view.LIST_ROUTE:
         ui._owner_only(ctx)
+    return p
+
+
+def _people(ctx: UiContext, p: nova_packs.NovaPack, target: str | None) -> nova_packs.NovaPack:
+    """생일·기념일(LEADER-1344, UP-397 ②): 그 메뉴가 켜진 사람이 자기 목록 대화(`people:u<자기>`·`people:u<자기>:<자기 카드>`)만.
+    카드에서 연 대화는 앱 바 아래 줄이 `생일·기념일 · <이름>`이고 프롬프트에 그 사람 정보를 붙인다.
+    가족 대화는 기사 토론과 같이 tf 보내기·읽기만, 파일 보내기 없음, '이 사람은 집주인이 아니다'를 붙인다."""
+    from .people import dates as people_dates
+    from .people import store as people_store
+    found = nova_packs.parse_people(target)
+    if found is None or found[0] != ctx.user.id or not ctx.can(nova_packs.PEOPLE):
+        raise UiError("노바가 없는 메뉴예요")
+    p = replace(p, menu=str(target))
+    if found[1] is not None:
+        who = people_store.person(ctx.session, ctx.user.id, found[1])
+        if who is None:
+            raise UiError("없는 사람이에요")
+        rows = people_store.rows_by_person(ctx.session, ctx.user.id).get(who.id, [])
+        info = json.dumps(people_store.person_out(who, rows, people_dates.today_kst()), ensure_ascii=False)
+        p = replace(p, label=f"{nova_packs.PEOPLE_LABEL} · {who.name}",
+                    prompt=f"{p.prompt}\n\n## 이 대화의 사람 카드(서버가 넣는다 — 고칠 때 이 id를 쓴다)\n{info}")
+    if not ctx.user.is_owner:
+        p = replace(p, tf_tools=nova_packs.GUEST_TF_TOOLS, share_tools=(), prompt=f"{p.prompt}\n\n{nova_packs.GUEST_PROMPT}")
     return p
 
 
@@ -245,7 +271,8 @@ def harness(p: nova_packs.NovaPack, ctx: UiContext | None = None) -> dict:
     out = Harness(prompt=p.prompt, backend=nova_packs.BACKEND, model=nova_packs.MODEL, cwd=workdir(), tools=p.tools).payload()
     if ctx is not None and not ctx.user.is_owner:
         name = " ".join(str(ctx.user.display_name or "").split())[:40] or f"사용자 {ctx.user.id}"
-        out["sender"] = {"id": ctx.user.id, "name": name, "menu": nova_packs.GUEST_MENU}
+        menu = nova_packs.PEOPLE_LABEL if nova_packs.parse_people(p.menu) else nova_packs.GUEST_MENU
+        out["sender"] = {"id": ctx.user.id, "name": name, "menu": menu}
     return out
 
 

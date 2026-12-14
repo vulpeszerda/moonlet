@@ -1,6 +1,6 @@
 """화면 모듈을 불러와 등록한다. 새 화면 모듈은 여기에 추가한다."""
 
 from . import (  # noqa: F401
-    calc, cc, cc_schedule, checklist, home, news, news_ai, releases, remote, secrets, stock, stock_mandate, stock_market, studio, studio_characters, studio_shorts, tf,
+    calc, cc, cc_schedule, checklist, home, news, news_ai, people, releases, remote, secrets, stock, stock_mandate, stock_market, studio, studio_characters, studio_shorts, tf,
     usage,
 )

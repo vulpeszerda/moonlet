@@ -24,6 +24,8 @@ from .harden import SecurityHeaders, private_log_fds, private_paths, sqlite_dir
 from .messaging import Messenger
 from .news.scheduler import NewsScheduler
 from .notices import NoticeBoard
+from .people import gifts as people_gifts
+from .people.scheduler import PeopleScheduler
 from .push import FcmPushSender, NullPushSender, PushLane, PushSender
 from .rc import RemoteControl
 from .rc_local import LocalRcServer, ensure_token
@@ -121,6 +123,12 @@ def create_app(
         mandate_runner = app.state.mandate_runner = MandateRunner(app.state.stock, app.state.hub, app.state.messenger,
                                                                   claude_ask(settings, nova_packs.MODEL))
         mandate_runner.start()
+        # 생일·기념일 예약(LEADER-1344, UP-397): 매일 8:55 선물·초안(AI 한 번), 9:00 집주인 Android 알림. 날이 없으면 DB만 본다
+        # 화면 [지금 만들기]·[다시 쓰기]도 같은 호출(app.state.people_ask)
+        app.state.people_ask = people_gifts.claude(settings, nova_packs.MODEL)
+        people_scheduler = PeopleScheduler(db, app.state.hub, app.state.messenger, app.state.people_ask) if settings.people_watch else None
+        if people_scheduler:
+            people_scheduler.start()
         app.state.claude_login = ClaudeLoginManager(
             settings.claude_bin, settings.claude_config_dir, settings.claude_login_ttl_seconds
         )
@@ -173,6 +181,8 @@ def create_app(
         if rc_local:
             await rc_local.stop()
         await mandate_runner.close()
+        if people_scheduler:
+            await people_scheduler.close()
         await app.state.files.close()
         if tf_watcher:
             await tf_watcher.close()

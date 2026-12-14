@@ -93,6 +93,8 @@ class Settings(BaseSettings):
     # 브리핑 회차 작업(news/scheduler.py, LEADER-987): 정해진 시각마다 뉴스를 받아 집주인이 고른 에이전트(기본 Claude 구독, claude_bin)로
     # 고른다(news/ai.py). 시험은 끈다.
     news_watch: bool = True
+    # 생일·기념일 예약(people/scheduler.py, LEADER-1344 · UP-397): 매일 8:55 KST 선물·초안 만들기, 9:00 집주인 Android 알림. 시험은 끈다.
+    people_watch: bool = True
     # 기사 모음에 고를 수 있는 다른 에이전트(LEADER-1101 6). 값은 세션 엔진(ccengine/config.py)과 같다 — 서버는 엔진을 import하지 않는다.
     # npm 전역 설치본은 `#!/usr/bin/env node` 스크립트라 node도 절대 경로로. 로그인은 이 맥 사용자 것(~/.codex·~/.kimi-code·~/.grok).
     news_codex_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/codex"

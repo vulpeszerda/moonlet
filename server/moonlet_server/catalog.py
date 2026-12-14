@@ -50,6 +50,10 @@ FEATURES: tuple[Feature, ...] = (
     # 자기 토스증권 키로 보고 주문하는 주식(집주인 지시 LEADER-1081, 화면 UX-314). 화면 ui/screens/stock.py. 막대 고정 없음.
     # 역할 권한 그대로(UP-315) — Captain만 자동으로 갖고 Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다.
     Feature("stock", "주식", "life", 26, "trending_up"),
+    # 가족·지인 생일(음력 포함)·기념일 — 노바로 넣고 2주·3일 전 선물·초안 알림(집주인 지시 LEADER-1344, 결정 UP-397, 화면 UX-424 안 A).
+    # 화면 ui/screens/people.py. 역할 권한 메뉴(UP-397 ②) — Captain만 자동, Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다.
+    # 가족에게 켜면 각자 자기 목록만 본다(people/store.py가 owner_user_id로 거른다).
+    Feature("people", "생일·기념일", "life", 27, "cake"),
     Feature("admin.members", "구성원", "admin", 42, "person"),
     Feature("admin.roles", "역할", "admin", 43, "star"),
 )

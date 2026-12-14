@@ -28,6 +28,8 @@ from .news_mcp import SERVER_NAME as NEWS_SERVER
 from .news_mcp import TOOLS as NEWS_TOOLS
 from .nova_mcp import SERVER_NAME as NOVA_SERVER
 from .nova_mcp import TOOLS as NOVA_TOOLS
+from .people_mcp import SERVER_NAME as PEOPLE_SERVER
+from .people_mcp import TOOLS as PEOPLE_TOOLS
 from .rp_mcp import SERVER_NAME as RP_SERVER
 from .rp_mcp import HOME_TOOLS as RP_HOME_TOOLS
 from .rp_mcp import TOOLS as RP_TOOLS
@@ -60,9 +62,11 @@ NOVA_STOCK = "stock"
 # 롤플레이 도구(RP_TOOLS, rp_mcp.py — 그 세션 plays/<번호>/ 설정 읽기·고치기)를 여는 노바 대상 — `rp:<세션 번호>`만(LEADER-1210, AR-63 P2)
 NOVA_RP = "rp"
 # 롤플레이 홈 도구(RP_HOME_TOOLS — 공통 파일 읽기·쓰기, 롤플레이 목록, 모든 plays/<번호>/ 읽기·쓰기 UP-371 B)는 대상 정확히 `rp`만(LEADER-1229, UX-375). 세션 도구와 서로 못 싣는다
+# 생일·기념일 도구(PEOPLE_TOOLS, people_mcp.py — 그 사람 목록 읽기·쓰기, 쓰기는 owner_said)를 여는 노바 대상 — `people:u<사람>[:<카드>]`만(LEADER-1344)
+NOVA_PEOPLE = "people"
 # 파일 보내기(SHARE_TOOLS, share_mcp.py — 글 파일을 대화 보낸 파일 폴더에 쓰고 📎 줄)는 노바면 대상과 상관없이 연다(LEADER-1304 — 모든 노바 팩).
 # 가족 대화는 서버가 싣지 않고, 엔진 훅(Engine.share_file)도 하네스 sender가 있으면 거절한다
-ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS + SHARE_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
+ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS + SHARE_TOOLS + PEOPLE_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
@@ -123,6 +127,8 @@ class AgentProfile:
             out += RP_TOOLS
         if rp_home_allowed(scope, target):
             out += RP_HOME_TOOLS
+        if people_allowed(scope, target):
+            out += PEOPLE_TOOLS
         return out
 
     def servers(self) -> tuple[str, ...]:
@@ -149,8 +155,8 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # (docs/chat-core.md 노바 백엔드 표, Moonlet #733 — 셸·쓰기·밖 읽기·다른 MCP가 실행 전에 막힘)
     # 브리핑 홈(NOVA_NEWS_TARGETS)만 구성 쓰기 `moonlet_news`(설계 AR-52 4절), 계산기 대상(calc_allowed)만 계산 `moonlet_calc`(LEADER-1047),
     # 주식 대상(stock_allowed)만 주식 `moonlet_stock`(LEADER-1141), 롤플레이 대상(rp_allowed)만 `moonlet_rp`(LEADER-1210)
-    # 파일 보내기 `moonlet_share`는 모든 집주인 노바 팩(LEADER-1304)
-    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, CALC_SERVER, STOCK_SERVER, RP_SERVER, SHARE_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
+    # 파일 보내기 `moonlet_share`는 모든 집주인 노바 팩(LEADER-1304), 생일·기념일 대상(people_allowed)만 `moonlet_people`(LEADER-1344)
+    AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, CALC_SERVER, STOCK_SERVER, RP_SERVER, SHARE_SERVER, PEOPLE_SERVER, UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
                  backends=("claude", "codex", "grok", "kimi", "opencode")),
 )}
 
@@ -202,6 +208,17 @@ def rp_home_allowed(scope: str | None, target: str | None) -> bool:
     """롤플레이 홈 도구(`/v1/hook/rp`의 HOME_OPS)를 쓸 수 있는 세션: 노바 롤플레이 홈 대상(정확히 `rp`)만(LEADER-1229, UX-375).
     세션 대상(`rp:<번호>`)·그리핀 세션은 안 된다 — rp_allowed와 서로의 대상을 받지 않는다."""
     return scope == NOVA and (target or "") == NOVA_RP
+
+
+def people_allowed(scope: str | None, target: str | None) -> bool:
+    """생일·기념일 도구(`/v1/hook/people`)를 쓸 수 있는 세션: 노바 대상 `people:u<사람>` · `people:u<사람>:<카드>`만(서버 nova_packs.parse_people과
+    같은 꼴). 그리핀 세션도 안 된다. 그 사람에게 메뉴가 켜져 있는지·카드가 그 사람 것인지는 서버가 본다."""
+    if scope != NOVA:
+        return False
+    parts = (target or "").split(":")
+    if not (2 <= len(parts) <= 3) or parts[0] != NOVA_PEOPLE or not parts[1].startswith("u"):
+        return False
+    return all(x.isascii() and x.isdigit() for x in [parts[1][1:], *parts[2:]])
 
 
 def of(scope: str | None) -> AgentProfile:
