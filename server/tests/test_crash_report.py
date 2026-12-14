@@ -102,6 +102,31 @@ def test_breadcrumbs_drop_toss_queries_and_command_arguments(sent):
     assert [c["message"] for c in crumbs if c.get("category") == "subprocess"] == [sys.executable]
 
 
+def test_outgoing_requests_carry_no_trace_headers(sent):
+    """공공데이터포털은 sentry-trace·baggage가 붙은 요청을 400으로 거절한다(DV-13622) — 켜도 바깥 요청에 붙이지 않는다."""
+    import threading
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append({k.lower() for k in self.headers})
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    crash_report.init_sentry(_settings())
+    urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/x?serviceKey=k", timeout=5).read()
+    server.server_close()
+    assert seen and not seen[0] & {"sentry-trace", "baggage", "traceparent"}
+
+
 def test_database_errors_leave_out_parameters(sent, tmp_path):
     from moonlet_server.db import Database
 

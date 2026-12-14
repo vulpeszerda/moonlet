@@ -45,6 +45,9 @@ def init_sentry(settings: Settings) -> bool:
         environment=settings.sentry_environment,
         send_default_pii=False,
         traces_sample_rate=None,
+        # 바깥 요청에 추적 헤더(sentry-trace·baggage)를 붙이지 않는다 — 공공데이터포털 게이트웨이가 이 헤더가 붙은 요청을
+        # 400 INVALID_REQUEST_PARAMETER_ERROR로 거절한다(출근 알림 날씨·공휴일, DV-13622). 받는 쪽에 Sentry가 있는 서비스는 없다.
+        trace_propagation_targets=[],
         include_local_variables=False,
         max_request_body_size="never",
         before_send=_before_send,
