@@ -107,7 +107,7 @@ internal fun comicKey(key: Key, shift: Boolean, ctrl: Boolean, alt: Boolean): Co
     else -> null
 }
 
-/** "단축키" 시트 줄(키 · 하는 일) — A4 표 그대로. */
+/** [⚙] 팝오버 "단축키" 줄(키 · 하는 일) — UX-410 A4 표 그대로(UX-416 C). */
 internal val COMIC_SHORTCUTS = listOf(
     "→ / ←" to "화면 오른쪽 / 왼쪽 쪽으로",
     "PageDown·Space / PageUp·Backspace" to "다음 / 이전",
@@ -123,6 +123,6 @@ internal val COMIC_SHORTCUTS = listOf(
     "+ / -, Ctrl+휠" to "확대 / 축소",
     "Alt+0" to "확대 원래대로",
     "F11·Alt+Enter" to "전체화면 켜기·끄기",
-    "Esc" to "시트 닫기 → 전체화면 나가기 → 뷰어 닫기",
+    "Esc" to "메뉴 닫기 → 전체화면 나가기 → 뷰어 닫기",
     "휠" to "아래 다음 · 위 이전(긴 그림은 끝까지 스크롤한 뒤)",
 )

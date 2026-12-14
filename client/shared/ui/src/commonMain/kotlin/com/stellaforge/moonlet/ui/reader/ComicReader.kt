@@ -26,7 +26,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
-import com.stellaforge.moonlet.ui.components.MoonletSwitch
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -109,7 +110,8 @@ import kotlin.math.abs
  * 맞춤 [화면에 맞춤|폭에 맞춤]. 두 번 누르기 = 2.5배/원래대로, 벌리기 = 1~4배. 확대 중에는 밀어도 쪽이 안 넘어가고, 가장자리에서 한 번 더 밀면 넘어간다.
  * 읽는 중 아래 가운데 "12 / 180". 마지막 장에서 한 번 더 넘기면 "마지막 장이에요 / 다음: … / [이어서 열기]".
  * 데스크톱(LocalDesktopViewer, 집주인 지시 LEADER-1326 · UX-410)만: 두 장 보기(쪽 = 짝 한 벌, "12–13 / 180") · 맞춤 4가지 · 묶음 끝 설정 ·
- * 반디뷰 키·휠 · 전체화면 · [⋮] 단축키 시트. 휴대폰은 지금 그대로(쪽 = 장).
+ * 반디뷰 키·휠 · 전체화면. 틀은 얇은 도구 막대·자동 숨김·우클릭 메뉴·[⚙] 팝오버(LEADER-1337 · UX-416, ComicDesktopChrome.kt).
+ * 휴대폰은 지금 그대로(쪽 = 장, 가운데 누르기로 막대, "보기 설정" 바텀시트).
  */
 
 /** 장 그림 받아 두기: 지금 장 ±2만 들고 있는다(큰 그림 여러 장으로 메모리가 차지 않게). */
@@ -177,13 +179,15 @@ internal fun ComicReader(
     onPrev: (() -> Unit)? = null,
     /** 데스크톱이면 반디뷰식 두 장 보기·키·전체화면(UX-410). null(휴대폰·웹)이면 지금 그대로. */
     desktop: DesktopViewer? = LocalDesktopViewer.current,
-    initialKeys: Boolean = false,
+    /** (데스크톱 시험) 이 자리(px)에 우클릭 메뉴를 열어 둔 채 시작. */
+    initialMenu: Offset? = null,
 ) {
     val n = pages.names.size
     var rec by remember(record.key) { mutableStateOf(record) }
-    var bars by remember { mutableStateOf(initialBars || initialSheet) }
-    var sheet by remember { mutableStateOf(initialSheet) }
-    var keys by remember { mutableStateOf(initialKeys) }
+    // 데스크톱은 열 때 막대를 잠깐 보인다(1.5초 뒤 숨김, UX-416 E). 데스크톱 [initialSheet] = [⚙] 팝오버
+    var bars by remember { mutableStateOf(initialBars || initialSheet || desktop != null) }
+    var sheet by remember { mutableStateOf(initialSheet && desktop == null) }
+    val ui = remember { ComicChromeState(settings = initialSheet && desktop != null, menuAt = initialMenu) }
     var index by remember(pages) { mutableStateOf(record.pos.coerceIn(0, (n - 1).coerceAtLeast(0))) }
     val rtl = rec.rtl && !prefs.vertical
     val zoom = remember { Zoom() }
@@ -221,7 +225,25 @@ internal fun ComicReader(
 
     val focus = remember { FocusRequester() }
     var refocus by remember { mutableStateOf(0) }
-    if (desktop != null) LaunchedEffect(sheet, keys, refocus) { if (!sheet && !keys) runCatching { focus.requestFocus() } }
+    // 메뉴·팝오버가 닫히면 뷰어에 키 포커스를 돌린다
+    val menuOpen = ui.anyMenu
+    if (desktop != null) LaunchedEffect(menuOpen, refocus) {
+        if (menuOpen) return@LaunchedEffect
+        runCatching { focus.requestFocus() }
+        // 메뉴 popup은 닫히는 애니메이션 동안 포커스를 쥐고 있다 — 사라진 뒤 한 번 더(안 하면 Esc·키가 뷰어로 안 온다)
+        val t0 = withFrameMillis { it }
+        while (withFrameMillis { it } - t0 < 250) { /* 프레임마다 본다 */ }
+        runCatching { focus.requestFocus() }
+    }
+    // 자동 숨김(E): 마지막 움직임 뒤 1.5초. 메뉴가 열렸거나 막대 위에 있거나 슬라이더를 끄는 동안은 세지 않고, 끝나면 그때부터 다시 센다.
+    // 프레임 시계로 센다(시험이 시계를 앞당겨 볼 수 있게)
+    val hold = ui.hold
+    if (desktop != null) LaunchedEffect(ui.poke, hold, bars) {
+        if (!bars || hold) return@LaunchedEffect
+        val start = withFrameMillis { it }
+        while (withFrameMillis { it } - start < BAR_HIDE_MS) { /* 프레임마다 본다 */ }
+        bars = false
+    }
 
     // 쪽 넘기기: 앞으로 만들어질 Pager가 [goPage]를 채운다
     var goPage by remember { mutableStateOf<(Int) -> Unit>({}) }
@@ -270,7 +292,7 @@ internal fun ComicReader(
             ComicKey.FULLSCREEN -> setFullscreen(!fullscreen)
             ComicKey.ESC -> when {
                 sheet -> sheet = false
-                keys -> keys = false
+                ui.closeMenus() -> Unit
                 fullscreen -> setFullscreen(false)
                 else -> onClose()
             }
@@ -291,6 +313,7 @@ internal fun ComicReader(
         onKey(k)
         true
     }.wheelTurns(enabled = !prefs.vertical, onZoom = { onKey(if (it) ComicKey.ZOOM_IN else ComicKey.ZOOM_OUT) }, onTurn = { step(it) })
+        .chromePointer(ui, onMove = { bars = true; ui.poke++ }, onExit = { if (!ui.hold) bars = false })
 
     Box(Modifier.fillMaxSize().background(ReaderColors.COMIC_BG).then(keyMod).testTag("comic-reader")) {
         if (prefs.vertical) {
@@ -300,7 +323,8 @@ internal fun ComicReader(
                 verticalTo = { to -> scope.launch { list.animateScrollToItem(to) } }
                 onDispose { verticalTo = null }
             }
-            Box(Modifier.fillMaxSize().zoomable(zoom, onTap = { x, w -> if (x in w / 3..w * 2 / 3) bars = !bars }, onEdge = null)) {
+            // 데스크톱은 가운데 클릭이 막대를 켜고 끄지 않는다(자동 숨김이 대신함, UX-416 F)
+            Box(Modifier.fillMaxSize().zoomable(zoom, onTap = { x, w -> if (desktop == null && x in w / 3..w * 2 / 3) bars = !bars }, onEdge = null)) {
                 LazyColumn(Modifier.fillMaxSize().zoomLayer(zoom).testTag("comic-vertical"), state = list) {
                     items(n + 1) { i ->
                         if (i == n) LastCard(next, onNext, Modifier.fillMaxWidth().height(320.dp))
@@ -329,7 +353,7 @@ internal fun ComicReader(
                     beyondViewportPageCount = 1, key = { it }) { i ->
                     val here = i == cur
                     Box(Modifier.fillMaxSize().zoomable(if (here) zoom else idle,
-                        onTap = { x, w -> when { x < w / 3 -> go(-1); x > w * 2 / 3 -> go(1); else -> bars = !bars } },
+                        onTap = { x, w -> when { x < w / 3 -> go(-1); x > w * 2 / 3 -> go(1); desktop == null -> bars = !bars } },
                         onEdge = { dir -> go(dir) }), contentAlignment = Alignment.Center) {
                         when {
                             i >= spreads.size -> LastCard(next, onNext, Modifier.fillMaxSize())
@@ -347,18 +371,60 @@ internal fun ComicReader(
         if (!bars && index < n) Text(label, style = MaterialTheme.typography.labelSmall, color = ReaderColors.COMIC_TEXT,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Space.SM).background(ReaderColors.COMIC_BG).padding(horizontal = Space.SM)
                 .testTag("comic-count"))
-        if (bars) ComicBars(name, index, n, rtl, onClose, onFirst = { index = 0 }, onInfo = { onInfo(index.coerceAtMost(n - 1)) }, onSeek = { if (desktop == null) index = it else jump(it) }, onView = { sheet = true },
-            // 노바를 열기 전에 지금 쪽을 기록한다 — 돌아오면 이 쪽에서 다시 연다
-            onNova = onNova?.let { f -> { if (n > 0) save { it.copy(pos = index.coerceAtMost(n - 1), total = n) }; f("위치: 쪽 ${(index + 1).coerceAtMost(n)}/$n") } },
-            label = label.ifEmpty { "${n} / $n" },
-            desktopMenu = desktop?.let { DesktopMenu(fullscreen, onFullscreen = { setFullscreen(!fullscreen) }, onKeys = { keys = true }, onClosed = { refocus++ }) })
+        // 노바를 열기 전에 지금 쪽을 기록한다 — 돌아오면 이 쪽에서 다시 연다
+        val nova = onNova?.let { f -> { if (n > 0) save { it.copy(pos = index.coerceAtMost(n - 1), total = n) }; f("위치: 쪽 ${(index + 1).coerceAtMost(n)}/$n") } }
+        if (desktop == null) {
+            if (bars) ComicBars(name, index, n, rtl, onClose, onFirst = { index = 0 }, onInfo = { onInfo(index.coerceAtMost(n - 1)) }, onSeek = { index = it }, onView = { sheet = true },
+                onNova = nova, label = label.ifEmpty { "${n} / $n" })
+        } else {
+            // 데스크톱 틀(UX-416): 막대를 누른 뒤에도 키가 뷰어로 가게 포커스를 돌린다
+            fun act(f: () -> Unit): () -> Unit = { f(); refocus++ }
+            DesktopComicChrome(name, label.ifEmpty { "${n} / $n" }, index, n, rtl, rec.rtl, prefs, fullscreen, desktop.explorerMenu, bars, ui, ComicActions(
+                close = onClose,
+                mode = { m -> if (m == "vertical") prefs.vertical(true) else view(m == "two"); refocus++ },
+                rtl = { on -> save { it.copy(rtl = on) }; refocus++ },
+                fit = { v -> prefs.fit(v); refocus++ },
+                cover = { on -> prefs.cover(on); refocus++ },
+                gap = { g -> prefs.gap(g); refocus++ },
+                fullscreen = act { setFullscreen(!fullscreen) },
+                first = act { jump(0) },
+                info = { onInfo(index.coerceAtMost(n - 1)) },
+                seek = { jump(it); refocus++ },
+                nova = nova,
+            ))
+        }
     }
-    if (sheet) ComicSheet(prefs, rtl = rec.rtl, onRtl = { on -> save { it.copy(rtl = on) } }, desktop = desktop) { sheet = false }
-    if (keys) ShortcutSheet { keys = false }
+    if (sheet) ComicSheet(prefs, rtl = rec.rtl, onRtl = { on -> save { it.copy(rtl = on) } }) { sheet = false }
 }
 
-/** 위 막대 [⋮]의 데스크톱 줄(UX-410 A5). */
-private class DesktopMenu(val fullscreen: Boolean, val onFullscreen: () -> Unit, val onKeys: () -> Unit, val onClosed: () -> Unit)
+/**
+ * 데스크톱 마우스(UX-416 E·B): 4dp 넘게 움직이면 [onMove](막대 보임 + 숨김 타이머 다시), 창 밖으로 나가면 [onExit],
+ * 오른쪽 버튼을 누르면 그 자리에 우클릭 메뉴(누름은 먹는다 — 쪽 넘김 누르기로 가지 않게). 키 넘김은 막대를 띄우지 않는다.
+ */
+private fun Modifier.chromePointer(ui: ComicChromeState, onMove: () -> Unit, onExit: () -> Unit): Modifier = pointerInput(ui) {
+    var last: Offset? = null
+    val slop = 4.dp.toPx()
+    awaitPointerEventScope {
+        while (true) {
+            val ev = awaitPointerEvent(PointerEventPass.Initial)
+            val pos = ev.changes.firstOrNull()?.position ?: continue
+            when (ev.type) {
+                // 창에 처음 들어온 움직임은 Enter로 온다
+                PointerEventType.Move, PointerEventType.Enter -> {
+                    val l = last
+                    if (l == null || (pos - l).getDistance() > slop) { last = pos; onMove() }
+                }
+                PointerEventType.Exit -> { last = null; onExit() }
+                PointerEventType.Press -> if (ev.buttons.isSecondaryPressed) {
+                    ev.changes.forEach { it.consume() }
+                    ui.closeMenus()
+                    ui.menuAt = pos
+                }
+                else -> Unit
+            }
+        }
+    }
+}
 
 /**
  * 휠(데스크톱, A4): 아래 = 다음, 위 = 이전. 안쪽(폭·높이·원본 맞춤의 스크롤)이 먼저 쓰고, 끝에 닿아 남은 휠만 넘긴다(반디뷰 바운스).
@@ -460,11 +526,11 @@ private fun LastCard(next: String?, onNext: () -> Unit, modifier: Modifier) {
 
 @Composable
 private fun ComicBars(name: String, index: Int, n: Int, rtl: Boolean, onClose: () -> Unit, onFirst: () -> Unit, onInfo: () -> Unit, onSeek: (Int) -> Unit, onView: () -> Unit,
-                      onNova: (() -> Unit)? = null, label: String = "${(index + 1).coerceAtMost(n)} / $n", desktopMenu: DesktopMenu? = null) {
+                      onNova: (() -> Unit)? = null, label: String = "${(index + 1).coerceAtMost(n)} / $n") {
     val type = MaterialTheme.typography
     val fg = ReaderColors.COMIC_BAR_TEXT
     var menu by remember { mutableStateOf(false) }
-    val closeMenu = { menu = false; desktopMenu?.onClosed?.invoke(); Unit }
+    val closeMenu = { menu = false }
     Box(Modifier.fillMaxSize()) {
         // 바탕은 창 위끝까지, 버튼은 데스크톱 제목 줄 아래로(Windows OS 창 버튼 밑에 [⋮]이 깔리지 않게, DV-9976)
         Row(Modifier.fillMaxWidth().background(ReaderColors.COMIC_BAR).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -478,12 +544,6 @@ private fun ComicBars(name: String, index: Int, n: Int, rtl: Boolean, onClose: (
                 IconButton(onClick = { menu = true }, modifier = Modifier.testTag("reader-more")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기", tint = fg) }
                 MoonletDropdownMenu(menu, onDismissRequest = closeMenu) {
                     DropdownMenuItem(text = { Text("처음부터") }, onClick = { closeMenu(); onFirst() }, modifier = Modifier.testTag("comic-first"))
-                    // 데스크톱: 전체화면(오른쪽에 F11) · 단축키(UX-410 A5)
-                    desktopMenu?.let { d ->
-                        DropdownMenuItem(text = { Text(if (d.fullscreen) "전체화면 나가기" else "전체화면") }, onClick = { closeMenu(); d.onFullscreen() },
-                            trailingIcon = { Text("F11", style = type.labelMedium, color = MoonletTheme.colors.textMuted) }, modifier = Modifier.testTag("comic-fullscreen"))
-                        DropdownMenuItem(text = { Text("단축키") }, onClick = { closeMenu(); d.onKeys() }, modifier = Modifier.testTag("comic-keys"))
-                    }
                     DropdownMenuItem(text = { Text("파일 정보") }, onClick = { closeMenu(); onInfo() }, modifier = Modifier.testTag("comic-info"))
                 }
             }
@@ -506,12 +566,11 @@ private fun ComicBars(name: String, index: Int, n: Int, rtl: Boolean, onClose: (
 }
 
 @Composable
-private fun ComicSheet(prefs: ComicPrefs, rtl: Boolean, onRtl: (Boolean) -> Unit, desktop: DesktopViewer?, close: () -> Unit) {
+private fun ComicSheet(prefs: ComicPrefs, rtl: Boolean, onRtl: (Boolean) -> Unit, close: () -> Unit) {
     val c = MoonletTheme.colors
     BottomSheet(close) {
         SheetFrame("보기 설정", close) {
-            if (desktop != null) DesktopComicSheetBody(prefs, rtl, onRtl, desktop.explorerMenu)
-            else Column(Modifier.padding(bottom = Space.LG).testTag("comic-view-sheet"), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+            Column(Modifier.padding(bottom = Space.LG).testTag("comic-view-sheet"), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
                 Text("보기", style = MaterialTheme.typography.labelLarge, color = c.textMuted)
                 Segmented(listOf("single" to "한 장씩", "vertical" to "세로로 이어서"), if (prefs.vertical) "vertical" else "single",
                     { prefs.vertical(it == "vertical") }, Modifier.fillMaxWidth().testTag("comic-mode"))
@@ -522,72 +581,6 @@ private fun ComicSheet(prefs: ComicPrefs, rtl: Boolean, onRtl: (Boolean) -> Unit
                 Text("맞춤", style = MaterialTheme.typography.labelLarge, color = c.textMuted)
                 Segmented(listOf("screen" to "화면에 맞춤", "width" to "폭에 맞춤"), if (prefs.fitWidth) "width" else "screen",
                     { prefs.fitWidth(it == "width") }, Modifier.fillMaxWidth().testTag("comic-fit"))
-            }
-        }
-    }
-}
-
-/** 데스크톱 보기 설정(UX-410 A1): 보기 3칸 · 방향 · 두 장 보기(표지·간격, 두 장일 때만 진하게) · 맞춤 4칸 · 묶음 끝 · Windows 탐색기 스위치. */
-@Composable
-private fun DesktopComicSheetBody(prefs: ComicPrefs, rtl: Boolean, onRtl: (Boolean) -> Unit, explorer: ExplorerMenu?) {
-    val c = MoonletTheme.colors
-    val type = MaterialTheme.typography
-    val mode = when { prefs.vertical -> "vertical"; prefs.twoPage -> "two"; else -> "single" }
-    val dim = { on: Boolean -> if (on) 1f else 0.38f }
-    Column(Modifier.padding(bottom = Space.LG).testTag("comic-view-sheet"), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-        Text("보기", style = type.labelLarge, color = c.textMuted)
-        Segmented(listOf("single" to "한 장씩", "two" to "두 장씩", "vertical" to "세로로 이어서"), mode,
-            { prefs.vertical(it == "vertical"); if (it != "vertical") prefs.twoPage(it == "two") }, Modifier.fillMaxWidth().testTag("comic-mode"))
-        Text("넘기는 방향", style = type.labelLarge, color = c.textMuted)
-        Segmented(listOf("ltr" to "왼쪽→오른쪽", "rtl" to "오른쪽→왼쪽"), if (rtl) "rtl" else "ltr",
-            { if (!prefs.vertical) onRtl(it == "rtl") }, Modifier.fillMaxWidth().alpha(dim(!prefs.vertical)).testTag("comic-dir"))
-        // 두 장씩일 때만 진하게(아니면 방향 줄처럼 흐리게, 눌러도 그대로)
-        val two = mode == "two"
-        Text("두 장 보기", style = type.labelLarge, color = c.textMuted)
-        Row(Modifier.alpha(dim(two)), verticalAlignment = Alignment.CenterVertically) {
-            Text("첫 장은 표지로 따로", color = c.text, style = type.bodyLarge, modifier = Modifier.weight(1f))
-            MoonletSwitch(prefs.cover, { if (two) prefs.cover(it) }, Modifier.testTag("comic-cover"))
-        }
-        Text("두 장 사이 간격", color = c.text, style = type.bodyLarge, modifier = Modifier.alpha(dim(two)))
-        Segmented(listOf("0" to "없음", "1" to "좁게", "2" to "넓게"), prefs.gap.toString(),
-            { if (two) prefs.gap(it.toInt()) }, Modifier.fillMaxWidth().alpha(dim(two)).testTag("comic-gap"))
-        Text("맞춤", style = type.labelLarge, color = c.textMuted)
-        // 세로로 이어서는 폭 맞춤 고정이라 흐리게
-        Segmented(listOf(ComicPrefs.FIT_SCREEN to "화면에 맞춤", ComicPrefs.FIT_WIDTH to "폭에 맞춤", ComicPrefs.FIT_HEIGHT to "높이에 맞춤", ComicPrefs.FIT_ORIGINAL to "원본 크기"),
-            prefs.fit, { if (!prefs.vertical) prefs.fit(it) }, Modifier.fillMaxWidth().alpha(dim(!prefs.vertical)).testTag("comic-fit"))
-        Text("묶음 끝에서", style = type.labelLarge, color = c.textMuted)
-        Segmented(listOf(ComicPrefs.AT_END_STOP to "멈춤", ComicPrefs.AT_END_ASK to "물어보기", ComicPrefs.AT_END_FIRST to "처음으로", ComicPrefs.AT_END_NEXT to "다음 권"),
-            prefs.atEnd, { prefs.atEnd(it) }, Modifier.fillMaxWidth().testTag("comic-atend"))
-        if (explorer != null) {
-            Text("Windows", style = type.labelLarge, color = c.textMuted)
-            var on by remember(explorer) { mutableStateOf<Boolean?>(null) }
-            val scope = rememberCoroutineScope()
-            LaunchedEffect(explorer) { on = withContext(Dispatchers.Default) { explorer.isOn() } }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("탐색기 zip·cbz 우클릭에 'Moonlet으로 보기'", color = c.text, style = type.bodyLarge, modifier = Modifier.weight(1f))
-                MoonletSwitch(on == true, { want ->
-                    on = want
-                    scope.launch { on = withContext(Dispatchers.Default) { explorer.set(want); explorer.isOn() } }
-                }, Modifier.testTag("comic-explorer"), enabled = on != null)
-            }
-            Text("Windows 11은 '더 많은 옵션 표시' 안에 있어요", style = type.bodySmall, color = c.textMuted)
-        }
-    }
-}
-
-/** "단축키" 시트(UX-410 A5): 키 · 하는 일 두 칸 줄. */
-@Composable
-private fun ShortcutSheet(close: () -> Unit) {
-    val c = MoonletTheme.colors
-    BottomSheet(close) {
-        SheetFrame("단축키", close) {
-            Column(Modifier.padding(bottom = Space.LG).testTag("comic-keys-sheet"), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                COMIC_SHORTCUTS.forEach { (k, what) ->
-                    Row {
-                        Text(k, style = MaterialTheme.typography.bodyMedium, color = c.text, modifier = Modifier.weight(1f))
-                        Text(what, style = MaterialTheme.typography.bodyMedium, color = c.textMuted, modifier = Modifier.weight(1f))
-                    }
-                }
             }
         }
     }

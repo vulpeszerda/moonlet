@@ -225,6 +225,23 @@ class ContrastTest {
         }
     }
 
+    // 데스크톱 만화 뷰어 막대(UX-416): 늘 다크로 그린다. 작은 분할 버튼 고른 칸 = accent_fill 면 + on_accent 글,
+    // 막대 = COMIC_BAR 92% — 만화가 흰 쪽이면 그 위에 겹치니 흰 바탕에 섞은 색 위에서 잰다.
+    @Test
+    fun desktopComicBarReadable() {
+        val d = DarkMoonletColors
+        val bar = ReaderColors.COMIC_BAR.copy(alpha = 0.92f).compositeOver(Color.White)
+        val graphic = mapOf("accent_fill/track(작은 분할 버튼 고른 칸)" to (d.accentFill to d.track))
+        val text = mapOf(
+            "on_accent/accent_fill(작은 분할 버튼 고른 글)" to (d.onAccent to d.accentFill),
+            "COMIC_TEXT/COMIC_BAR 92% over 흰색(쪽수)" to (ReaderColors.COMIC_TEXT to bar),
+            "COMIC_BAR_TEXT/COMIC_BAR 92% over 흰색(막대 글)" to (ReaderColors.COMIC_BAR_TEXT to bar),
+        )
+        val failures = graphic.filter { (_, p) -> contrast(p.first, p.second) < 3.0 }.keys +
+            text.filter { (_, p) -> contrast(p.first, p.second) < 4.5 }.keys
+        assertTrue(failures.isEmpty(), "대비 부족: $failures " + (graphic + text).mapValues { (_, p) -> (contrast(p.first, p.second) * 100).toInt() / 100.0 })
+    }
+
     private fun check(min: Double, pairs: MoonletColors.() -> Map<String, Pair<Color, Color>>) {
         val failures = themes.flatMap { (theme, colors) ->
             colors.pairs().mapNotNull { (name, pair) ->
