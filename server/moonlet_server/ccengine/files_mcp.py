@@ -22,8 +22,10 @@ TIDY_OPS = ("tidy_plan", "tidy_close", "tidy_schedule")
 # 읽을 폴더 목록(LEADER-1362 1번 2단계, 집주인 결정 UP-417 D — 서버 files_scope.py) · 두 버전 비교(2번)
 SCOPE_OPS = ("read_scope", "allow_folder", "disallow_folder")
 COMPARE = "compare"
-SAID_OPS = WRITE_OPS + ("tidy_schedule", "allow_folder", "disallow_folder")  # 엔진이 owner_said를 맞대 보는 도구
-OPS = READ_OPS + WRITE_OPS + TIDY_OPS + SCOPE_OPS + (COMPARE,)
+BUNDLE = "bundle"  # 서류 묶음(LEADER-1362 4번 — 서버 files_bundle.py): 맥미니에 폴더·PDF로 복사
+BUNDLE_WAIT = 600.0  # 묶음은 PC에서 가져오기까지 기다린다(서버 한도 540초) — MCP 쪽 기다림(650초)보다 짧게
+SAID_OPS = WRITE_OPS + ("tidy_schedule", "allow_folder", "disallow_folder", BUNDLE)  # 엔진이 owner_said를 맞대 보는 도구
+OPS = READ_OPS + WRITE_OPS + TIDY_OPS + SCOPE_OPS + (COMPARE, BUNDLE)
 READ_TEXT_MAX = 1024 * 1024  # 한 답에서 한 파일을 읽는 글 양(UX-435 3절) — filesdesk가 센다
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 PATHS_MAX = 100  # 한 계획 건수 한도(휴지통 API 한도와 같다)
@@ -118,6 +120,17 @@ _TOOLS = [
          "weekday": {"type": "integer", "minimum": 0, "maximum": 6, "description": "0 월 · 1 화 · 2 수 · 3 목 · 4 금 · 5 토 · 6 일"},
          "hour": {"type": "integer", "minimum": 0, "maximum": 23, "description": "시(0~23, 한국 시간)"},
          "owner_said": _OWNER_SAID}, "required": ["weekday", "hour", "owner_said"]}},
+    {"name": "bundle", "description": "서류 묶음: items(기기·경로)를 맥미니 '문서/Moonlet 묶음/<name> <오늘 날짜>/'에 복사한다(원본은 그대로, 같은 이름 폴더면 ' (2)'). "
+                                     "as가 pdf·both면 같은 폴더에 '<name>.pdf' 하나 — PDF는 쪽 그대로, 그림은 한 장 한 쪽, items 순서대로. "
+                                     "hwp·docx·xlsx 등은 PDF에 못 넣고 폴더에만(pdf_skipped). 한 번에 100개 · 합계 1GB까지(넘으면 거절). "
+                                     "이 휴대폰·이 PC(local)와 꺼진 PC 파일은 못 가져온다(failed). 결과: place·files·pdf{name, pages}·pdf_skipped·failed. "
+                                     "묶음 계획을 보이고 확인받은 그대로만.",
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string", "description": "묶음 이름(예 \"2025 연말정산\") — 폴더 이름 앞부분과 PDF 이름"},
+         "items": {"type": "array", "minItems": 1, "maxItems": PATHS_MAX, "description": f"묶을 파일 순서대로({PATHS_MAX}개까지)",
+                   "items": {"type": "object", "properties": {"target": _TARGET, "path": _FILE}, "required": ["target", "path"]}},
+         "as": {"type": "string", "enum": ["folder", "pdf", "both"], "description": "폴더로 · PDF로 · 둘 다(집주인이 말하지 않았으면 both)"},
+         "owner_said": _OWNER_SAID}, "required": ["name", "items", "as", "owner_said"]}},
 ]
 _TOOLS.sort(key=lambda t: OPS.index(t["name"]))  # 목록 순서 = OPS(팩 FILES_TOOLS와 같게)
 

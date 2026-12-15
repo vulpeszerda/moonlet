@@ -423,31 +423,36 @@ async def copy(body: CopyBody, user: CurrentUser, request: Request) -> dict:
     앱은 `GET /api/files/xfer/{id}`로 receiving → delivering → done을 본다. files_log에 op=copy 한 줄(끝날 때).
     """
     _owner(user)
-    app = request.app
-    transfers = _transfers(request)
-    src, dst = body.from_target, body.to_target
+    xfer = await start_copy(request.app, user.id, body.from_target, body.path, body.to_target, body.dir, body.on_conflict)
+    return {"xfer": _transfers(request).out(xfer)}
+
+
+async def start_copy(app, user_id: int, src: str, path: str, dst: str, dir: str, on_conflict: str, quiet: bool = False) -> Xfer:
+    """보내기 한 건을 시작한다(파일 화면 /copy와 파일 노바 서류 묶음 files_bundle.py가 함께 쓴다). 끝은 xfer.state로 본다.
+    quiet면 끝날 때 files_log 줄을 남기지 않는다(묶음은 묶음 하나에 한 줄)."""
+    transfers: Transfers = app.state.files
     for t in (src, dst):
         if t != SERVER:
-            _device(request, t)
+            device_of(app, t)
     if src == SERVER:
-        source, size = await app.state.files_local.readable(body.path)
+        source, size = await app.state.files_local.readable(path)
         name = source.name
     else:
         source, size = None, 0
-        name = re.split(r"[\\/]", body.path.rstrip("\\/"))[-1] or body.path
+        name = re.split(r"[\\/]", path.rstrip("\\/"))[-1] or path
     if dst == SERVER:
-        dest = await app.state.files_local.writable(body.dir, name, body.on_conflict)
+        dest = await app.state.files_local.writable(dir, name, on_conflict)
     else:
-        dest = await app.state.files_remote.writable(dst, body.dir, name, body.on_conflict)
+        dest = await app.state.files_remote.writable(dst, dir, name, on_conflict)
     # 맥미니끼리만 임시 파일이 필요 없는 길이 없다(복사본을 임시 파일로 만든 뒤 옮긴다)
-    transfers.reserve(size, user.id, src, needs_tmp=src != SERVER or dst == SERVER)
+    transfers.reserve(size, user_id, src, needs_tmp=src != SERVER or dst == SERVER)
     if dst != SERVER:
-        transfers.reserve(0, user.id, dst, needs_tmp=False)
+        transfers.reserve(0, user_id, dst, needs_tmp=False)
     host = SERVER_NAME if src == SERVER else app.state.rc.host(src)
     to_host = SERVER_NAME if dst == SERVER else app.state.rc.host(dst)
-    xfer = transfers.create(user_id=user.id, target=src, dir="copy", path=body.path if source is None else str(source),
-                            name=name, size=size, source=source, on_conflict=body.on_conflict, host=host,
-                            to_target=dst, dest=dest, to_host=to_host,
+    xfer = transfers.create(user_id=user_id, target=src, dir="copy", path=path if source is None else str(source),
+                            name=name, size=size, source=source, on_conflict=on_conflict, host=host,
+                            to_target=dst, dest=dest, to_host=to_host, quiet=quiet,
                             sized=asyncio.Event() if source is None else None)
     if source is not None:  # 맥미니 원본: 임시 파일 없이(맥미니로 받을 때만 copy_in이 만든다)
         xfer.received = size
@@ -456,7 +461,7 @@ async def copy(body: CopyBody, user: CurrentUser, request: Request) -> dict:
         await app.state.files_remote.send(xfer)
         if xfer.size == 0 and xfer.state == "receiving":
             await hand_off(app, xfer)
-    return {"xfer": transfers.out(xfer)}
+    return xfer
 
 
 @router.get("/dl")
