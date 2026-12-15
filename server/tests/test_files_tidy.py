@@ -209,7 +209,7 @@ def test_app_sent_message_is_not_owner_said(cfg, monkeypatch):  # noqa: F811
     e._live_turn = lambda s, t: SimpleNamespace(session_id=s, id=t)
     e.enqueue = lambda sid, prompt, *a: False
     calls = []
-    monkeypatch.setattr(filesdesk.link, "request", lambda url, tf, method, path, body=None: calls.append(path) or {"ok": True, "data": {"ok": True}})
+    monkeypatch.setattr(filesdesk.link, "request", lambda url, tf, method, path, body=None, wait=None: calls.append(path) or {"ok": True, "data": {"ok": True}})
     sid = e.store.add_session(0, "노바", "claude-sonnet-5", None, "claude", scope="nova", target="files")["id"]
     e._scopes[sid] = "nova"
     e.harnesses[sid] = {"prompt": "", "model": None, "cwd": "/", "tools": []}

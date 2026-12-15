@@ -205,7 +205,7 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
         owner = _owner_id(public_app)
         if owner is None:
             return {"ok": True, "data": {"ok": False, "error": "집주인 계정이 없어요"}}
-        data = await files_nova.run(public_app, owner, op, body.args)
+        data = await files_nova.run(public_app, owner, op, body.args, body.session)
         if (op in files_nova.WRITE_OPS or op == "tidy_close") and data.get("ok"):  # 정리안을 끝내면 첫 화면 줄도 사라지게
             # 넓은 창에서 옆 칸에 남은 폴더 화면이 다시 읽게(앱 FilesNova.TOPIC). 휴대폰은 폴더로 돌아올 때 다시 읽는다
             try:
@@ -234,6 +234,7 @@ class TidyRunRequest(BaseModel):
 class FilesRequest(BaseModel):
     target: str = Field(default="", max_length=200)
     args: dict[str, Any] = {}
+    session: int | None = None  # 엔진 대화 번호 — 이 휴대폰 파일 읽기가 그 대화를 연 기기를 찾는다(LEADER-1360)
 
 
 class PeopleRequest(BaseModel):  # 생일·기념일·요리 노바 도구 — 세션 대상과 도구 인자

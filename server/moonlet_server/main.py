@@ -16,6 +16,7 @@ from .config import Settings, check_startup, get_settings
 from .crash_report import init_sentry
 from .db import Database
 from .files import FilesError, Transfers, tmp_dir_for
+from .files_bridge import LocalBridge
 from .files_local import LocalFiles
 from .files_remote import RemoteFiles
 from .gpu_watch import GpuWatch
@@ -184,6 +185,7 @@ def create_app(
         app.state.files.start()
         app.state.files_local = LocalFiles(app.state.files)
         app.state.files_remote = RemoteFiles(app.state.rc, app.state.files)
+        app.state.files_bridge = LocalBridge(db, app.state.hub)  # 파일 노바가 이 휴대폰 파일을 읽는 길(LEADER-1360)
         # 파일 노바 주간 정리안(LEADER-1362 3번, UP-418·419) — 기본 일요일 10:00 다운로드·데스크톱 → AI 한 번 → 집주인 Android + 파일 첫 화면 줄
         from .files_tidy import TidyScheduler
         tidy = app.state.files_tidy = TidyScheduler(app, db, app.state.messenger, settings=settings)

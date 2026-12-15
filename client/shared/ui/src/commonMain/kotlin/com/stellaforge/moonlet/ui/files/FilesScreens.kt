@@ -437,7 +437,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                 }
             }
         }
-        reading?.let { r -> Reader(host, r, onChange = { reading = it }) }
+        reading?.let { r -> Reader(host, r, onChange = { reading = it }, filesMenu = true) }
         sheet?.let { t ->
             val close = { sheet = null }
             BottomSheet(close) {
@@ -486,7 +486,7 @@ internal fun AccessSheet(onAllow: () -> Unit, onClose: () -> Unit) {
  * 뒤로 오면 같은 책을 다시 띄워 기록한 자리(읽는 자리는 쪽을 넘길 때마다 기록)에서 연다. 그림 폴더는 처음 누른 그림(start) 대신 기록한 쪽으로.
  */
 @Composable
-internal fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -> Unit) {
+internal fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -> Unit, filesMenu: Boolean = false) {
     val shelf = remember(host) { ApiShelf(host.core) }
     if (host.covered { route, params -> chatNative(route, params) != null }) return
     ReaderDialog(r, shelf,
@@ -496,8 +496,21 @@ internal fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -
             onChange(r.copy(start = null))
             host.push(com.stellaforge.moonlet.ui.components.NOVA_NEW_ROUTE,
                 com.stellaforge.moonlet.ui.components.novaParams(novaPlace(LIBRARY_NOVA, "book", r.source, r.path), seen))
+        },
+        // 열기 실패 화면의 [노바에게 묻기](UX-433 ①'): 파일 메뉴에서 연 뷰어만. 뷰어를 닫고 파일 노바 새 대화 — 첫 질문은 채워만 둔다
+        onAskFiles = if (!filesMenu) null else { f, error ->
+            onChange(null)
+            FilesNova.open(host::push)(com.stellaforge.moonlet.ui.components.NOVA_NEW_ROUTE, askWhyNotOpen(f, error))
         })
 }
+
+/** 열리지 않은 파일을 파일 노바에게 묻는 새 대화 params: 대상 `files:file:<기기>:<경로>` · 보던 화면(파일 정보 + 뷰어 오류) · 첫 질문(채워만 둠). */
+internal fun askWhyNotOpen(f: ReadRequest, error: String): Map<String, String> =
+    com.stellaforge.moonlet.ui.components.novaParams(novaPlace(FILES_NOVA, "file", f.source, f.path),
+        fileNova(f.sourceName, f.path, FileEntry(f.name, f.path, if (f.folder) "dir" else "file", f.size), null) + "\n뷰어 열기 실패: $error") +
+        (com.stellaforge.moonlet.ui.components.NOVA_PROMPT_PARAM to WHY_NOT_OPEN)
+
+internal const val WHY_NOT_OPEN = "이 파일이 왜 안 열리는지 봐 줘"
 
 /**
  * 기기 시트(LEADER-1361 1번): 준비 안 됐으면 이유 두 줄 → 정보 줄(OS·상태·마지막 연결·원래 이름) → [이름 바꾸기].
@@ -767,6 +780,15 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                         // 기기끼리 보내기(LEADER-1361 7번) — 고른 것 중 파일만(폴더는 보내지 않는다)
                         DropdownMenuItem(text = { Text("다른 기기로 보내기") }, enabled = chosen.any { !it.isDir }, modifier = Modifier.testTag("sel-send"),
                             onClick = { selMenu = false; sending = chosen.filter { !it.isDir }; selected.clear() })
+                        // 고른 것을 파일 노바에게(UX-433 ③): 그 폴더 대상 새 대화, '보던 화면' 맨 앞에 고른 파일 경로. 폴더만 골라도 보인다
+                        DropdownMenuItem(text = { Text("노바에게 묻기") }, modifier = Modifier.testTag("sel-ask-nova"), onClick = {
+                            selMenu = false
+                            val paths = chosen.map { it.path }
+                            selected.clear()
+                            FilesNova.open(host::push)(com.stellaforge.moonlet.ui.components.NOVA_NEW_ROUTE,
+                                com.stellaforge.moonlet.ui.components.novaParams(novaPlace(FILES_NOVA, "dir", target, path),
+                                    chosenNova(paths, dirNova(targetName, path, shown, total, false))))
+                        })
                         DropdownMenuItem(text = { Text("이름 바꾸기") }, enabled = chosen.size == 1, onClick = { selMenu = false; renaming = chosen.firstOrNull() })
                         DropdownMenuItem(text = { Text("모두 선택") }, onClick = { selMenu = false; shown.forEach { if (it.path !in selected) selected += it.path } })
                         DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { selMenu = false; trashing = chosen })
@@ -836,7 +858,8 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         }
         conflict.value?.let { ConflictSheet(it) }
         sending?.let { list -> SendFlow(host, target, targetName, list) { sending = null } }
-        reading?.let { r -> Reader(host, r, onChange = { reading = it }) }
+        // 서재에서 연 폴더(readingOnly)의 뷰어에는 [노바에게 묻기]가 없다(UX-433 ①' — 파일 메뉴 뷰어만)
+        reading?.let { r -> Reader(host, r, onChange = { reading = it }, filesMenu = !readingOnly) }
     }
 }
 

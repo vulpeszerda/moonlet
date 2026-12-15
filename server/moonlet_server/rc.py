@@ -45,10 +45,13 @@ OPS = (*DEVICE_OPS, "batch")
 # OPS에 넣지 않아 AI 로컬 창구(rc_local /rc/do → run → validate)는 bad_op로 거절한다. 기록은 rc_log가 아니라 files_log.
 # fs_search(모든 기기에서 찾기, UX-434 4번)는 그 뒤 앱만 안다 — 옛 앱은 needs_update로 돌아온다.
 # fs_move(같은 기기 안 다른 폴더로)는 파일 노바 쓰기(LEADER-1361 3번)부터 — 모르는 옛 앱은 needs_update
-FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search", "fs_move")
+# fs_read(바이트 범위 읽기 — 파일 노바가 파일·zip 속을 읽는다, LEADER-1360)도 그 뒤 앱만 안다
+FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search", "fs_move",
+          "fs_read")
 # 나머지 10초. fs_search는 기기가 10초까지 찾고 답할 여유를 더한다.
-FS_TIMEOUTS = {"fs_list": 15.0, "fs_preview": 15.0, "fs_trash": 30.0, "fs_search": 15.0}
+FS_TIMEOUTS = {"fs_list": 15.0, "fs_preview": 15.0, "fs_trash": 30.0, "fs_search": 15.0, "fs_read": 20.0}
 FS_PATHS_MAX = 100
+FS_READ_MAX = 1024 * 1024  # fs_read 한 번에 받는 양(base64로 1.4MB — 결과 한도 4MB 아래)
 # 기록에 남길 요청 출처(#834). 부른 쪽(scripts/moonlet-rc)이 자기 env·PID에서 채운다 — actor(표시 이름)와 따로.
 # 그리핀 턴이면 세션 엔진이 넣어 준 MOONLET_CC_SESSION·MOONLET_CC_TURN이 들어온다. 정한 칸만, 짧게 남긴다.
 ORIGIN_KEYS = ("cc_session", "cc_turn", "pid", "ppid", "cwd")
@@ -197,7 +200,17 @@ def validate_fs(op: str, args: dict[str, Any]) -> dict[str, Any]:
             kind = args.get("kind")
             if kind not in ("text", "thumb"):
                 raise RcError(400, "bad_args", "kind는 text|thumb입니다")
-            return {"path": need_path("path"), "kind": kind, "max_bytes": 65536, "max_side": 320}
+            side = args.get("max_side", 320)  # 파일 노바 그림 읽기는 1024(LEADER-1360), 파일 화면은 320
+            if isinstance(side, bool) or not isinstance(side, int) or not 16 <= side <= 1024:
+                raise RcError(400, "bad_args", "max_side는 16~1024입니다")
+            return {"path": need_path("path"), "kind": kind, "max_bytes": 65536, "max_side": side}
+        case "fs_read":
+            offset, length = args.get("offset"), args.get("length")
+            if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+                raise RcError(400, "bad_args", "offset은 0 이상 정수입니다")
+            if isinstance(length, bool) or not isinstance(length, int) or not 1 <= length <= FS_READ_MAX:
+                raise RcError(400, "bad_args", f"length는 1~{FS_READ_MAX}입니다")
+            return {"path": need_path("path"), "offset": offset, "length": length}
         case "fs_rename":
             return {"path": need_path("path"), "name": need_str("name", 255)}
         case "fs_search":

@@ -34,10 +34,17 @@ def test_pack_tools_match_engine_and_library_stays_read_only():
     # 한 문장에 한 줄(UX-438 — 360dp에서 문장이 줄 끝에서 섞여 접히지 않게) + tf 줄
     assert nova_packs.greeting(files).split("\n") == [
         "이름을 몰라도 물어보면 찾아요", "보고 있는 폴더·파일을 알고 있어요", "바꾸기 전에 먼저 보여 주고 물어봐요", nova_packs.NOTE]
-    # 찾기 규칙(UX-435): find로 찾고, 위치 꼴, 꺼진 기기 알림, 내용은 아직 못 읽음
-    for phrase in ("find로 찾는다", "<기기> · <폴더 경로> · <이름> (<날짜>)", "3개까지 번호로", "꺼져 있어 거기는 못 봤어요", "파일을 열어 보세요"):
+    # 찾기 규칙(UX-435): find로 찾고, 위치 꼴, 꺼진 기기 알림. 내용은 이제 read로 읽는다(LEADER-1360)
+    for phrase in ("find로 찾는다", "<기기> · <폴더 경로> · <이름> (<날짜>)", "3개까지 번호로", "꺼져 있어 거기는 못 봤어요", "찾은 파일을 read"):
         assert phrase in files.prompt, phrase
+    assert "파일 내용은 아직 못 읽는다" not in files.prompt
     assert "find" not in " ".join(library.own_tools)  # 서재 노바엔 없다
+    # 파일 읽기(LEADER-1360, UX-433): 보던 화면 + 도구로 읽은 것만 근거, 압축을 기기에 풀어 쓰는 도구 없음, "풀어 줘"는 속을 보여 주고 파일 화면 안내
+    for phrase in ("'보던 화면'과 도구로 읽은 것만 근거로 쓴다", "압축을 기기에 풀어 쓰는 도구는 없다", "파일 화면에서 직접 하는 길", "zip_check", "후보"):
+        assert phrase in files.prompt, phrase
+    assert "'보던 화면'·도구 결과에 있는 이름·크기·날짜만 쓴다" not in files.prompt
+    # 서재 노바는 그대로(도구 없음, 원문에 없고 "안 읽은 내용을 미리 말하지 않는다"와 부딪힌다)
+    assert "zip_check" not in library.prompt and "archive_read" not in library.prompt
 
 
 def _h(home, tools):
@@ -80,16 +87,23 @@ def test_engine_hook_needs_owner_said_in_latest_owner_message(cfg, monkeypatch):
     e._live_turn = lambda s, t: SimpleNamespace(session_id=s, id=t)
     calls = []
 
-    def request(url, token_file, method, path, body=None):
+    waits = []
+
+    def request(url, token_file, method, path, body=None, timeout=None):
         calls.append((method, path, body))
+        waits.append(timeout)
         return {"ok": True, "data": {"ok": True}}
 
     monkeypatch.setattr(filesdesk.link, "request", request)
     target = "files:dir:server:/Users/stella/Downloads"
     sid = e.store.add_session(0, "노바", "claude-sonnet-5", None, "claude", scope="nova", target=target)["id"]
-    # 읽기는 확인 말 없이
+    # 읽기는 확인 말 없이. 대화 번호(session)를 함께 넘긴다 — 이 휴대폰 파일 읽기가 그 대화를 연 기기를 찾는다(LEADER-1360)
     assert asyncio.run(filesdesk.call(e, sid, 1, "list_dir", {"target": "server", "path": "/Users/stella/Downloads"}))["ok"]
-    assert calls == [("POST", "/files/list_dir", {"target": target, "args": {"target": "server", "path": "/Users/stella/Downloads"}})]
+    assert calls == [("POST", "/files/list_dir", {"target": target, "args": {"target": "server", "path": "/Users/stella/Downloads"},
+                                                  "session": sid})]
+    # 파일 읽기 도구도 확인 말 없이, 더 오래 기다린다(zip 진단은 서버가 90초까지 읽는다)
+    assert asyncio.run(filesdesk.call(e, sid, 1, "zip_check", {"target": "server", "path": "/Users/stella/Downloads/a.zip"}))["ok"]
+    assert calls.pop()[1] == "/files/zip_check" and waits[-1] == filesdesk.READ_WAIT > waits[0]
     trash = {"target": "server", "paths": ["/Users/stella/Downloads/setup (1).exe"]}
     e.store.add_event(sid, None, "user", {"text": "다운로드에서 설치 파일 정리해 줘"})
     # 계획만 보인 단계: 확인 말 없음 · 대화에 없는 말 → 거절(서버에 안 감)
@@ -173,9 +187,13 @@ def test_plan_runs_on_mac_mini_and_logs_by_nova(client, tmp_path, monkeypatch): 
 def test_local_device_library_and_other_targets_are_refused(client):  # noqa: F811
     login(client, OWNER)
     local = _local(client)
-    post = lambda target, args: local.post("/files/list_dir", json={"target": target, "args": args}, headers=AUTH).json()["data"]
-    got = post("files:dir:local:/storage/emulated/0/Download", {"target": "local", "path": "/storage/emulated/0/Download"})
+    post = lambda target, args, op="list_dir": local.post(f"/files/{op}", json={"target": target, "args": args}, headers=AUTH).json()["data"]
+    # 이 휴대폰 파일: 바꾸기는 거절, 보기는 그 대화를 연 앱이 있어야(없으면 지어내지 않고 바로 "열어 둔 동안만" — LEADER-1360)
+    got = post("files:dir:local:/storage/emulated/0/Download", {"target": "local", "path": "/storage/emulated/0/Download/a", "name": "b",
+                                                                "owner_said": "해"}, "rename")
     assert got["ok"] is False and "이 휴대폰·이 PC 파일은 아직 바꿀 수 없어요" in got["error"]
+    got = post("files:dir:local:/storage/emulated/0/Download", {"target": "local", "path": "/storage/emulated/0/Download"})
+    assert got["ok"] is False and "열어 둔 동안만 읽을 수 있어요" in got["error"]
     for target in ("library", "library:dir:server:/a", "stock", ""):
         assert post(target, {"target": "server", "path": "/"})["ok"] is False, target
     assert post("files", {"target": "nope-device", "path": "/"})["error"] == "기기가 없어요"
@@ -306,7 +324,7 @@ def test_engine_hook_allows_five_finds_per_answer(cfg, monkeypatch):  # noqa: F8
     e = _bare_engine(cfg)
     e._live_turn = lambda s, t: SimpleNamespace(session_id=s, id=t)
     calls = []
-    monkeypatch.setattr(filesdesk.link, "request", lambda url, tf, method, path, body=None: calls.append(path) or {"ok": True, "data": {"ok": True}})
+    monkeypatch.setattr(filesdesk.link, "request", lambda url, tf, method, path, body=None, wait=None: calls.append(path) or {"ok": True, "data": {"ok": True}})
     sid = e.store.add_session(0, "노바", "claude-sonnet-5", None, "claude", scope="nova", target="files")["id"]
     got = [asyncio.run(filesdesk.call(e, sid, 7, "find", {"query": f"낱말{i}"}))["ok"] for i in range(6)]
     assert got == [True] * 5 + [False] and calls == ["/files/find"] * 5

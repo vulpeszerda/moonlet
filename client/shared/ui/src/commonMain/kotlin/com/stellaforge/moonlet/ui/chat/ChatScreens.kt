@@ -2,6 +2,7 @@ package com.stellaforge.moonlet.ui.chat
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -98,7 +99,7 @@ private fun browser(host: NativeHost): (String) -> Unit {
  * 대화(LEADER-704). 화면 사이 이동은 SDUI 화면과 같다 — 여는 화면은 지금 탭 스택 맨 위에 쌓고, 보관한 뒤에는 목록으로 돌아간다.
  * 새 세션 화면에서 바꿔 든 대화면 보낸 말풍선·상단 바·입력창·포커스를 이어 받아 첫 프레임부터 그린다(LEADER-741).
  */
-private class SessionScreen(private val host: NativeHost, sid: Int) : NativeScreen {
+private class SessionScreen(private val host: NativeHost, private val sid: Int) : NativeScreen {
     val state = ChatSession(host.core.chat, sid, host.scope, host::apiError, host.core.chatCache.handle(host.core.chat.space), work = host.work,
         connection = host.core.realtime.state).also { s ->
         (host.replaced as? NewScreen)?.state?.handoff()?.let(s::seed)
@@ -107,6 +108,11 @@ private class SessionScreen(private val host: NativeHost, sid: Int) : NativeScre
 
     @Composable
     override fun Content(chrome: NativeChrome) = ChatFrame(host) {
+        // 이 대화가 열려 있는 동안 서버에 알린다 — 파일 노바가 이 기기 파일을 읽을 때 이 앱에 부탁한다(LEADER-1360, UX-433 3절)
+        DisposableEffect(sid) {
+            host.core.filesBridge.opened(sid)
+            onDispose { host.core.filesBridge.closed(sid) }
+        }
         val base by host.core.route.base.collectAsState()
         ChatSessionScreen(
             session = state,

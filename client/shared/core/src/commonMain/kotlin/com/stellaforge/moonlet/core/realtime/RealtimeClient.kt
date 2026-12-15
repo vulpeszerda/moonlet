@@ -59,6 +59,8 @@ class RealtimeClient(
     private val onRemoteCommand: (JsonObject) -> Unit = {},
     /** 그리핀 화면 보기 찍기 요청 screen_req(core/screen, LEADER-1029). 받기 루프를 막지 않게 바로 돌아와야 한다. */
     private val onScreenRequest: (JsonObject) -> Unit = {},
+    /** 파일 노바의 이 기기 파일 읽기 요청 files_req(core/files/LocalFilesBridge, LEADER-1360). 받기 루프를 막지 않게 바로 돌아와야 한다. */
+    private val onFilesRequest: (JsonObject) -> Unit = {},
     /** ready를 받을 때마다(연결마다). */
     private val onReady: () -> Unit = {},
     /** 처음 붙기 전에 한 번 기다릴 것(주소 고르기의 첫 확인). */
@@ -208,6 +210,7 @@ class RealtimeClient(
                         "cc" -> onGriffin(obj)
                         "rc", "rc_off" -> onRemoteCommand(obj)
                         "screen_req" -> onScreenRequest(obj)
+                        "files_req" -> onFilesRequest(obj)
                     }
                 }
             } finally {
