@@ -4,7 +4,9 @@
 **복사**하고, 고르면 같은 폴더에 `<이름>.pdf` 하나로 잇는다(폴더로 · PDF로 · 둘 다 — 집주인 답 UP-420).
 - 원본은 옮기거나 지우지 않는다(복사만). 같은 이름 폴더가 있으면 ` (2)`를 붙인다(덮지 않음).
 - 한도: 한 번에 100개 · 합계 1GB — 넘으면 아무것도 만들지 않고 거절한다.
-- 연결된 PC 파일은 기기끼리 보내기 길(routers/files.start_copy, LEADER-1361 7번)로 가져온다. 이 휴대폰·이 PC(local)는 아직 못 가져온다.
+- 연결된 PC 파일은 기기끼리 보내기 길(routers/files.start_copy, LEADER-1361 7번)로 가져온다.
+- 이 휴대폰·이 PC(local) 파일은 이 대화를 열어 둔 앱이 1MB씩 읽어 넘기는 길(files_bridge, DV-14047)로 가져온다(DV-14463).
+  앱이 닫혀 있거나 읽다 실패하면 그 줄만 failed("이 휴대폰 파일은 아직 못 가져와요 — …").
 - PDF: PDF는 쪽 그대로, 그림(jpg·png·heic 등)은 한 장을 한 쪽으로(macOS `sips` — 썸네일·요리 사진과 같은 도구), 순서는 items 순서.
   hwp·docx·xlsx 등은 PDF에 넣지 않고 폴더에만 둔다(pdf_skipped). "PDF로"만 골랐으면 PDF에 들어간 복사본은 폴더에서 뺀다.
 - files_log에는 묶음 하나에 한 줄(op bundle, by nova). 엔진이 owner_said(계획을 본 뒤 집주인이 확인한 말)를 맞대 본 뒤에만 온다.
@@ -43,7 +45,9 @@ PAGE = (595.0, 842.0)  # A4(pt) — 그림 쪽은 이 안에 맞춘다
 DEADLINE = 540.0  # PC에서 가져오기를 기다리는 한도(초) — 엔진 훅 기다림(600초)보다 짧게
 POLL = 0.2
 SIPS = "/usr/bin/sips"
-LOCAL_SKIP = "이 휴대폰·이 PC 파일은 아직 못 가져와요"
+LOCAL_SKIP = "이 휴대폰 파일은 아직 못 가져와요"
+LOCAL_CLOSED = "Moonlet에서 이 대화를 열어 둔 동안만 가져올 수 있어요"
+LOCAL_CHUNK = 1024 * 1024  # 앱이 한 번에 읽어 넘기는 양(앱 RemoteControlAgent.FS_READ_MAX와 같다)
 
 
 def today() -> date:
@@ -136,14 +140,22 @@ def build_pdf(files: list[Path], out: Path, image_pdf=sips_pdf) -> tuple[list[Pa
     return used, skipped, count
 
 
-async def _sizes(app: FastAPI, items: list[dict]) -> tuple[list[dict], list[dict]]:
+def _local_name(path: str) -> str:
+    return "이 휴대폰" if str(path).startswith(("/storage/", "/sdcard")) else "이 PC"
+
+
+def _local_skip(device: str, why: str) -> str:
+    return f"{device} 파일은 아직 못 가져와요 — {why}"
+
+
+async def _sizes(app: FastAPI, items: list[dict], session: int | None) -> tuple[list[dict], list[dict]]:
     """가져올 줄 [{target, path, device, size}]과 못 가져올 줄 [{device, path, error}]."""
     ok, failed = [], []
     for it in items:
         target, path = it["target"], it["path"]
-        device = "이 휴대폰/이 PC" if target == LOCAL else _name(app, target)
-        if target == LOCAL:
-            failed.append({"device": device, "path": path, "error": LOCAL_SKIP})
+        device = _local_name(path) if target == LOCAL else _name(app, target)
+        if target == LOCAL and app.state.files_bridge.device_for(session) is None:
+            failed.append({"device": device, "path": path, "error": _local_skip(device, LOCAL_CLOSED)})
             continue
         real = os.path.realpath(path) if target == SERVER else path
         ps = files_scope.parts(real)
@@ -155,6 +167,11 @@ async def _sizes(app: FastAPI, items: list[dict]) -> tuple[list[dict], list[dict
                 _, size = await app.state.files_local.readable(path)
                 if Path(real).is_relative_to(app.state.files_local.protected):
                     raise FilesError("protected")
+            elif target == LOCAL:
+                e = await app.state.files_bridge.call(session, "stat", {"path": path})
+                if e.get("kind") == "dir":
+                    raise FilesError("is_dir", "폴더는 묶을 수 없어요 — 폴더 속 파일을 골라라")
+                size = int(e.get("size") or 0)
             else:
                 from .routers.files import device_of
                 e = await app.state.files_remote.stat(device_of(app, target), path)
@@ -162,7 +179,8 @@ async def _sizes(app: FastAPI, items: list[dict]) -> tuple[list[dict], list[dict
                     raise FilesError("is_dir", "폴더는 묶을 수 없어요 — 폴더 속 파일을 골라라")
                 size = int(e.get("size") or 0)
         except FilesError as e:
-            failed.append({"device": device, "path": path, "error": _message(e, device)})
+            msg = _message(e, device)
+            failed.append({"device": device, "path": path, "error": _local_skip(device, msg) if target == LOCAL else msg})
             continue
         ok.append({"target": target, "path": path, "device": device, "size": size})
     return ok, failed
@@ -181,6 +199,40 @@ async def _copy_remote(app: FastAPI, user_id: int, it: dict, folder: Path, deadl
     return Path(xfer.final or xfer.dest)
 
 
+def _free_dest(folder: Path, name: str) -> Path:
+    dest, n = folder / check_name(name), 1
+    while dest.exists() or dest.is_symlink():
+        n += 1
+        dest = folder / numbered(name, n)
+    return dest
+
+
+async def _copy_local(app: FastAPI, session: int | None, it: dict, folder: Path, deadline: float) -> Path:
+    """이 휴대폰·이 PC 파일 하나를 앱이 읽어 넘기는 대로 묶음 폴더에 쓴다(원본은 읽기만). 실패하면 쓰던 파일을 지운다."""
+    bridge = app.state.files_bridge
+    path, size = it["path"], it["size"]
+    dest = _free_dest(folder, path.replace("\\", "/").rsplit("/", 1)[-1] or "파일")
+    done = False
+    try:
+        with open(dest, "xb") as fh:
+            offset = 0
+            while offset < size:
+                if time.monotonic() > deadline:
+                    raise FilesError("timeout", "시간이 오래 걸려 못 가져왔어요 — 그 파일만 따로 다시 해 보세요")
+                chunk = await bridge.read(session, path, offset, min(LOCAL_CHUNK, size - offset))
+                if not chunk:
+                    raise FilesError("failed", "파일을 읽다 끊겼어요")
+                fh.write(chunk)
+                offset += len(chunk)
+        done = True
+        return dest
+    except OSError:
+        raise FilesError("failed", "복사하다 실패했어요") from None
+    finally:
+        if not done:
+            dest.unlink(missing_ok=True)
+
+
 def _items(args: dict) -> list[dict]:
     items = args.get("items")
     if not isinstance(items, list) or not items:
@@ -195,8 +247,9 @@ def _items(args: dict) -> list[dict]:
     return out
 
 
-async def run(app: FastAPI, user_id: int, args: dict[str, Any]) -> dict[str, Any]:
-    """도구 bundle 본체. 결과 {ok, place, folder, files, pdf?, pdf_skipped, failed} — 실패는 {ok: False, error}."""
+async def run(app: FastAPI, user_id: int, args: dict[str, Any], session: int | None = None) -> dict[str, Any]:
+    """도구 bundle 본체. 결과 {ok, place, folder, files, pdf?, pdf_skipped, failed} — 실패는 {ok: False, error}.
+    session은 엔진 대화 번호(이 휴대폰 파일은 그 대화를 열어 둔 앱이 읽어 넘긴다)."""
     started = time.monotonic()
     name = " ".join(str(args.get("name") or "").split())
     mode = str(args.get("as") or "both")
@@ -209,7 +262,7 @@ async def run(app: FastAPI, user_id: int, args: dict[str, Any]) -> dict[str, Any
         items = _items(args)
     except FilesError as e:
         return {"ok": False, "error": e.detail}
-    todo, failed = await _sizes(app, items)
+    todo, failed = await _sizes(app, items, session)
     total = sum(it["size"] for it in todo)
     if total > BYTES_MAX:
         return {"ok": False, "error": f"합계 {total / 1024**3:.1f}GB라 1GB를 넘는다 — 큰 파일을 빼서 계획을 다시 보이고 확인받아라"}
@@ -226,10 +279,14 @@ async def run(app: FastAPI, user_id: int, args: dict[str, Any]) -> dict[str, Any
                     copied.append(await asyncio.to_thread(_copy_server, Path(it["path"]), folder))
                 except OSError:
                     raise FilesError("failed", "복사하다 실패했어요") from None
+            elif it["target"] == LOCAL:
+                copied.append(await _copy_local(app, session, it, folder, deadline))
             else:
                 copied.append(await _copy_remote(app, user_id, it, folder, deadline))
         except FilesError as e:
-            failed.append({"device": it["device"], "path": it["path"], "error": _message(e, it["device"])})
+            msg = _message(e, it["device"])
+            failed.append({"device": it["device"], "path": it["path"],
+                           "error": _local_skip(it["device"], msg) if it["target"] == LOCAL else msg})
     out: dict[str, Any] = {"ok": True, "place": f"맥미니 · {SHOWN_ROOT}/{folder.name}/", "folder": str(folder)}
     pdf_skipped: list[dict] = []
     if mode != "folder" and copied:

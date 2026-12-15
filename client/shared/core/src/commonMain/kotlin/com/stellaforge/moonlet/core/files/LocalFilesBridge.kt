@@ -31,7 +31,8 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  *
  * 서버는 `local` 파일을 직접 못 읽는다. 그래서 그 노바 대화를 **열어 둔 기기**가 읽어 넘긴다.
  * - 대화 화면이 열리고 닫힐 때 [opened]·[closed]로 대화 번호를 알린다(`files_open`, 연결마다 [onConnected]로 다시).
- * - 서버가 `files_req`(roots·stat·list·read·thumb)를 보내면 [local]로 읽어 `files_result`로 답한다. 쓰기 명령은 없다.
+ * - 서버가 `files_req`(roots·stat·list·read·thumb)를 보내면 [local]로 읽어 `files_result`로 답한다.
+ *   쓰기는 mkdir·rename·move뿐 — 서버가 집주인이 확인한 주간 정리안의 이 휴대폰 줄일 때만 보낸다(DV-14463). 지우기·휴지통은 없다.
  * - 집주인으로 로그인했을 때만([enabled]). 이 기기 파일이 없는 플랫폼(iOS·웹)은 [local]이 null — 알리지도 않는다.
  * Android는 파일 화면이 이미 받는 "모든 파일 접근" 허용으로 읽는다(새 권한 없음). 허용 전이면 읽기 실패가 노바에게 그대로 간다.
  */
@@ -124,6 +125,10 @@ class LocalFilesBridge(
             val side = (args["side"]?.jsonPrimitive?.intOrNull ?: 1024).coerceIn(16, 1024)
             buildJsonObject { put("jpeg_b64", Base64.encode(host.thumb(args.str("path"), side))) }
         }
+        // 주간 정리안의 이 휴대폰 줄 실행(DV-14463) — 서버가 집주인이 확인한 정리안 줄과 맞댄 뒤에만 보낸다. 휴지통은 없다
+        "mkdir" -> host.mkdir(args.str("path")).toJson()
+        "rename" -> host.rename(args.str("path"), args.str("name")).toJson()
+        "move" -> host.move(args.str("path"), args.str("to_dir")).toJson()
         else -> throw RemoteError("bad_op", "모르는 명령: $op")
     }
 

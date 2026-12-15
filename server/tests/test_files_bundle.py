@@ -146,7 +146,9 @@ def test_bundle_skips_local_hidden_protected_and_broken(box):
     errors = {x["path"]: (x["device"], x["error"]) for x in got["failed"]}
     assert errors[str(secret)][1] == errors[str(dot)][1] == "숨김·보호 폴더(설정·비밀)라 묶지 않아요"
     assert errors[str(box.tmp / "없음.pdf")] == ("맥미니", "파일이 없어요")
-    assert errors["/storage/emulated/0/Download/교육비.pdf"] == ("이 휴대폰/이 PC", files_bundle.LOCAL_SKIP)
+    # 이 휴대폰 파일인데 그 대화를 연 앱이 없으면(세션 없음) 그 줄만 "아직 못 가져와요"
+    assert errors["/storage/emulated/0/Download/교육비.pdf"] == (
+        "이 휴대폰", f"{files_bundle.LOCAL_SKIP} — {files_bundle.LOCAL_CLOSED}")
     assert got["pdf_skipped"] == [{"name": "깨진.png", "reason": "열 수 없어 PDF에는 못 넣었어요(폴더에만)"}]
     assert not any("server.env" in p.name or p.name == ".env" for p in Path(got["folder"]).iterdir())
     # 가져올 것이 하나도 없으면 폴더를 만들지 않는다
@@ -186,6 +188,68 @@ def test_bundle_brings_pc_files_by_send_path_and_says_when_pc_is_off(box, client
     got = go().result(10)
     assert got["ok"] and got["files"] == 1
     assert got["failed"] == [{"device": "STELLA-PC", "path": pc_path, "error": "STELLA-PC가 꺼져 있어 못 가져와요"}]
+
+
+class FakePhoneBridge:
+    """files_bridge 대신: 대화 7을 연 Android 앱. 읽기는 1MB씩 — 앱이 실제로 넘기는 크기."""
+
+    def __init__(self, files: dict[str, bytes], fail: set[str] = frozenset()):
+        self.files, self.fail, self.reads = files, fail, []
+
+    def device_for(self, session):
+        return SimpleNamespace(platform="android") if session == 7 else None
+
+    async def call(self, session, op, args):
+        if session != 7:
+            raise files_bundle.FilesError("not_open", "열어 둔 동안만")
+        path = args["path"]
+        if op == "stat":
+            if path.endswith("/사진"):
+                return {"name": "사진", "path": path, "kind": "dir"}
+            if path not in self.files:
+                raise files_bundle.FilesError("not_found", "파일이 없어요")
+            return {"name": path.rsplit("/", 1)[-1], "path": path, "kind": "file", "size": len(self.files[path])}
+        raise AssertionError(op)
+
+    async def read(self, session, path, offset, length):
+        assert 1 <= length <= files_bundle.LOCAL_CHUNK
+        self.reads.append((path, offset, length))
+        if path in self.fail and offset > 0:
+            raise files_bundle.FilesError("disconnected", "휴대폰 연결이 끊겼어요")
+        return self.files[path][offset:offset + length]
+
+
+def test_bundle_brings_phone_files_through_open_chat(box, client, monkeypatch):  # noqa: F811
+    """이 휴대폰 파일(local)은 그 대화를 연 앱이 1MB씩 읽어 넘겨 묶음 폴더에 쓴다(DV-14463, UX-435 4번). 원본은 읽기만."""
+    login(client, OWNER)
+    uid = _owner_id(client.app)
+    big = os.urandom(files_bundle.LOCAL_CHUNK * 2 + 123)  # 세 번에 나눠 온다
+    scan = _pdf(box.tmp / "scan.pdf", 2).read_bytes()
+    ph = "/storage/emulated/0/Download/"
+    bridge = FakePhoneBridge({ph + "교육비납입증명서.pdf": scan, ph + "영수증사진.bin": big, ph + "끊김.pdf": scan}, fail={ph + "끊김.pdf"})
+    bridge.files[ph + "끊김.pdf"] = os.urandom(files_bundle.LOCAL_CHUNK + 5)
+    monkeypatch.setattr(client.app.state, "files_bridge", bridge)
+    items = [*_items(box.files["med"]), {"target": "local", "path": ph + "교육비납입증명서.pdf"}, {"target": "local", "path": ph + "영수증사진.bin"},
+             {"target": "local", "path": ph + "끊김.pdf"}, {"target": "local", "path": ph + "사진"}, {"target": "local", "path": ph + "없음.pdf"}]
+    go = lambda sid: client.portal.call(files_nova.run, client.app, uid, "bundle", {"name": "연말정산", "items": items, "as": "both"}, sid)
+    got = go(7)
+    folder = Path(got["folder"])
+    assert got["ok"] and got["files"] == 3, got
+    assert (folder / "교육비납입증명서.pdf").read_bytes() == scan and (folder / "영수증사진.bin").read_bytes() == big
+    assert [r[1:] for r in bridge.reads if r[0].endswith("영수증사진.bin")] == [
+        (0, files_bundle.LOCAL_CHUNK), (files_bundle.LOCAL_CHUNK, files_bundle.LOCAL_CHUNK), (files_bundle.LOCAL_CHUNK * 2, 123)]
+    # PDF에는 맥미니 2쪽 + 휴대폰 PDF 2쪽(bin은 폴더에만)
+    assert got["pdf"]["pages"] == 4
+    errors = {x["path"]: (x["device"], x["error"]) for x in got["failed"]}
+    # 읽다 끊기면 그 줄만, 쓰던 조각은 남기지 않는다
+    assert errors[ph + "끊김.pdf"] == ("이 휴대폰", "이 휴대폰 파일은 아직 못 가져와요 — 휴대폰 연결이 끊겼어요")
+    assert not (folder / "끊김.pdf").exists()
+    assert errors[ph + "사진"][1].startswith("이 휴대폰 파일은 아직 못 가져와요 — 폴더는 묶을 수 없어요")
+    assert errors[ph + "없음.pdf"] == ("이 휴대폰", "이 휴대폰 파일은 아직 못 가져와요 — 파일이 없어요")
+    # 앱이 닫혀 있으면(다른 대화) 휴대폰 줄은 모두 "아직 못 가져와요", 맥미니 파일은 묶는다
+    got = go(8)
+    assert got["ok"] and got["files"] == 1
+    assert {x["error"] for x in got["failed"]} == {f"{files_bundle.LOCAL_SKIP} — {files_bundle.LOCAL_CLOSED}"}
 
 
 @pytest.mark.skipif(not Path(files_bundle.SIPS).exists(), reason="macOS sips 없음")
