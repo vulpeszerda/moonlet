@@ -75,6 +75,21 @@ class SessionManagerTest {
     }
 
     @Test
+    fun refreshPicksUpMenuAddedOnServerWhileAppRuns() = runBlocking {
+        // LEADER-1355: 앱이 떠 있는 동안 서버에 '요리' 메뉴가 생겼다 — 다시 받으면 같은 로그인 그대로 메뉴 목록만 새로 든다.
+        server.login("t1", userId = 1)
+        session.signInDev("a@x")
+        assertTrue((session.state.value as SessionState.SignedIn).me.menus.isEmpty())
+        val cooking = """{"key":"cooking","title":"요리","group":"life","order":30}"""
+        server.reply("/api/me", 200, me(1).replace(""""menus":[]""", """"menus":[$cooking]"""))
+        session.refresh()
+        val me = (session.state.value as SessionState.SignedIn).me
+        assertEquals(listOf("cooking"), me.menus.map { it.key })
+        assertEquals("t1", store.readToken())
+        assertEquals(0, ended.get())
+    }
+
+    @Test
     fun lateMeAfterSignOutDoesNotSignBackIn() = runBlocking {
         server.login("t1", userId = 1)
         session.signInDev("a@x")

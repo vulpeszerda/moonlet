@@ -74,6 +74,7 @@ import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.stellaforge.moonlet.core.MoonletCore
+import com.stellaforge.moonlet.core.auth.SessionState
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.model.pinned
@@ -212,6 +213,12 @@ internal fun startKey(me: Me): String? =
 internal fun selectedMenu(me: Me, key: String): Menu? =
     if (key == ALL) me.menus.firstOrNull { it.key == Menu.HOME }?.let { Menu(ALL, "전체", it.group, it.order) }
     else me.menus.firstOrNull { it.key == key }
+
+/**
+ * [key]가 앱이 든 메뉴 목록([me])에 없는가 — 그러면 메뉴 목록(/api/me)을 서버에서 다시 받아 본다.
+ * 메뉴 목록은 로그인·앱 시작 때 받으므로, 앱이 떠 있는 동안 서버에 생긴 메뉴는 여기 없다(LEADER-1355).
+ */
+internal fun needsMenuRefresh(me: Me, key: String): Boolean = key != ME && selectedMenu(me, key) == null
 
 /** 떠 있는 탭 바(안 D, moonlet #181 · UP-166): 높이, 화면 좌우·아래와 떨어진 거리. */
 internal val PhoneBarHeight = 64.dp
@@ -386,16 +393,32 @@ private fun StatusCover(chrome: ChromeVisibility?, barTop: Dp, statusInset: Dp, 
 @Composable
 internal fun Shell(core: MoonletCore, me: Me) {
     var selectedKey by rememberSaveable { mutableStateOf(startKey(me) ?: Menu.HOME) }
-    // 권한이 바뀌어 현재 메뉴가 사라지면 처음 화면으로 돌아간다.
+    // 세션의 지금 메뉴 목록 — 방금 다시 받았으면 이 화면이 받은 [me]보다 새롭다.
+    val latestMe = { (core.session.state.value as? SessionState.SignedIn)?.me ?: me }
+    // 권한이 바뀌어 현재 메뉴가 사라지면 처음 화면으로 돌아간다(방금 다시 받은 목록에 있으면 그 목록이 곧 내려오니 기다린다).
     val selected = selectedMenu(me, selectedKey)
     LaunchedEffect(selected, selectedKey) {
-        if (selected == null && selectedKey != ME) startKey(me)?.let { selectedKey = it }
+        if (selected == null && needsMenuRefresh(latestMe(), selectedKey)) startKey(me)?.let { selectedKey = it }
     }
-    // 알림 등에서 화면을 열어 달라고 하면 그 메뉴로 옮긴다(화면은 그 메뉴의 ServerScreen이 쌓는다).
-    LaunchedEffect(core) { core.openRequests.collect { link -> link?.let { selectedKey = it.menu } } }
 
     val scope = rememberCoroutineScope()
     val signOut: () -> Unit = { scope.launch { core.session.signOut() } }
+
+    // 메뉴로 옮기는 모든 길(탭·사이드바·'전체'의 메뉴 줄·알림·링크)이 지난다. 앱이 든 메뉴 목록에 없는 키면 — 앱이 떠 있는 동안
+    // 서버에 새로 생긴 메뉴(요리·생일·기념일, LEADER-1355) — 목록을 한 번 다시 받은 뒤 옮긴다. 다시 받아도 없으면(권한이 빠짐)
+    // 위 효과가 전처럼 처음 화면으로 돌린다. 아는 키는 지금처럼 바로 옮긴다.
+    val go: (String, () -> Unit) -> Unit = { key, before ->
+        if (!needsMenuRefresh(latestMe(), key)) {
+            before()
+            selectedKey = key
+        } else scope.launch {
+            core.session.refresh()
+            before()
+            selectedKey = key
+        }
+    }
+    // 알림 등에서 화면을 열어 달라고 하면 그 메뉴로 옮긴다(화면은 그 메뉴의 ServerScreen이 쌓는다).
+    LaunchedEffect(core) { core.openRequests.collect { link -> link?.let { go(it.menu) {} } } }
 
     // 앱을 보고 있는 동안 새 메시지가 오면 화면 아래에 잠깐 띄운다(중복은 MessageCenter가 이미 걸렀다).
     // 화면(서버 정의 화면의 알림·되돌리기)도 같은 스낵바를 쓴다 — 자리는 화면 틀이 정한다(DV-444).
@@ -403,16 +426,13 @@ internal fun Shell(core: MoonletCore, me: Me) {
     LaunchedEffect(core) {
         core.messages.incoming.collect { snackbar.host.showSnackbar("${it.title}  ${it.body}", withDismissAction = true) }
     }
-    val open: (String) -> Unit = { selectedKey = it }
+    val open: (String) -> Unit = { go(it) {} }
     // 사람이 탭·사이드바를 누르면 그 메뉴의 첫 화면으로 간다 — 쌓였던 하위 화면은 되살리지 않는다(집주인 지시 LEADER-575).
     // 알림(openRequests)과 메뉴 줄(route 없는 open_menu)은 open을 써서 그 메뉴로 옮긴다.
     // 화면 안 링크(route가 있는 open_menu·moonlet://)는 여기 오지 않고 지금 탭 스택에 쌓인다(LEADER-594, docs/design-system.md "화면 이동 규칙").
     // 메뉴마다 쌓인 하위 화면도 선택 메뉴처럼 저장한다 — Android가 프로세스를 끝냈다 다시 만들어도 보던 화면으로 돌아온다(#596)
     val menuStacks = rememberSaveable(saver = MenuStacks.Saver) { MenuStacks() }
-    val tap: (String) -> Unit = {
-        menuStacks.toRoot(it)
-        selectedKey = it
-    }
+    val tap: (String) -> Unit = { go(it) { menuStacks.toRoot(it) } }
     // 뒤로 가기 맨 마지막 단계: 앱 닫기 전 한 번 안내(Android, LEADER-1353). 폰·넓은 화면 틀의 다른 뒤로 가기 핸들러보다
     // 먼저 구성해야 우선순위가 가장 낮다 — 이 줄을 틀(PhoneShell·WideFrame)이나 화면 아래로 옮기지 않는다.
     // 탭·메뉴를 옮기거나 스택 맨 위 화면이 바뀌면 2초 창을 지운다.

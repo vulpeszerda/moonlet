@@ -7,7 +7,9 @@ import com.stellaforge.moonlet.core.model.RoleRef
 import com.stellaforge.moonlet.core.model.UserStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** 폰 하단 막대(메뉴 3안 UP-63): 맨 왼쪽 홈 + pin 순 메뉴 + 맨 끝 '전체'('홈' 권한이 없으면 '전체'=나), 처음 화면 = 맨 왼쪽 칸. */
 class PhoneTabsTest {
@@ -96,6 +98,22 @@ class PhoneTabsTest {
         assertEquals("전체", all?.title)
         assertNull(selectedMenu(me(chat), ALL))
         assertEquals(chat, selectedMenu(me(home, chat), Menu.MESSAGES))
+    }
+
+    @Test
+    fun unknownMenuKeyAsksForFreshMenusInsteadOfGoingHome() {
+        // LEADER-1355: 앱이 떠 있는 동안 서버에 '요리'(cooking)가 생겼다. 앱이 든 목록에는 없어, 전에는 '전체'에서 눌러도 홈으로 튕겼다.
+        // 이제 모르는 키는 목록을 다시 받을 신호다 — 아는 키·'전체'·'나'는 다시 받지 않는다.
+        val old = me(home, chat, vpn)
+        assertTrue(needsMenuRefresh(old, "cooking"))
+        assertTrue(needsMenuRefresh(old, "people"))
+        assertFalse(needsMenuRefresh(old, Menu.VPN))
+        assertFalse(needsMenuRefresh(old, ALL))
+        assertFalse(needsMenuRefresh(old, ME))
+        // 다시 받은 목록에 있으면 그 메뉴가 열린다
+        val fresh = me(home, chat, vpn, menu("cooking", "요리", 30), menu("people", "생일·기념일", 31))
+        assertFalse(needsMenuRefresh(fresh, "cooking"))
+        assertEquals("요리", selectedMenu(fresh, "cooking")?.title)
     }
 
     @Test
