@@ -108,7 +108,7 @@ def test_files_and_library_nova_new_chat_names_the_place(client):  # noqa: F811
         assert (d["title"], d["subtitle"], d["start"]) == ("노바", place, {"scope": "nova", "target": target}), target
         first = d["greeting"]["note"].split("\n")[0]
         files = target.startswith("files")
-        assert first == ("보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요." if files else "읽고 있는 책과 위치를 알고 있어요")
+        assert first == ("이름을 몰라도 물어보면 찾아요. 보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요." if files else "읽고 있는 책과 위치를 알고 있어요")
         p = nova_packs.pack(target)
         own = nova_packs.FILES_TOOLS if files else ()
         assert p.tools == own + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS

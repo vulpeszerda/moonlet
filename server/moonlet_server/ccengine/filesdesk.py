@@ -12,10 +12,24 @@ import asyncio
 from . import profile
 from . import screen as link
 from .errors import EngineError
-from .files_mcp import OPS, PATHS_MAX, WRITE_OPS
+from .files_mcp import FIND_PER_TURN, OPS, PATHS_MAX, WRITE_OPS
 from .newsconf import said_recently
 
 ARGS_MAX = 600_000  # 도구 인자 글자 수 한도(경로 4096자 × 100개 + 여유)
+_finds: dict[tuple[int, int], int] = {}  # (세션, 턴) → 이 답에서 부른 find 수(UX-435 — 한 답에 5번까지)
+_FINDS_KEEP = 500
+
+
+def _find_spent(sid: int, turn_id: int) -> bool:
+    """이번 find가 한 답 한도를 넘는가. 넘지 않으면 센다."""
+    key = (sid, turn_id)
+    if _finds.get(key, 0) >= FIND_PER_TURN:
+        return True
+    if key not in _finds and len(_finds) >= _FINDS_KEEP:
+        for old in list(_finds)[:_FINDS_KEEP // 2]:
+            _finds.pop(old, None)
+    _finds[key] = _finds.get(key, 0) + 1
+    return False
 
 
 def _said_error(engine, sid: int, args: dict) -> str | None:
@@ -42,6 +56,8 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
         return {"ok": False, "error": f"한 번에 {PATHS_MAX}건까지다 — 계획을 나눠 보이고 다시 확인받아라"}
     if op in WRITE_OPS and (bad := _said_error(engine, sid, args)):
         return {"ok": False, "error": bad}
+    if op == "find" and _find_spent(sid, turn_id):
+        return {"ok": False, "error": f"한 답에서 find는 {FIND_PER_TURN}번까지다 — 지금까지 찾은 것으로 답하고, 못 찾았으면 그렇다고 말해라"}
     body = {"target": s["scope_target"], "args": args}
     try:
         out = await asyncio.to_thread(link.request, engine.cfg.rc_url, engine.cfg.rc_token_file, "POST", f"/files/{op}", body)

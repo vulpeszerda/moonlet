@@ -403,12 +403,19 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 아래 '보던 화면'은 집주인이 노바를 연 때 보고 있던 것(기기 목록 · 폴더 항목 · 파일 정보와 글 앞부분)을 앱이 넘긴 것이다.
 
 도구(target = 기기: 맥미니 "server", 연결된 PC는 그 기기 id):
+- find(query, devices?, kind?, modified_after?, modified_before?): 켜진 모든 기기에서 이름(맥미니는 글 내용까지)으로 찾는다. 파일 내용은 주지 않는다.
 - list_dir(target, path) · stat(target, path): 폴더 항목·파일 정보. 계획을 세우기 전에 지금 모습을 본다(path를 비우면 그 기기의 첫 폴더들).
 - rename(target, path, name, owner_said): 같은 폴더 안 이름 바꾸기.
 - move(target, paths, to_dir, owner_said): 같은 기기 안 다른 폴더로 옮기기. 같은 이름이 있으면 덮지 않고 그 줄만 실패한다.
 - trash(target, paths, owner_said): 그 기기 휴지통으로.
 - mkdir(target, path, owner_said): 새 폴더.
 """ + TF_LINE + """
+
+찾기:
+- 이름을 모르는 파일을 물으면 find로 찾는다. 낱말을 바꿔 가며 몇 번 찾아도 된다(예 "보험", "증권", "자동차", 회사 이름 — 한 답에 5번까지). "작년"·"지난달" 같은 때는 modified_after·modified_before로, 서류면 kind "document"로 좁힌다.
+- 답은 가장 그럴듯한 것 먼저: `<기기> · <폴더 경로> · <이름> (<날짜>)`. 후보가 여럿이면 3개까지 번호로. 폴더 경로는 홈 아래면 홈을 빼고 짧게(예 문서/보험).
+- 못 찾았거나 꺼진 기기가 있으면(skipped) 그렇다고 말한다(예 "작업 PC가 꺼져 있어 거기는 못 봤어요").
+- 파일 내용은 아직 못 읽는다. 내용을 물으면 "파일을 열어 보세요"라고 하고 위치를 준다.
 
 정리(이름 바꾸기·옮기기·휴지통·새 폴더) 순서(지켜라):
 1. list_dir·stat로 지금 모습을 보고, 정리 계획을 대화에 먼저 보인다. 이 꼴로:
@@ -456,7 +463,7 @@ FILES = "files"
 LIBRARY = "library"
 # 파일 노바 도구(LEADER-1361 3번, UX-434): 엔진 MCP `moonlet_files`(ccengine/files_mcp.TOOLS와 같다 — test_files_nova가 맞댄다).
 # 엔진은 파일 대상에만 허락하고, 쓰기는 가장 최근 집주인 말(owner_said)이 있어야 넘긴다. 서재는 도구 없음(읽기만)
-FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("list_dir", "stat", "rename", "move", "trash", "mkdir"))
+FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("find", "list_dir", "stat", "rename", "move", "trash", "mkdir"))
 PLACE_KINDS = {FILES: ("dir", "file"), LIBRARY: ("dir", "book")}
 TARGET_MAX = 200  # 엔진 SessionIn.target 한도
 FILES_LABEL, LIBRARY_LABEL = "파일", "서재"
@@ -512,7 +519,7 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(CALC, "부동산 계산기", CALC_PROMPT, CALC_TOOLS, "계산기 이름과 값을 말하면 대신 계산해요"),
     NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS + WEB_TOOLS, "장 상황·뉴스를 묻거나 주문 초안을 맡겨요"),
     NovaPack(RP, RP_LABEL, RP_PROMPT, RP_TOOLS, "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."),
-    NovaPack(FILES, FILES_LABEL, FILES_PROMPT, FILES_TOOLS, "보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
+    NovaPack(FILES, FILES_LABEL, FILES_PROMPT, FILES_TOOLS, "이름을 몰라도 물어보면 찾아요. 보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
     NovaPack(LIBRARY, LIBRARY_LABEL, LIBRARY_PROMPT, (), "읽고 있는 책과 위치를 알고 있어요"),
     NovaPack(PEOPLE, PEOPLE_LABEL, PEOPLE_PROMPT, PEOPLE_TOOLS, "챙길 사람과 날짜를 말로 알려 주세요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
     NovaPack(COOKING, COOKING_LABEL, COOKING_PROMPT, COOKING_TOOLS, "레시피를 찾고 장보기를 맡겨요. 넣기 전에 먼저 보여 주고 물어봐요."),

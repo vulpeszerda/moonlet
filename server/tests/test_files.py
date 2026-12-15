@@ -475,9 +475,24 @@ def test_local_search_without_spotlight_walks_names(client, tmp_path):
     (tmp_path / "Library").mkdir()
     (tmp_path / "Library" / "report.plist").write_text("x")
     (tmp_path / "a" / "content-only.txt").write_text("report")
+    (tmp_path / "srv" / "report-db").mkdir()  # 보호 폴더(~/srv/moonlet — 운영 데이터·비밀 값)는 찾지 않는다(UX-435)
     r = client.get("/api/files/server/search", params={"q": "REPORT"}, headers=owner).json()
     assert sorted((e["name"], e["kind"], e["match"]) for e in r["entries"]) == [
         ("Report-final.docx", "file", "name"), ("reports", "dir", "name")]
+
+
+def test_local_search_skips_protected_server_folder(client, tmp_path):
+    """~/srv/moonlet(운영 DB·server.env)은 Spotlight가 내도 결과에 없다 — 파일 첫 화면 찾기와 노바 find 모두(UX-435)."""
+    owner = login(client, OWNER)
+    local = client.app.state.files_local
+    local.volumes = tmp_path / "no-volumes"
+    (tmp_path / "srv" / "data").mkdir()
+    (tmp_path / "srv" / "data" / "보험.db").write_text("x")
+    (tmp_path / "보험.pdf").write_text("x")
+    local.spotlight_fn = lambda q, root, s: ([str(tmp_path / "srv"), str(tmp_path / "srv" / "data" / "보험.db"),
+                                              str(tmp_path / "보험.pdf")], False)
+    r = client.get("/api/files/server/search", params={"q": "보험"}, headers=owner).json()
+    assert [e["name"] for e in r["entries"]] == ["보험.pdf"]
 
 
 def test_remote_search(client):

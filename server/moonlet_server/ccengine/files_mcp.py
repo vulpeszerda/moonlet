@@ -12,7 +12,8 @@ import sys
 from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_files"
-READ_OPS = ("list_dir", "stat")
+READ_OPS = ("find", "list_dir", "stat")
+FIND_PER_TURN = 5  # 한 답에서 find를 부를 수 있는 횟수(UX-435) — filesdesk가 센다
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
 OPS = READ_OPS + WRITE_OPS
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
@@ -25,6 +26,18 @@ _TARGET = {"type": "string", "description": "기기: 맥미니는 \"server\", �
 _PATH = {"type": "string", "description": "절대 경로(그 기기의 구분자 그대로)"}
 _PATHS = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": PATHS_MAX, "description": f"절대 경로 목록({PATHS_MAX}개까지)"}
 _TOOLS = [
+    {"name": "find", "description": "이름을 모르는 파일 찾기 — 켜진 모든 기기(맥미니·연결된 PC, 집주인 기기만)에서 이름(맥미니는 글 내용까지)으로 찾는다. "
+                                   "결과 줄: device(기기 이름)·target·name·path·kind·size·modified(YYYY-MM-DD)·content_match(내용으로 맞았나). "
+                                   "기기마다 50개·10초까지. 못 본 기기는 skipped(이유). 파일 내용은 주지 않는다. "
+                                   f"낱말을 바꿔 가며 여러 번 불러도 되지만 한 답에서 {FIND_PER_TURN}번까지.",
+     "inputSchema": {"type": "object", "properties": {
+         "query": {"type": "string", "description": "찾을 낱말 하나(2~100자, 예 \"보험\", \"증권\") — 문장 말고 파일 이름에 들 법한 낱말"},
+         "devices": {"type": "array", "items": {"type": "string"}, "description": "찾을 기기 id만(맥미니 \"server\"). 비우면 모든 기기"},
+         "kind": {"type": "string", "enum": ["document", "image", "video", "archive", "any"],
+                  "description": "document(pdf·hwp·hwpx·doc·docx·xls·xlsx·ppt·pptx·txt·md) · image · video · archive · any(기본)"},
+         "modified_after": {"type": "string", "description": "이 날(YYYY-MM-DD) 이후에 바뀐 것만(그날 포함)"},
+         "modified_before": {"type": "string", "description": "이 날(YYYY-MM-DD) 이전에 바뀐 것만(그날 포함)"}},
+         "required": ["query"]}},
     {"name": "list_dir", "description": "폴더 항목(이름·경로·종류·크기·바꾼 때 mtime ms) — 계획을 세우려고 본다. path를 비우면 그 기기의 첫 폴더들(roots·home).",
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH}, "required": ["target"]}},
     {"name": "stat", "description": "파일·폴더 하나의 정보.",
