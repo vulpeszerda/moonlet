@@ -33,7 +33,7 @@ PATHS_MAX = 100  # 한 계획 건수 한도(휴지통 API 한도와 같다)
 _OWNER_SAID = {"type": "string", "description": "정리 계획을 보인 뒤 집주인이 확인한 말, 원문 그대로(예: \"이대로 해\") — 엔진이 그 말이 "
                                                "이 대화의 가장 최근 집주인 메시지에 있는지 맞대 보고 없으면 거절한다"}
 _TARGET = {"type": "string", "description": "기기: 맥미니는 \"server\", 연결된 PC는 그 기기 id('보던 화면'·list_dir 결과에 있는 값), "
-                                           "이 휴대폰·이 PC는 \"local\"(보기·읽기만 — 바꾸기 도구는 local을 다룰 수 없다)"}
+                                           "이 휴대폰·이 PC는 \"local\"(보기·읽기만 — 바꾸기 도구는 주간 정리안의 이 휴대폰 줄만 local로 된다)"}
 _PATH = {"type": "string", "description": "절대 경로(그 기기의 구분자 그대로)"}
 _FILE = {"type": "string", "description": "파일의 절대 경로(그 기기의 구분자 그대로)"}
 _OFFSET = {"type": "integer", "minimum": 0, "description": "이어 읽을 바이트 자리(앞 결과의 next_offset). 처음이면 비운다"}
@@ -115,7 +115,8 @@ _TOOLS = [
     {"name": "mkdir", "description": "새 폴더(path는 만들 폴더의 전체 경로, 부모 폴더는 있어야 한다). 확인받은 계획에 있는 줄만.",
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH, "owner_said": _OWNER_SAID},
                      "required": ["target", "path", "owner_said"]}},
-    {"name": "tidy_plan", "description": "주간 정리안 보기(서버가 매주 다운로드·데스크톱을 보고 만든 것). id를 비우면 열린 정리안. "
+    {"name": "tidy_plan", "description": "주간 정리안 보기(서버가 매주 다운로드·데스크톱을 보고 만든 것 — Android에서 연 대화면 이 휴대폰 Download 줄도 더한다). "
+                                        "id를 비우면 열린 정리안. "
                                         "결과 items 줄: n(번호)·device·target·path·name·action(move|trash|mkdir|rename)·to·reason·group. "
                                         "notes = 못 본 기기 한 줄들, more = 다음 주로 넘긴 수. 열린 것이 없으면 none.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "정리안 번호('보던 화면'의 정리안 id)"}}}},
@@ -130,7 +131,8 @@ _TOOLS = [
     {"name": "bundle", "description": "서류 묶음: items(기기·경로)를 맥미니 '문서/Moonlet 묶음/<name> <오늘 날짜>/'에 복사한다(원본은 그대로, 같은 이름 폴더면 ' (2)'). "
                                      "as가 pdf·both면 같은 폴더에 '<name>.pdf' 하나 — PDF는 쪽 그대로, 그림은 한 장 한 쪽, items 순서대로. "
                                      "hwp·docx·xlsx 등은 PDF에 못 넣고 폴더에만(pdf_skipped). 한 번에 100개 · 합계 1GB까지(넘으면 거절). "
-                                     "이 휴대폰·이 PC(local)와 꺼진 PC 파일은 못 가져온다(failed). 결과: place·files·pdf{name, pages}·pdf_skipped·failed. "
+                                     "이 휴대폰(local) 파일은 이 대화를 연 앱이 올린다(앱이 닫혔으면 failed). 꺼진 PC 파일은 못 가져온다(failed). "
+                                     "결과: place·files·pdf{name, pages}·pdf_skipped·failed. "
                                      "묶음 계획을 보이고 확인받은 그대로만.",
      "inputSchema": {"type": "object", "properties": {
          "name": {"type": "string", "description": "묶음 이름(예 \"2025 연말정산\") — 폴더 이름 앞부분과 PDF 이름"},

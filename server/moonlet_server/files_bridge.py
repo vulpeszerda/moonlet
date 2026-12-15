@@ -7,10 +7,11 @@
         지금 화면에 열려 있는 대화(앱이 대화 화면을 열고 닫을 때마다, 연결마다 한 번). 빈 목록 = 열린 대화 없음.
     {"type":"files_result","id":"…","ok":true,"data":{…}} · {"type":"files_result","id":"…","ok":false,"error":{"code","message"}}
   서버 → 기기
-    {"type":"files_req","id":"…","op":"roots|stat|list|read|thumb","args":{path, offset, length, side}}
+    {"type":"files_req","id":"…","op":"roots|stat|list|read|thumb|mkdir|rename|move","args":{path, offset, length, side, name, to_dir}}
         read 답 data = {"data_b64"} · thumb 답 data = {"jpeg_b64"} · stat 답 data = 항목 · list 답 data = 목록(파일 화면과 같은 꼴).
 집주인 계정 연결만 받는다. 대화가 열린 기기가 없으면 기다리지 않고 바로 LOCAL_CLOSED로 답한다 — 실패를 지어내지 않는다.
-쓰기 명령은 없다(이 휴대폰 파일은 아직 바꿀 수 없다 — files_nova.LOCAL_ERROR).
+쓰기는 mkdir·rename·move뿐이고, 집주인이 확인한 주간 정리안의 휴대폰 줄 그대로일 때만 보낸다(files_tidy.local_planned, DV-14463).
+그 밖의 이 휴대폰 파일 바꾸기는 여전히 안 된다(files_nova.LOCAL_ERROR). 휴지통(trash)은 휴대폰에 없어 보내지 않는다.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from typing import Any
 from .files import FilesError
 from .models import User
 
-OPS = ("roots", "stat", "list", "read", "thumb")
+OPS = ("roots", "stat", "list", "read", "thumb", "mkdir", "rename", "move")
 SESSIONS_MAX = 50
 RESULT_MAX_BYTES = 4 * 1024 * 1024  # rc 결과와 같은 한도
 TIMEOUT = 20.0

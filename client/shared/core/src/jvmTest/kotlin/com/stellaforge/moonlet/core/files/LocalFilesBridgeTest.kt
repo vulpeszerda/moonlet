@@ -34,9 +34,17 @@ class LocalFilesBridgeTest {
             if (path.endsWith("a.zip")) entry() else throw RemoteError("not_found", "파일이 없어요")
         override suspend fun readText(path: String, maxBytes: Int) = ByteArray(0) to 0L
         override suspend fun thumb(path: String, maxSide: Int) = byteArrayOf(9, maxSide.toByte())
-        override suspend fun mkdir(path: String) = throw RemoteError("failed", "안 돼요")
-        override suspend fun rename(path: String, name: String) = throw RemoteError("failed", "안 돼요")
-        override suspend fun trash(path: String) = throw RemoteError("failed", "안 돼요")
+        val writes = mutableListOf<String>()
+        override suspend fun mkdir(path: String) =
+            RemoteFileEntry(path.substringAfterLast('/'), path, "dir", 0, 1, false, null).also { writes += "mkdir $path" }
+        override suspend fun rename(path: String, name: String) =
+            RemoteFileEntry(name, path.substringBeforeLast('/') + "/" + name, "file", 30, 1, false, null).also { writes += "rename $path $name" }
+        override suspend fun move(path: String, toDir: String): RemoteFileEntry {
+            if (path.endsWith("dup.zip")) throw RemoteError("exists", "같은 이름이 이미 있어요")
+            writes += "move $path $toDir"
+            return RemoteFileEntry(path.substringAfterLast('/'), toDir + "/" + path.substringAfterLast('/'), "file", 30, 1, false, null)
+        }
+        override suspend fun trash(path: String) = throw RemoteError("no_trash", "휴대폰에는 휴지통이 없어 지우지 않아요")
         override suspend fun read(path: String, offset: Long, max: Int) =
             zip.copyOfRange(offset.toInt().coerceAtMost(zip.size), (offset + max).toInt().coerceAtMost(zip.size))
         override suspend fun openWrite(path: String, onConflict: String): RemoteFileWriter = throw RemoteError("failed", "안 돼요")
@@ -62,7 +70,7 @@ class LocalFilesBridgeTest {
         bridge.onRequest(req("r3", "stat", """{"path":"/nope"}"""))
         bridge.onRequest(req("r4", "list", """{"path":"/storage/emulated/0/Download"}"""))
         bridge.onRequest(req("r5", "thumb", """{"path":"/storage/emulated/0/Download/a.zip","side":4096}"""))
-        bridge.onRequest(req("r6", "trash", """{"path":"/storage/emulated/0/Download/a.zip"}"""))  // 쓰기 명령은 없다
+        bridge.onRequest(req("r6", "trash", """{"path":"/storage/emulated/0/Download/a.zip"}"""))  // 휴지통 명령은 없다
         runCurrent()
         val bytes = java.util.Base64.getDecoder().decode(result("r1")["data"]!!.jsonObject["data_b64"]!!.jsonPrimitive.content)
         assertEquals(listOf<Byte>(25, 26, 27, 28, 29), bytes.toList())
@@ -76,6 +84,31 @@ class LocalFilesBridgeTest {
         bridge.onConnected()
         runCurrent()
         assertEquals(emptyList<Int>(), opens().last())
+    }
+
+    /** 주간 정리안의 이 휴대폰 줄 실행(DV-14463): 새 폴더·이름 바꾸기·옮기기만, 같은 이름이면 그 줄 실패. */
+    @Test
+    fun runsTidyMoveRenameMkdirForServer() = runTest {
+        val phone = Phone()
+        val bridge = LocalFilesBridge(phone, { sent += Json.parseToJsonElement(it).jsonObject; true }, backgroundScope, enabled = { true })
+        bridge.onRequest(req("w1", "mkdir", """{"path":"/storage/emulated/0/Documents/영수증"}"""))
+        bridge.onRequest(req("w2", "move", """{"path":"/storage/emulated/0/Download/a.zip","to_dir":"/storage/emulated/0/Documents/영수증"}"""))
+        bridge.onRequest(req("w3", "rename", """{"path":"/storage/emulated/0/Download/b.pdf","name":"보험증권.pdf"}"""))
+        bridge.onRequest(req("w4", "move", """{"path":"/storage/emulated/0/Download/dup.zip","to_dir":"/storage/emulated/0/Documents"}"""))
+        bridge.onRequest(req("w5", "move", """{"path":"/storage/emulated/0/Download/a.zip"}"""))  // 옮길 곳 없음
+        runCurrent()
+        assertEquals(
+            listOf(
+                "mkdir /storage/emulated/0/Documents/영수증",
+                "move /storage/emulated/0/Download/a.zip /storage/emulated/0/Documents/영수증",
+                "rename /storage/emulated/0/Download/b.pdf 보험증권.pdf",
+            ),
+            phone.writes,
+        )
+        assertEquals("/storage/emulated/0/Documents/영수증/a.zip", result("w2")["data"]!!.jsonObject["path"]!!.jsonPrimitive.content)
+        assertEquals("보험증권.pdf", result("w3")["data"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+        assertEquals("exists", result("w4")["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
+        assertEquals("bad_args", result("w5")["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
     }
 
     @Test

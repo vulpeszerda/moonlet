@@ -203,6 +203,117 @@ def test_nova_tools_show_close_and_the_home_row_goes_away(client, tmp_path, monk
     assert local.post("/files/tidy_plan", json={"target": "library", "args": {}}, headers=AUTH).json()["data"]["ok"] is False
 
 
+PHONE_HOME = "/storage/emulated/0"
+PHONE_DL = PHONE_HOME + "/Download"
+
+
+class FakePhone:
+    """files_bridge 대신: 대화 7을 연 기기(기본 Android). 바꾸기 명령은 받은 대로 적는다."""
+
+    def __init__(self, platform="android", entries=None):
+        self.platform, self.calls = platform, []
+        self.entries = entries if entries is not None else [
+            {"name": "setup.apk", "path": PHONE_DL + "/setup.apk", "kind": "file", "size": 9, "mtime": 1},
+            {"name": "보험증권.pdf", "path": PHONE_DL + "/보험증권.pdf", "kind": "file", "size": 5, "mtime": 1},
+            {"name": ".nomedia", "path": PHONE_DL + "/.nomedia", "kind": "file", "size": 0, "mtime": 1}]
+
+    def device_for(self, session):
+        return SimpleNamespace(platform=self.platform) if session == 7 else None
+
+    async def call(self, session, op, args):
+        assert session == 7
+        self.calls.append((op, args))
+        if op == "roots":
+            return {"home": PHONE_HOME, "sep": "/", "roots": []}
+        if op == "list" and args["path"] == PHONE_HOME:
+            return {"path": PHONE_HOME, "entries": [{"name": n, "path": f"{PHONE_HOME}/{n}", "kind": "dir"} for n in ("Download", "Documents")]}
+        if op == "list" and args["path"] == PHONE_DL:
+            return {"path": PHONE_DL, "entries": self.entries}
+        if op == "move" and args["path"].endswith("dup.pdf"):
+            raise files_tidy.FilesError("exists", "같은 이름이 이미 있어요")
+        if op in ("move", "mkdir", "rename"):
+            return {"path": args.get("to_dir") or args["path"]}
+        raise AssertionError(op)
+
+
+def test_phone_download_joins_the_plan_once_when_opened_on_android(client, tmp_path, monkeypatch):  # noqa: F811
+    """Android에서 정리안 대화를 열면 이 휴대폰 Download를 한 번 더한다 — AI에는 이름·크기·날짜·종류만, 휴지통 없음, 100건은 전체에(DV-14463)."""
+    login(client, OWNER)
+    uid = _owner_id(client)
+    dl, _, docs = _home(tmp_path)
+    _devices(client, monkeypatch, [])
+    mac = [{"device": "맥미니", "path": str(dl / "보고서.pdf"), "action": "move", "to": str(docs), "reason": "회사 문서"}]
+    tid = asyncio.run(_sched(client, lambda s, p: {"items": mac}).run(uid, notify=False))
+    asked = []
+
+    def ask(system, prompt):
+        asked.append((system, prompt))
+        return {"items": [
+            {"device": "이 휴대폰", "path": PHONE_DL + "/setup.apk", "action": "trash", "reason": "설치 파일"},  # 휴대폰엔 휴지통 없음 → 버림
+            {"device": "이 휴대폰", "path": PHONE_HOME + "/Documents/보험", "action": "mkdir", "reason": "새 폴더"},
+            {"device": "이 휴대폰", "path": PHONE_DL + "/보험증권.pdf", "action": "move", "to": PHONE_HOME + "/Documents/보험", "reason": "보험 서류"},
+            {"device": "맥미니", "path": str(dl / "setup (1).exe"), "action": "trash", "reason": "휴대폰 목록 밖"}]}  # 본 목록 밖 → 버림
+
+    monkeypatch.setattr(client.app.state, "files_tidy", SimpleNamespace(ask=lambda: ask))
+    phone = FakePhone()
+    monkeypatch.setattr(client.app.state, "files_bridge", phone)
+    local = TestClient(create_rc_local_app(client.app, "t" * 20))
+    call = lambda op, sid=7, **args: local.post(f"/files/{op}", json={"target": "files", "args": args, "session": sid}, headers=AUTH).json()["data"]
+    plan = call("tidy_plan", id=tid)
+    (system, prompt), = asked
+    assert "trash는 쓰지 않는다" in system and ".nomedia" not in prompt
+    assert json.loads(prompt)["devices"][0]["folders"][0]["folder"] == "다운로드"
+    assert [(i["n"], i["device"], i["target"], i["action"]) for i in plan["items"]] == [
+        (1, "맥미니", "server", "move"), (2, "이 휴대폰", "local", "mkdir"), (3, "이 휴대폰", "local", "move")]
+    assert plan["items"][2]["group"] == "보험으로 옮기기"
+    with client.app.state.db.open() as s:
+        assert s.get(FilesTidy, tid).summary == "2건 — 문서로 옮기기 1 · 보험으로 옮기기 1"
+    # 다시 보면 AI를 또 부르지 않는다(한 정리안에 한 번)
+    assert call("tidy_plan", id=tid)["items"] == plan["items"] and len(asked) == 1
+    # 실행: 정리안 줄 그대로만 앱에 넘긴다(확인 말은 엔진이 맞댄다)
+    assert call("mkdir", target="local", path=PHONE_HOME + "/Documents/보험")["ok"]
+    got = call("move", target="local", paths=[PHONE_DL + "/보험증권.pdf"], to_dir=PHONE_HOME + "/Documents/보험")
+    assert got == {"ok": True, "done": [PHONE_DL + "/보험증권.pdf"], "failed": []}
+    writes = [c for c in phone.calls if c[0] in ("mkdir", "move", "rename")]
+    assert writes == [("mkdir", {"path": PHONE_HOME + "/Documents/보험"}),
+                      ("move", {"path": PHONE_DL + "/보험증권.pdf", "to_dir": PHONE_HOME + "/Documents/보험"})]
+    # 정리안에 없는 휴대폰 바꾸기(다른 폴더로·다른 파일·휴지통)는 여전히 안 된다 — 앱에 보내지 않는다
+    for op, args in (("move", {"paths": [PHONE_DL + "/보험증권.pdf"], "to_dir": PHONE_HOME + "/Music"}),
+                     ("move", {"paths": [PHONE_DL + "/setup.apk"], "to_dir": PHONE_HOME + "/Documents/보험"}),
+                     ("trash", {"paths": [PHONE_DL + "/setup.apk"]}), ("rename", {"path": PHONE_DL + "/setup.apk", "name": "a.apk"})):
+        assert "아직 바꿀 수 없어요" in call(op, target="local", **args)["error"], op
+    assert len([c for c in phone.calls if c[0] in ("mkdir", "move", "rename")]) == 2
+    # 정리안을 끝내면 그 줄도 더는 실행되지 않는다
+    call("tidy_close", id=tid, state="done")
+    assert "아직 바꿀 수 없어요" in call("mkdir", target="local", path=PHONE_HOME + "/Documents/보험")["error"]
+
+
+def test_phone_part_is_skipped_or_noted_off_android_and_capped_at_100(client, tmp_path, monkeypatch):  # noqa: F811
+    login(client, OWNER)
+    uid = _owner_id(client)
+    dl, _, docs = _home(tmp_path)
+    _devices(client, monkeypatch, [])
+    mac = [{"device": "맥미니", "path": str(dl / "보고서.pdf"), "action": "move", "to": str(docs), "reason": "회사 문서"}]
+    tid = asyncio.run(_sched(client, lambda s, p: {"items": mac}).run(uid, notify=False))
+    asked = []
+    monkeypatch.setattr(client.app.state, "files_tidy", SimpleNamespace(ask=lambda: lambda s, p: asked.append(p) or {"items": []}))
+    local = TestClient(create_rc_local_app(client.app, "t" * 20))
+    call = lambda sid=7: local.post("/files/tidy_plan", json={"target": "files", "args": {"id": tid}, "session": sid}, headers=AUTH).json()["data"]
+    # 데스크톱(이 PC)에서 연 대화: 휴대폰 몫 없음(PC는 연결 PC로 이미 본다)
+    monkeypatch.setattr(client.app.state, "files_bridge", FakePhone(platform="desktop"))
+    assert len(call()["items"]) == 1 and asked == []
+    # 대화를 연 앱이 없으면(iOS·웹에서 열었거나 닫음): 말없이 넘기고 표시하지 않아 다음에 다시
+    monkeypatch.setattr(client.app.state, "files_bridge", FakePhone())
+    assert call(sid=8)["notes"] == [] and asked == []
+    # 100건 한도는 정리안 전체에: 맥미니 1건 + 휴대폰 120건 → 100건, 나머지는 다음 주
+    many = [{"name": f"f{i}.tmp", "path": f"{PHONE_DL}/f{i}.tmp", "kind": "file", "size": 1, "mtime": 1} for i in range(120)]
+    monkeypatch.setattr(client.app.state, "files_bridge", FakePhone(entries=many))
+    monkeypatch.setattr(client.app.state, "files_tidy", SimpleNamespace(ask=lambda: lambda s, p: {"items": [
+        {"device": "이 휴대폰", "path": e["path"], "action": "move", "to": PHONE_HOME + "/Documents", "reason": "임시"} for e in many]}))
+    plan = call()
+    assert len(plan["items"]) == 100 and plan["more"] == "나머지 21건은 다음 주에"
+
+
 def test_app_sent_message_is_not_owner_said(cfg, monkeypatch):  # noqa: F811
     """앱이 대신 보낸 "이번 주 정리안 보여 줘"(origin auto)는 확인 말 후보에서 빠진다 — 집주인이 직접 친 말만."""
     e = _bare_engine(cfg)

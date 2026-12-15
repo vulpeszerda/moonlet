@@ -7,6 +7,11 @@
 - 정리할 것이 없으면 정리안도 알림도 없다. 새 정리안이 생기면 앞의 open은 dismissed.
 - 집주인 Android에 알림 한 통(누르면 파일 노바 새 대화 + 앱이 "이번 주 정리안 보여 줘"를 대신 보냄 — 엔진은 그 말을 확인 말로 치지 않는다).
 실행은 여기서 하지 않는다 — 노바가 정리안을 보이고, 집주인이 직접 친 확인 말(owner_said)로 기존 쓰기 도구(move·trash·mkdir·rename)를 부른다.
+
+이 휴대폰 Download(DV-14463, 명세 UX-435 3번): 예약 때는 서버가 휴대폰을 볼 수 없다. 그래서 Android 앱에서 정리안 대화를 열고
+노바가 tidy_plan을 부를 때 한 번, 그 대화를 열어 둔 앱(files_bridge, DV-14047)으로 Download 목록을 받아 AI 한 번 → 같은 정리안에 더한다.
+휴대폰에는 휴지통이 없어(앱 AndroidFilesHost no_trash) 휴대폰 줄은 옮기기·새 폴더·이름 바꾸기만. 100건 한도는 정리안 전체에 같이 센다.
+휴대폰 줄의 실행은 files_nova가 열린 정리안에 있는 줄과 맞을 때만 앱에 넘긴다(local_planned).
 """
 
 from __future__ import annotations
@@ -44,6 +49,10 @@ AUTO_TEXT = "이번 주 정리안 보여 줘"  # 앱이 대신 보내는 첫 말
 TITLE = "이번 주 정리안"
 OFFLINE = "꺼져 있어 이번 주는 못 봤어요"
 NEEDS_UPDATE = "그 PC의 Moonlet을 업데이트해야 해요"
+LOCAL, PHONE = "local", "이 휴대폰"
+PHONE_FOLDER = ("Download", "다운로드")
+PHONE_ACTIONS = ("move", "mkdir", "rename")  # 휴대폰에는 휴지통이 없다
+PHONE_RULE = "\n- 이 기기(이 휴대폰)에는 휴지통이 없다 — trash는 쓰지 않는다(옮기기·새 폴더·이름 바꾸기만)."
 
 Ask = Callable[[str, str], Any]
 
@@ -359,6 +368,107 @@ def tool(db, user_id: int, op: str, args: dict[str, Any]) -> dict:
         _set_conf(db, weekday=weekday, hour=hour)
         return {"ok": True, "weekday": weekday, "hour": hour, "when": when_text(weekday, hour)}
     return {"ok": False, "error": "모르는 op"}
+
+
+# ── 이 휴대폰 Download(정리안 대화를 연 Android 앱이 읽어 넘긴다) ──
+
+async def phone_scan(app, user_id: int, session: int | None) -> dict | None:
+    """그 대화를 연 휴대폰의 Download 목록(scan의 기기 한 줄 꼴). Download가 없거나 비었으면 None. 읽기 실패는 FilesError."""
+    from .files_nova import _local_logged
+    bridge = app.state.files_bridge
+    by = {"by": "tidy"}
+    roots = await _local_logged(app, user_id, "roots", {"path": "", **by}, lambda: bridge.call(session, "roots", {}))
+    home, sep = str(roots.get("home") or ""), str(roots.get("sep") or "/")
+    if not home:
+        return None
+    listed = await _local_logged(app, user_id, "list", {"path": home, **by}, lambda: bridge.call(session, "list", {"path": home}))
+    home_dirs = [e for e in listed.get("entries") or [] if e.get("kind") == "dir" and not _hidden(e)]
+    if PHONE_FOLDER[0] not in {str(e.get("name")) for e in home_dirs}:
+        return None
+    path = _child(home, PHONE_FOLDER[0], sep)
+    r = await _local_logged(app, user_id, "list", {"path": path, **by}, lambda: bridge.call(session, "list", {"path": path}))
+    entries = [e for e in r.get("entries") or [] if not _hidden(e) and e.get("path")]
+    if not entries:
+        return None
+    return {"device": PHONE, "target": LOCAL, "home": home, "sep": sep, "home_folders": [str(e.get("name")) for e in home_dirs][:100],
+            "folders": [{"folder": PHONE_FOLDER[1], "path": path, "more": max(0, len(entries) - ENTRIES_MAX),
+                         "entries": [{"name": e.get("name"), "path": e.get("path"), "kind": e.get("kind"),
+                                      "size": e.get("size") if e.get("kind") != "dir" else None, "modified": _day(e.get("mtime"))}
+                                     for e in entries[:ENTRIES_MAX]]}]}
+
+
+def _add_phone(db, tidy_id: int, items: list[dict], more: int) -> None:
+    """휴대폰 줄을 정리안에 더한다(100건 한도는 전체에 같이 — 넘친 것은 more). 한 정리안에 한 번만."""
+    with db.open() as s:
+        row = s.get(FilesTidy, tidy_id)
+        data = dict(row.items_json or {})
+        have = list(data.get("items") or [])
+        room = max(0, ITEMS_MAX - len(have))
+        data["items"] = have + items[:room]
+        data["more"] = int(data.get("more") or 0) + more + max(0, len(items) - room)
+        data["phone"] = True
+        row.items_json = data
+        row.summary = summary(data["items"])
+        s.commit()
+
+
+async def add_phone(app, user_id: int, tidy_id: int, session: int | None, now: datetime | None = None) -> str | None:
+    """열린 정리안에 이 휴대폰 Download 줄을 한 번 더한다. 이번에는 못 본 까닭 한 줄(저장하지 않고 이번 답에만) 또는 None."""
+    with app.state.db.open() as s:
+        row = s.get(FilesTidy, tidy_id)
+        if row is None or row.state != "open" or (row.items_json or {}).get("phone"):
+            return None
+    conn = app.state.files_bridge.device_for(session)
+    # 이 대화를 열어 둔 Android 앱이 없으면 말없이 넘긴다(표시하지 않아 다음 tidy_plan 때 다시 본다).
+    # iOS·웹은 이 기기 파일 길이 없어 알리지 않고, 데스크톱(이 PC)은 연결 PC로 이미 본다 — 거기에 "휴대폰을 열어 두라"고 하면 틀린 말이다
+    if conn is None or getattr(conn, "platform", "") != "android":
+        return None
+    try:
+        dev = await phone_scan(app, user_id, session)
+    except FilesError as e:
+        return f"{PHONE} · {PHONE_FOLDER[1]} — {e.detail}"
+    items, more = [], 0
+    if dev is not None:
+        now = (now or datetime.now(KST)).astimezone(KST)
+        try:
+            answer = await asyncio.to_thread(app.state.files_tidy.ask(), SYSTEM + PHONE_RULE, prompt([dev], now))
+            items, more = parse(answer, [dev])
+        except Exception as e:  # 한도·시간 초과·꼴 — 이번 답에만 말하고 다음에 다시
+            log.warning("정리안 휴대폰: AI가 만들지 못함 %s: %s", type(e).__name__, str(e)[:200])
+            return f"{PHONE} · {PHONE_FOLDER[1]} — 정리안을 만들지 못했어요"
+        items = [i for i in items if i["action"] in PHONE_ACTIONS]
+    await asyncio.to_thread(_add_phone, app.state.db, tidy_id, items, more)
+    return None
+
+
+async def plan(app, user_id: int, args: dict[str, Any], session: int | None) -> dict:
+    """노바 도구 tidy_plan — 열린 정리안이면 이 휴대폰 Download를 (한 번) 더해 보인다."""
+    got = await asyncio.to_thread(tool, app.state.db, user_id, "tidy_plan", args)
+    if not got.get("ok") or got.get("none") or got.get("state") != "open":
+        return got
+    note = await add_phone(app, user_id, got["id"], session)
+    got = await asyncio.to_thread(tool, app.state.db, user_id, "tidy_plan", {"id": got["id"]})
+    if note:
+        got["notes"] = [*got["notes"], note]
+    return got
+
+
+def local_planned(db, user_id: int, op: str, args: dict[str, Any]) -> bool:
+    """이 휴대폰(local) 쓰기가 열린 정리안의 휴대폰 줄 그대로인가(그 밖의 local 쓰기는 여전히 안 된다)."""
+    with db.open() as s:
+        row = s.scalar(select(FilesTidy).where(FilesTidy.user_id == user_id, FilesTidy.state == "open").order_by(FilesTidy.id.desc()).limit(1))
+        rows = [i for i in ((row.items_json or {}).get("items") or []) if i.get("target") == LOCAL] if row else []
+    planned = {(i["action"], i["path"], i.get("to")) for i in rows}
+    if op == "mkdir":
+        return ("mkdir", args.get("path"), None) in planned
+    if op == "rename":
+        return ("rename", args.get("path"), args.get("name")) in planned
+    if op == "move":
+        paths = args.get("paths")
+        to = str(args.get("to_dir") or "")
+        return isinstance(paths, list) and bool(paths) and all(
+            any(a == "move" and p == q and str(t or "").rstrip("/") == to.rstrip("/") for a, q, t in planned) for p in paths)
+    return False
 
 
 # ── 예약 ──

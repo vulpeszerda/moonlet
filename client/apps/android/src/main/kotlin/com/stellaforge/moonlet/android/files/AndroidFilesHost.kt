@@ -152,6 +152,18 @@ class AndroidFilesHost : RemoteFilesHost {
         entry(to)
     }
 
+    /** 같은 저장소 안 다른 폴더로 옮기기(주간 정리안의 이 휴대폰 줄, DV-14463). 같은 이름이 있으면 덮지 않는다. */
+    override suspend fun move(path: String, toDir: String): RemoteFileEntry = io {
+        val f = file(path)
+        if (!f.exists()) throw RemoteError("not_found", "파일이 없어요")
+        val dir = file(toDir)
+        if (!dir.isDirectory) throw RemoteError("not_found", "옮길 폴더가 없어요")
+        val to = File(dir, f.name)
+        if (to.exists()) throw RemoteError("exists", "같은 이름이 이미 있어요")
+        if (!f.renameTo(to)) throw RemoteError("permission", "옮길 수 없어요")
+        entry(to)
+    }
+
     override suspend fun trash(path: String) {
         throw RemoteError("no_trash", "휴대폰에는 휴지통이 없어 지우지 않아요")
     }

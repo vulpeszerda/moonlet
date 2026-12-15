@@ -371,6 +371,40 @@ async def _local_dir(app: FastAPI, user_id: int, op: str, args: dict, session: i
             "truncated": bool(r.get("truncated")) or len(entries) > LIST_SHOW, "entries": [_entry(e) for e in entries[:LIST_SHOW]]}
 
 
+PHONE_UPDATE = "이 휴대폰의 Moonlet 앱을 업데이트해야 해요"
+
+
+def _local_message(e: FilesError) -> str:
+    return PHONE_UPDATE if e.code == "bad_op" else _message(e)
+
+
+async def _local_write(app: FastAPI, user_id: int, op: str, args: dict, session: int | None) -> dict[str, Any]:
+    """정리안의 휴대폰 줄 실행(files_tidy.local_planned가 맞댔다) — 그 대화를 열어 둔 앱이 옮기기·새 폴더·이름 바꾸기를 한다."""
+    bridge = app.state.files_bridge
+    by = {"by": "nova"}
+    if op == "mkdir":
+        path = check_path(args.get("path"))
+        r = await _local_logged(app, user_id, "mkdir", {"path": path, **by}, lambda: bridge.call(session, "mkdir", {"path": path}))
+        return {"ok": True, "made": r.get("path") or path}
+    if op == "rename":
+        path, name = check_path(args.get("path")), check_name(args.get("name"))
+        r = await _local_logged(app, user_id, "rename", {"path": path, "to": name, **by},
+                                lambda: bridge.call(session, "rename", {"path": path, "name": name}))
+        return {"ok": True, "from": path, "to": r.get("path") or name}
+    paths, to_dir = _paths(args), check_path(args.get("to_dir"))
+    done, failed = [], []
+    for p in paths:  # 한 줄씩 — 같은 이름이 있으면 그 줄만 실패(덮지 않는다)
+        try:
+            await _local_logged(app, user_id, "move", {"path": p, "to_dir": to_dir, **by},
+                                lambda p=p: bridge.call(session, "move", {"path": p, "to_dir": to_dir}))
+            done.append(p)
+        except FilesError as e:
+            if e.code in ("not_open", "disconnected", "timeout", "bad_op"):
+                raise
+            failed.append({"path": p, "error": _local_message(e)})
+    return {"ok": True, "done": done, "failed": failed}
+
+
 async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session: int | None = None) -> dict[str, Any]:
     """도구 하나. 결과는 늘 {ok, …} — 실패는 {ok: False, error}(노바가 그대로 전한다). session은 엔진 대화 번호(local 읽기가 그 대화를 연 기기를 찾는다)."""
     if op not in OPS:
@@ -382,6 +416,8 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session
             return {"ok": False, "error": _message(e), "code": e.code}
     if op in TIDY_OPS:
         from . import files_tidy
+        if op == "tidy_plan":  # Android에서 연 대화면 이 휴대폰 Download를 한 번 더한다(DV-14463)
+            return await files_tidy.plan(app, user_id, args, session)
         return await asyncio.to_thread(files_tidy.tool, app.state.db, user_id, op, args)
     if op in SCOPE_OPS:
         return await _scope_tool(app, op, args)
@@ -391,10 +427,16 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session
         except FilesError as e:
             return {"ok": False, "error": _message(e), "code": e.code}
     if op == BUNDLE:
-        return await files_bundle.run(app, user_id, args)
+        return await files_bundle.run(app, user_id, args, session)
     target = str(args.get("target") or "")
     if target == LOCAL and op in WRITE_OPS:
-        return {"ok": False, "error": LOCAL_ERROR}
+        from . import files_tidy
+        if not await asyncio.to_thread(files_tidy.local_planned, app.state.db, user_id, op, args):
+            return {"ok": False, "error": LOCAL_ERROR}
+        try:
+            return await _local_write(app, user_id, op, args, session)
+        except FilesError as e:
+            return {"ok": False, "error": _local_message(e), "code": e.code}
     if not target:
         return {"ok": False, "error": "target(기기 — 맥미니는 server, 연결된 PC는 그 기기 id, 이 휴대폰·이 PC는 local)을 줘라"}
     by = {"by": "nova"}
