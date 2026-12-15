@@ -230,8 +230,16 @@ class FilesSnapshotTest {
             // 주간 정리안 줄(LEADER-1362 3번, UX-435): 앱 바 아래 본문 맨 위 한 줄 — 노바 문양 · "이번 주 정리안 23건" · ›, 그 아래 기기 카드
             "files-home-tidy" to { Home(nova = true, tidy = TidyBrief(7, 23, "23건 — 문서로 옮기기 18 · 휴지통 5")) },
             // 기기끼리 보내기(LEADER-1361 7번): 받는 곳 시트(꺼진 노트북·업데이트 필요 맥은 머리 흐림 + 알약) · "다른 폴더…" 기기 고르기 ·
-            // 폴더 고르기 화면(파일 흐림, 맨 아래 [여기로 보내기]) · 전송 띠 한 줄. 즐겨찾기 칸(5번)은 5번 머지 뒤 더한다
+            // 폴더 고르기 화면(파일 흐림, 맨 아래 [여기로 보내기]) · 전송 띠 한 줄
             "files-send-sheet" to { SendSheet("어디로 보낼까요") { SendPlacesBody(cards, { _, _ -> }, {}) } },
+            // 즐겨찾기 있음(DV-14314): 맨 위 즐겨찾기 카드(첫 화면 줄 꼴 그대로, 꺼진 노트북 줄은 흐림 + "· 꺼져 있음") → 기기 묶음
+            "files-send-sheet-favs" to {
+                SendSheet("어디로 보낼까요") {
+                    SendPlacesBody(listOf(cards[0], cards[2]), { _, _ -> }, {}, favorites = favoriteRows(
+                        listOf(FileFavorite("server", "/Users/stella/Documents/세금"), FileFavorite("lap-1", "C:\\Users\\stella\\Pictures\\2026 가족여행")),
+                        listOf(cards[0].target, cards[2].target)))
+                }
+            },
             "files-send-devices" to { SendSheet("어느 기기로 보낼까요") { SendDevicesBody(cards) {} } },
             "files-send-picker" to { FolderPickBody("맥미니", "/Users/stella/Downloads", "/", "/", entries, null, {}, {}, {}) },
             "files-send-dock" to { SendDock() },
@@ -318,7 +326,7 @@ class FilesSnapshotTest {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
                 tidy?.let { t -> item { TidyRow(t) {} } }
                 if (lists) {
-                    item { FavoritesCard(favoriteRows(favs, all), {}, {}) }
+                    item { FavoritesCard(favoriteRows(favs, all), {}, onMenu = {}) }
                     item { RecentCard(recentRows(recent, all, now), false, {}, {}, {}) }
                 }
                 items(shown) { DeviceCard(it, opened, {}, {}, nowMillis = now, waking = it.target.id in waking, onWake = {}) }

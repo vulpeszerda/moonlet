@@ -506,7 +506,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                             }
                             val h = home
                             if (h != null && h.favorites.isNotEmpty()) item(key = "#favorites") {
-                                FavoritesCard(favoriteRows(h.favorites, serverTargets), ::openFavorite) { rowMenu = it to true }
+                                FavoritesCard(favoriteRows(h.favorites, serverTargets), ::openFavorite, onMenu = { rowMenu = it to true })
                             }
                             if (h != null && h.recent.isNotEmpty()) item(key = "#recent") {
                                 RecentCard(recentRows(h.recent, serverTargets), recentOpen, { recentOpen = true }, ::openRecent, { rowMenu = it to false },
