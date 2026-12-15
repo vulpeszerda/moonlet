@@ -413,6 +413,10 @@ internal fun Shell(core: MoonletCore, me: Me) {
         menuStacks.toRoot(it)
         selectedKey = it
     }
+    // 뒤로 가기 맨 마지막 단계: 앱 닫기 전 한 번 안내(Android, LEADER-1353). 폰·넓은 화면 틀의 다른 뒤로 가기 핸들러보다
+    // 먼저 구성해야 우선순위가 가장 낮다 — 이 줄을 틀(PhoneShell·WideFrame)이나 화면 아래로 옮기지 않는다.
+    // 탭·메뉴를 옮기거나 스택 맨 위 화면이 바뀌면 2초 창을 지운다.
+    ExitConfirmBackHandler(snackbar, place = { selectedKey to menuStacks.top(selectedKey) })
     // 데스크톱 탐색기 우클릭 "Moonlet으로 보기"(UX-410 B4): '서재' 홈으로 간다 — 책은 서재 화면이 받아 연다
     val desktop = com.stellaforge.moonlet.ui.reader.LocalDesktopViewer.current
     if (desktop != null) LaunchedEffect(desktop) {
