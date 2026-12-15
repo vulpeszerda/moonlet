@@ -145,19 +145,36 @@ def _info_of(stock, user_id: int, symbol: str) -> dict[str, Any]:
     return info
 
 
+# 빈 결과의 까닭(stock/info.Got.why) → 노바에게 주는 안내(LEADER-1354 1·3번 — "0건"과 "못 불렀다"를 가른다)
+_WHY = {
+    "no_key": "DART 인증키가 아직 없어 DART를 부르지 못했다 — 0건이라는 뜻이 아니다. 집주인이 DART 키를 넣으면 나온다(UP-351).",
+    "bad_key": "DART가 인증키를 받아 주지 않았다(키 오류·만료) — 0건이라는 뜻이 아니다. 집주인에게 DART 키 확인이 필요하다고 알려라(UP-351).",
+    "unknown": "DART 회사 목록에 없는 종목이다(ETF·리츠 등) — DART로는 찾을 수 없다. 필요하면 웹에서 찾아라.",
+    "failed": "{src} 호출이 실패했다(연결 오류·요청 제한) — 0건이라는 뜻이 아니다. 잠시 뒤 다시 부르거나 웹에서 찾아라.",
+}
+
+
+def _why_note(why: str, src: str, none: str) -> tuple[str, str]:
+    """(why, note) — why: no_key·bad_key·unknown·failed·none(불렀고 정말 0건)."""
+    why = why if why in _WHY else "none"
+    return why, none if why == "none" else _WHY[why].format(src=src)
+
+
 def news(stock, user_id: int, symbol: str, count: Any = None) -> dict[str, Any]:
-    """종목 화면 뉴스 칸과 같은 함수(stock/info.news — 종목 이름으로 구글 뉴스 RSS 최근 7일, 30분 캐시, LEADER-1175)."""
-    name = str(_info_of(stock, user_id, symbol).get("name") or "")
-    try:
-        n = max(1, min(NEWS_MAX, int(count)))
-    except (TypeError, ValueError):
-        n = 5
-    got = stock.info.news(name, n)
+    """종목 화면 뉴스 칸과 같은 함수(stock/info.news_got — 구글 뉴스 RSS 최근 7일, 30분 캐시, LEADER-1175).
+    해외 종목은 한글 이름에 더해 영문 이름(SEC 회사 이름)·티커로도 찾아 겹친 기사를 빼고 합친다(LEADER-1354 3번)."""
+    info = _info_of(stock, user_id, symbol)
+    name = str(info.get("name") or "")
+    n = _count(count, 5, NEWS_MAX)
+    english = "" if str(info.get("currency") or "") == "KRW" else stock.info.english_name(symbol)
+    got = stock.info.news_got(name, n, english, "" if str(info.get("currency") or "") == "KRW" else symbol)
     out: dict[str, Any] = {"symbol": symbol, "name": name, "articles": [
         {"title": a.title, "press": a.press, "url": a.url, "published": a.published.isoformat(timespec="minutes") + "Z" if a.published else None}
-        for a in got]}
+        for a in got.rows]}
+    if english:
+        out["english_name"] = english
     if not got:
-        out["note"] = "찾은 뉴스가 없다(최근 7일)"
+        out["why"], out["note"] = _why_note(got.why, "구글 뉴스", "찾은 뉴스가 없다(최근 7일, 검색은 성공)")
     return out
 
 
@@ -177,16 +194,17 @@ def filings(stock, user_id: int, symbol: str, count: Any = None) -> dict[str, An
     info = _info_of(stock, user_id, symbol)
     n = _count(count, 5, FILINGS_MAX)
     if str(info.get("currency") or "") == "KRW":
-        got = stock.info.filings(symbol, n)
-        rows = [{"title": f.title, "day": f.day.isoformat(), "url": f.url} for f in got]
-        empty, source = "찾은 공시가 없다(최근 90일)", "DART"
-    else:
-        got = stock.info.sec_filings(symbol, n)
-        rows = [{"form": f.title, "day": f.day.isoformat(), "url": f.url} for f in got]
-        empty, source = "찾은 공시가 없다(SEC 최근 1년)", "SEC EDGAR"
-    out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"), "source": source, "filings": rows}
-    if not got:
-        out["note"] = empty
+        got = stock.info.filings_got(symbol, n)
+        rows = [{"title": f.title, "day": f.day.isoformat(), "url": f.url} for f in got.rows]
+        out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"), "source": "DART", "filings": rows}
+        if not rows:  # 키 없음·호출 실패·정말 0건을 가른다(LEADER-1354 1번)
+            out["why"], out["note"] = _why_note(got.why, "DART", "찾은 공시가 없다(DART 최근 90일, 호출은 성공)")
+        return out
+    sec = stock.info.sec_filings(symbol, n)
+    rows = [{"form": f.title, "day": f.day.isoformat(), "url": f.url} for f in sec]
+    out = {"symbol": symbol, "name": info.get("name"), "source": "SEC EDGAR", "filings": rows}
+    if not rows:
+        out["note"] = "찾은 공시가 없다(SEC 최근 1년)"
     return out
 
 
@@ -195,18 +213,21 @@ def _money(v: Any) -> str | None:
 
 
 def earnings(stock, user_id: int, symbol: str) -> dict[str, Any]:
-    """종목 화면 실적 칸과 같은 자료(stock/info — 국내 DART kr_earnings, 미국 SEC XBRL us_quarters 최근 8분기, LEADER-1284)."""
+    """분기 실적 최근 8분기 — 국내 DART kr_quarters_got(LEADER-1354 9번), 미국 SEC XBRL us_quarters(LEADER-1284). 종목 화면 실적 칸과 같은 자료원."""
     info = _info_of(stock, user_id, symbol)
     if str(info.get("currency") or "") == "KRW":
-        e = stock.info.kr_earnings(symbol)
+        got = stock.info.kr_quarters_got(symbol, 8)
         rows = [{"label": e.label, "revenue": _money(e.revenue[0]), "revenue_year_ago": _money(e.revenue[1]),
                  "operating": _money(e.operating[0]), "operating_year_ago": _money(e.operating[1]),
-                 "net": _money(e.net[0]), "net_year_ago": _money(e.net[1])}] if e else []
-        out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"), "currency": "KRW", "source": "DART", "quarters": rows}
-    else:
-        got = stock.info.us_quarters(symbol, 8)
-        rows = [{"label": e.label, "revenue": _money(e.revenue[0]), "operating": _money(e.operating[0]), "net": _money(e.net[0])} for e in got]
-        out = {"symbol": symbol, "name": info.get("name"), "currency": "USD", "source": "SEC XBRL(달력 분기)", "quarters": rows}
+                 "net": _money(e.net[0]), "net_year_ago": _money(e.net[1])} for e in got.rows]
+        out: dict[str, Any] = {"symbol": symbol, "name": info.get("name"), "currency": "KRW", "source": "DART(4분기 = 사업보고서 1년 − 1~3분기)",
+                               "quarters": rows}
+        if not rows:  # 키 없음·호출 실패·정말 0건을 가른다(LEADER-1354 1번)
+            out["why"], out["note"] = _why_note(got.why, "DART", "DART에 정기보고서 실적이 없다(호출은 성공) — 웹에서 찾아라")
+        return out
+    us = stock.info.us_quarters(symbol, 8)
+    rows = [{"label": e.label, "revenue": _money(e.revenue[0]), "operating": _money(e.operating[0]), "net": _money(e.net[0])} for e in us]
+    out = {"symbol": symbol, "name": info.get("name"), "currency": "USD", "source": "SEC XBRL(달력 분기)", "quarters": rows}
     if not rows:
         out["note"] = "실적 자료를 못 찾았다 — 웹에서 찾아라"
     return out

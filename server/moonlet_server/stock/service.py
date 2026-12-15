@@ -726,19 +726,31 @@ class StockService:
         return {s: out.get(s, s) for s in wanted}
 
     def search(self, user_id: int, text: str, limit: int = 20) -> list[dict[str, str]]:
-        """이름·코드 일부로 저장된 목록에서 찾는다(토스를 부르지 않음). 코드가 같은 것, 앞이 같은 것, 짧은 이름 차례."""
+        """이름·코드 일부로 저장된 목록에서 찾는다(토스를 부르지 않음). 코드가 같은 것, 앞이 같은 것, 짧은 이름 차례.
+        영문으로 적으면 미국 종목의 영문 회사 이름(SEC 회사 목록, 하루 든다)으로도 찾는다(LEADER-1354 2번 — "Apple" → AAPL)."""
         self._credential(user_id)
         text = text.strip()
         if not text:
             return []
+        english: list[str] = []
+        if text.isascii() and any(c.isalpha() for c in text):
+            try:
+                english = self.info.tickers_named(text)
+            except Exception as e:  # SEC가 막혀도 한글·코드 찾기는 된다
+                log.warning("stock search: 영문 이름 목록 실패 %s", type(e).__name__)
+        # SEC 티커는 BRK-B, 토스는 BRK.B처럼 적을 수 있다
+        symbols = {v for t in english for v in (t, t.replace("-", "."))}
         with self._db.open() as s:
             rows = s.scalars(select(StockListing).where(or_(
-                StockListing.name.icontains(text, autoescape=True), StockListing.symbol.icontains(text, autoescape=True)))).all()
+                StockListing.name.icontains(text, autoescape=True), StockListing.symbol.icontains(text, autoescape=True),
+                StockListing.symbol.in_(symbols)))).all()
         low = text.lower()
+        order = {v: i for i, t in enumerate(english) for v in (t, t.replace("-", "."))}
 
         def rank(r: StockListing) -> tuple:
             symbol, name = r.symbol.lower(), r.name.lower()
-            return (low not in (symbol, name), not (name.startswith(low) or symbol.startswith(low)), len(name), symbol)
+            return (low not in (symbol, name), not (name.startswith(low) or symbol.startswith(low) or order.get(r.symbol) == 0),
+                    order.get(r.symbol, len(english)), len(name), symbol)
 
         return [{"symbol": r.symbol, "name": r.name, "market": r.market, "type": r.security_type}
                 for r in sorted(rows, key=rank)[:limit]]

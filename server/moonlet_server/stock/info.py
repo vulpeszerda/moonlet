@@ -1,11 +1,12 @@
 """종목 보충 자료 — 토스 밖 공개 자료원(집주인 결정 UP-347 "모두", 화면 UX-335 5절). 화면과 노바가 같은 함수를 쓴다.
 
-  뉴스   구글 뉴스 검색 RSS(브리핑의 피드 읽기 news/fetch.py를 쓴다) — 종목 이름으로 최근 기사. 비밀 값 없음. 30분 든다.
+  뉴스   구글 뉴스 검색 RSS(브리핑의 피드 읽기 news/fetch.py를 쓴다) — 종목 이름으로 최근 기사(해외 종목은 영문 이름·티커도). 비밀 값 없음. 30분 든다.
   DART   금융감독원 전자공시 오픈API — 국내 종목 최근 공시·분기 실적. 키 DART_API_KEY(비밀 저장소, UP-351)가 없으면 빈 값.
-  SEC    미국 증권거래위원회 EDGAR — 미국 종목 분기 실적(XBRL)·공시 목록(submissions, 노바만). 비밀 값 없음.
+  SEC    미국 증권거래위원회 EDGAR — 미국 종목 분기 실적(XBRL)·공시 목록(submissions, 노바만)·영문 회사 이름(종목 찾기·뉴스). 비밀 값 없음.
 
 - 사람에 관한 값은 보내지 않는다: 머리말 User-Agent는 연락처 없는 앱 이름뿐이다(SEC는 연락처 없이도 답함, 2026-11-26 실측).
-- 실패하면 빈 값(None·[])을 돌린다 — 화면은 그 줄만 숨긴다. 키·주소의 글자는 로그에 남기지 않는다(httpx 예외 글을 쓰지 않는다).
+- 실패하면 빈 값(None·[])을 돌린다 — 화면은 그 줄만 숨긴다. 노바용 *_got은 빈 까닭(Got.why)도 준다(LEADER-1354).
+  키·주소의 글자는 로그에 남기지 않는다(httpx 예외 글을 쓰지 않는다).
 - 키는 10분마다 다시 읽는다 — 집주인이 키를 넣으면 서버를 다시 켜지 않아도 보인다.
 """
 
@@ -53,6 +54,9 @@ SEC_OPERATING, SEC_NET = "OperatingIncomeLoss", "NetIncomeLoss"
 _STOCK_CODE = re.compile(r"[0-9A-Z]{6}")
 _TICKER = re.compile(r"[A-Z0-9.\-]{1,10}")
 _RCEPT = re.compile(r"[0-9]{14}")
+# SEC 회사 이름 끝의 법인 꼬리 — 뉴스 검색어로는 떼어 낸다
+_SUFFIXES = frozenset({"INC", "CORP", "CORPORATION", "CO", "COMPANY", "LTD", "LIMITED", "PLC", "PBC", "LLC", "LP", "NV", "SA", "AG", "SE",
+                       "HOLDINGS", "GROUP", "/DE/", "/DE", "THE"})
 MEMO_CAP = 1000
 
 
@@ -69,6 +73,24 @@ class Filing:
     title: str
     day: date
     url: str
+
+
+@dataclass(frozen=True)
+class Got:
+    """바깥 자료원 결과와 빈 까닭(LEADER-1354 1번 — 노바가 "0건"과 "못 불렀다"를 가려 말하게).
+
+    why: ""(값 있음) · "none"(불렀고 정말 0건) · "no_key"(DART 키 없음, UP-351) · "bad_key"(DART가 키를 거절)
+         · "unknown"(DART 회사 목록에 없는 종목 — ETF 등) · "failed"(연결·응답 오류·요청 제한)."""
+
+    rows: tuple
+    why: str = ""
+
+    def __bool__(self) -> bool:  # _kept가 빈 결과를 짧게만 들게
+        return bool(self.rows)
+
+
+# DART 상태 코드 — 013 = 조회된 자료 없음, 010·011·012·901 = 키 문제(미등록·사용 불가·접근 불가 IP·만료)
+_DART_NONE, _DART_BAD_KEY = "013", frozenset({"010", "011", "012", "901"})
 
 
 @dataclass(frozen=True)
@@ -148,30 +170,45 @@ class StockInfo:
 
     # ---- 뉴스(구글 뉴스 검색 RSS) ----
 
-    def news(self, name: str, count: int = 3) -> list[Article]:
-        """종목 이름으로 찾은 최근 7일 기사, 새 것부터. 이름이 짧거나 없으면 빈 것."""
-        name = " ".join(str(name or "").split())[:40]
-        if len(name) < 2:
-            return []
-        return self._kept(("news", name), NEWS_SECONDS, lambda: self._news(name))[:count]
+    def news(self, name: str, count: int = 3, english: str = "", ticker: str = "") -> list[Article]:
+        """종목 이름으로 찾은 최근 7일 기사, 새 것부터. 이름이 짧거나 없으면 빈 것(news_got의 기사만)."""
+        return list(self.news_got(name, count, english, ticker).rows)
 
-    def _news(self, name: str) -> list[Article]:
-        q = quote(f'"{name}" when:7d')
-        body = self._fetch("news", f"https://news.google.com/rss/search?q={q}&hl=ko&gl=KR&ceid=KR:ko")
+    def news_got(self, name: str, count: int = 3, english: str = "", ticker: str = "") -> Got:
+        """한글 이름(한국판 구글 뉴스) + 해외 종목이면 영문 이름·티커(미국판, LEADER-1354 3번)로 찾아 겹친 기사를 빼고 합친다.
+        why: 기사가 없을 때 "failed"(검색 하나라도 막힘 — 구글 429 등) 또는 "none"."""
+        name, english = (" ".join(str(x or "").split())[:40] for x in (name, english))
+        ticker = str(ticker or "").upper() if _TICKER.fullmatch(str(ticker or "").upper()) else ""
+        queries = [(f'"{name}"', "ko")] if len(name) >= 2 else []
+        if words := [f'"{w}"' for w in (english if len(english) >= 2 else "", f"{ticker} stock" if ticker else "") if w]:
+            queries.append((" OR ".join(words), "en"))
+        got = [self._kept(("news", q, lang), NEWS_SECONDS, lambda q=q, lang=lang: self._news(q, lang)) for q, lang in queries]
+        seen, out = set(), []
+        for a in sorted((a for g in got for a in g.rows), key=lambda a: a.published or datetime.min, reverse=True):
+            keys = {a.url, re.sub(r"\W+", "", a.title.lower())}
+            if not keys & seen:
+                seen |= keys
+                out.append(a)
+        why = "" if out else "failed" if any(g.why == "failed" for g in got) else "none"
+        return Got(tuple(out[:count]), why)
+
+    def _news(self, q: str, lang: str) -> Got:
+        where = "hl=ko&gl=KR&ceid=KR:ko" if lang == "ko" else "hl=en-US&gl=US&ceid=US:en"
+        body = self._fetch("news", f"https://news.google.com/rss/search?q={quote(q + ' when:7d')}&{where}")
         if body is None:
-            return []
+            return Got((), "failed")
         try:
             items = parse_feed(body)
         except ElementTree.ParseError:
             log.info("stock info news: 피드 아님")
-            return []
+            return Got((), "failed")
         out = []
         for it in items:
             title, press = google_news_title(it.title)
             if it.url.startswith("https://"):
                 out.append(Article(title[:200], press[:40], it.url, it.published))
         out.sort(key=lambda a: a.published or datetime.min, reverse=True)
-        return out[:10]
+        return Got(tuple(out[:10]), "" if out else "none")
 
     # ---- DART ----
 
@@ -189,52 +226,75 @@ class StockInfo:
             self._key = (now, value.strip())
         return self._key[1]
 
-    def _corp_codes(self, key: str) -> dict[str, str]:
-        """종목 코드(6자리) → DART 고유번호(8자리). 전체 목록 zip(약 3MB)을 하루 한 번 받는다."""
+    def _corp_codes(self, key: str) -> dict[str, str] | str:
+        """종목 코드(6자리) → DART 고유번호(8자리). 전체 목록 zip(약 3MB)을 하루 한 번 받는다. 못 받으면 까닭("failed"·"bad_key").
+        키별로 든다 — 집주인이 키를 바꾸면 바로 다시 받는다. 실패(빈 Got)는 _kept가 1/6만 든다."""
 
-        def get() -> dict[str, str]:
+        def get() -> dict[str, str] | Got:
             body = self._fetch("dart corpCode", f"{DART}/corpCode.xml", {"crtfc_key": key})
             if body is None:
-                return {}
+                return Got((), "failed")
             try:
                 with zipfile.ZipFile(io.BytesIO(body)) as z:
                     root = ElementTree.fromstring(z.read(z.namelist()[0]))
             except (zipfile.BadZipFile, ElementTree.ParseError, IndexError, KeyError):
-                log.info("stock info dart corpCode: zip·XML 아님")  # 키가 틀리면 zip 대신 오류 XML이 온다
-                return {}
+                # 키가 틀리면 zip 대신 오류 XML(<status>010</status> 등)이 온다
+                status = re.search(rb"<status>\s*([0-9]{3})\s*</status>", body)
+                log.info("stock info dart corpCode: zip·XML 아님 status %s", status.group(1).decode() if status else "-")
+                return Got((), "bad_key" if status and status.group(1).decode() in _DART_BAD_KEY else "failed")
             out = {}
             for el in root.iter("list"):
                 stock, corp = (el.findtext("stock_code") or "").strip(), (el.findtext("corp_code") or "").strip()
                 if _STOCK_CODE.fullmatch(stock) and re.fullmatch(r"[0-9]{8}", corp):
                     out[stock] = corp
-            return out
+            return out or Got((), "failed")
 
-        return self._kept(("dart-corp",), FILING_SECONDS, get)
+        got = self._kept(("dart-corp", key), FILING_SECONDS, get)
+        return got.why if isinstance(got, Got) else got
 
-    def _dart(self, what: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    def _dart(self, what: str, params: dict[str, Any]) -> list[dict[str, Any]] | str:
+        """DART 목록 — 못 받으면 까닭("none" = 013 자료 없음, "bad_key", "failed")."""
         out = self._json(f"dart {what}", f"{DART}/{what}.json", params)
         if not isinstance(out, dict):
-            return []
-        if out.get("status") != "000":
-            if out.get("status") != "013":  # 013 = 조회된 자료 없음
-                log.info("stock info dart %s: status %s", what, out.get("status"))
-            return []
+            return "failed"
+        status = str(out.get("status") or "")
+        if status != "000":
+            if status == _DART_NONE:
+                return "none"
+            log.info("stock info dart %s: status %s", what, status)
+            return "bad_key" if status in _DART_BAD_KEY else "failed"
         return [x for x in out.get("list") or [] if isinstance(x, dict)]
 
-    def filings(self, symbol: str, count: int = 3) -> list[Filing]:
-        """국내 종목의 최근 90일 공시, 새 것부터. 키가 없거나 모르는 종목이면 빈 것."""
+    def _dart_corp(self, symbol: str) -> tuple[str, str] | str:
+        """(키, DART 고유번호) 또는 까닭 — "no_key"·"bad_key"·"failed"·"unknown"(국내 코드가 아님·DART 회사 목록에 없음)."""
         key = self.dart_key()
-        if not key or not _STOCK_CODE.fullmatch(symbol or ""):
-            return []
-        return self._kept(("dart-list", symbol), FILING_SECONDS / 4, lambda: self._filings(key, symbol))[:count]
+        if not key:
+            return "no_key"
+        if not _STOCK_CODE.fullmatch(symbol or ""):
+            return "unknown"
+        codes = self._corp_codes(key)
+        if isinstance(codes, str):
+            return codes
+        return (key, codes[symbol]) if symbol in codes else "unknown"
 
-    def _filings(self, key: str, symbol: str) -> list[Filing]:
-        corp = self._corp_codes(key).get(symbol)
-        if corp is None:
-            return []
+    def filings(self, symbol: str, count: int = 3) -> list[Filing]:
+        """국내 종목의 최근 90일 공시, 새 것부터. 키가 없거나 모르는 종목이면 빈 것(까닭은 filings_got)."""
+        return list(self.filings_got(symbol, count).rows)
+
+    def filings_got(self, symbol: str, count: int = 3) -> Got:
+        corp = self._dart_corp(symbol)
+        if isinstance(corp, str):
+            return Got((), corp)
+        got = self._kept(("dart-list", symbol), FILING_SECONDS / 4, lambda: self._filings(*corp))
+        return Got(got.rows[:count], got.why)
+
+    def _filings(self, key: str, corp: str) -> Got:
         since = (self._now() + timedelta(hours=9) - timedelta(days=90)).strftime("%Y%m%d")
+        rows = self._dart("list", {"crtfc_key": key, "corp_code": corp, "bgn_de": since, "page_count": 10})
+        if isinstance(rows, str):
+            return Got((), rows)
         out = []
-        for x in self._dart("list", {"crtfc_key": key, "corp_code": corp, "bgn_de": since, "page_count": 10}):
+        for x in rows:
             no, title = str(x.get("rcept_no") or ""), " ".join(str(x.get("report_nm") or "").split())
             try:
                 day = datetime.strptime(str(x.get("rcept_dt") or ""), "%Y%m%d").date()
@@ -243,48 +303,121 @@ class StockInfo:
             if _RCEPT.fullmatch(no) and title:
                 out.append(Filing(title[:120], day, DART_VIEW + no))
         out.sort(key=lambda f: f.day, reverse=True)
-        return out
+        return Got(tuple(out), "" if out else "none")
+
+    def _report(self, key: str, corp: str, year: int, code: str) -> dict[str, tuple[Decimal | None, Decimal | None]] | str:
+        """정기보고서 하나의 손익(연결 우선) {"revenue"·"operating"·"net": (이번, 1년 전 같은 때)} 또는 까닭."""
+        rows = self._dart("fnlttSinglAcnt", {"crtfc_key": key, "corp_code": corp, "bsns_year": str(year), "reprt_code": code})
+        if isinstance(rows, str):
+            return rows
+        fs = "CFS" if any(r.get("fs_div") == "CFS" for r in rows) else "OFS"
+        income = [r for r in rows if r.get("fs_div") == fs and r.get("sj_div") in ("IS", "CIS")]
+
+        def pick(*names: str) -> tuple[Decimal | None, Decimal | None]:
+            row = next((r for n in names for r in income if str(r.get("account_nm") or "").replace(" ", "").startswith(n)), None)
+            return (_number(row.get("thstrm_amount")), _number(row.get("frmtrm_amount"))) if row else (None, None)
+
+        out = {"revenue": pick("매출액", "수익(매출액)", "영업수익"), "operating": pick("영업이익"), "net": pick("당기순이익", "분기순이익", "반기순이익")}
+        return out if any(v[0] is not None for v in out.values()) else "none"
 
     def kr_earnings(self, symbol: str) -> Earnings | None:
-        """국내 종목의 가장 최근 정기보고서 손익(연결 우선) — 매출·영업이익·순이익과 1년 전 같은 때. 키가 없으면 None."""
-        key = self.dart_key()
-        if not key or not _STOCK_CODE.fullmatch(symbol or ""):
+        """국내 종목의 가장 최근 정기보고서 손익(연결 우선) — 매출·영업이익·순이익과 1년 전 같은 때. 키가 없으면 None(종목 화면 실적 칸)."""
+        corp = self._dart_corp(symbol)
+        if isinstance(corp, str):
             return None
-        return self._kept(("dart-earn", symbol), FILING_SECONDS, lambda: self._kr_earnings(key, symbol))
+        return self._kept(("dart-earn", symbol), FILING_SECONDS, lambda: self._kr_earnings(*corp))
 
-    def _kr_earnings(self, key: str, symbol: str) -> Earnings | None:
-        corp = self._corp_codes(key).get(symbol)
-        if corp is None:
-            return None
+    def _kr_earnings(self, key: str, corp: str) -> Earnings | None:
         year = (self._now() + timedelta(hours=9)).year
-        tries = [(year, "11014"), (year, "11012"), (year, "11013"), (year - 1, "11011"), (year - 1, "11014")]
-        for y, code in tries[:4]:
-            rows = self._dart("fnlttSinglAcnt", {"crtfc_key": key, "corp_code": corp, "bsns_year": str(y), "reprt_code": code})
-            if not rows:
-                continue
-            fs = "CFS" if any(r.get("fs_div") == "CFS" for r in rows) else "OFS"
-            income = [r for r in rows if r.get("fs_div") == fs and r.get("sj_div") in ("IS", "CIS")]
-
-            def pick(*names: str) -> tuple[Decimal | None, Decimal | None]:
-                row = next((r for n in names for r in income if str(r.get("account_nm") or "").replace(" ", "").startswith(n)), None)
-                return (_number(row.get("thstrm_amount")), _number(row.get("frmtrm_amount"))) if row else (None, None)
-
-            found = Earnings(f"{y}년 {REPORTS[code]}", "KRW", pick("매출액", "수익(매출액)", "영업수익"), pick("영업이익"),
-                             pick("당기순이익", "분기순이익", "반기순이익"))
-            if any(v[0] is not None for v in (found.revenue, found.operating, found.net)):
-                return found
+        for y, code in [(year, "11014"), (year, "11012"), (year, "11013"), (year - 1, "11011")]:
+            got = self._report(key, corp, y, code)
+            if not isinstance(got, str):
+                return Earnings(f"{y}년 {REPORTS[code]}", "KRW", got["revenue"], got["operating"], got["net"])
         return None
+
+    def kr_quarters_got(self, symbol: str, count: int = 8) -> Got:
+        """국내 종목의 최근 분기 실적 count개, 새 것부터(값 = (이번, 1년 전 같은 분기), 원) — 미국 us_quarters와 같은 꼴(LEADER-1354 9번).
+
+        DART 분기·반기·3분기 보고서의 손익은 그 3개월 값, 1년 전 칸은 전년 같은 분기다. 4분기는 사업보고서(1년) − 1~3분기.
+        올해·작년 보고서로 8분기가 안 차면(연초) 재작년 보고서까지 본다. 하루 든다."""
+        corp = self._dart_corp(symbol)
+        if isinstance(corp, str):
+            return Got((), corp)
+        got = self._kept(("dart-quarters", symbol), FILING_SECONDS, lambda: self._kr_quarters(*corp))
+        return Got(got.rows[:count], got.why)
+
+    def _kr_quarters(self, key: str, corp: str) -> Got:
+        year = (self._now() + timedelta(hours=9)).year
+        quarter = {"11013": 1, "11012": 2, "11014": 3, "11011": 4}
+        # {(해, 분기 1~3 또는 4=연간): {칸: 값}}
+        seen: dict[tuple[int, int], dict[str, Decimal]] = {}
+        whys: set[str] = set()
+
+        def table() -> dict[tuple[int, int], dict[str, Decimal]]:
+            out = {k: v for k, v in seen.items() if k[1] < 4}
+            for (y, q), total in seen.items():
+                parts = [seen.get((y, n)) for n in (1, 2, 3)]
+                if q == 4 and all(parts):
+                    q4 = {c: total[c] - sum(p[c] for p in parts) for c in total if all(c in p for p in parts)}
+                    if q4:
+                        out[(y, 4)] = q4
+            return out
+
+        for y in (year, year - 1, year - 2):
+            if y < year and len(table()) >= 8:
+                break
+            for code, q in quarter.items():
+                got = self._report(key, corp, y, code)
+                if isinstance(got, str):
+                    whys.add(got)
+                    continue
+                for c, (now_, ago_) in got.items():
+                    if now_ is not None:
+                        seen.setdefault((y, q), {})[c] = now_
+                    if ago_ is not None:
+                        seen.setdefault((y - 1, q), {}).setdefault(c, ago_)
+        quarters = table()
+        rows = []
+        for y, q in sorted(quarters, reverse=True):
+            now_, ago_ = quarters[(y, q)], quarters.get((y - 1, q), {})
+            if not any(c in now_ for c in ("revenue", "net")):
+                continue
+            rows.append(Earnings(f"{y}년 {q}분기", "KRW", *((now_.get(c), ago_.get(c)) for c in ("revenue", "operating", "net"))))
+        if rows:
+            return Got(tuple(rows))
+        return Got((), next((w for w in ("bad_key", "failed") if w in whys), "none"))
 
     # ---- SEC EDGAR ----
 
-    def _ciks(self) -> dict[str, int]:
-        def get() -> dict[str, int]:
+    def _sec_rows(self) -> dict[str, tuple[int, str]]:
+        """SEC 회사 목록 {티커: (CIK, 영문 회사 이름)} — 하루 든다."""
+
+        def get() -> dict[str, tuple[int, str]]:
             out = self._json("sec tickers", SEC_TICKERS)
             rows = out.values() if isinstance(out, dict) else []
-            return {str(r["ticker"]).upper(): r["cik_str"] for r in rows
+            return {str(r["ticker"]).upper(): (r["cik_str"], " ".join(str(r.get("title") or "").split())[:120]) for r in rows
                     if isinstance(r, dict) and isinstance(r.get("cik_str"), int) and isinstance(r.get("ticker"), str)}
 
         return self._kept(("sec-ciks",), FILING_SECONDS, get)
+
+    def english_name(self, ticker: str) -> str:
+        """미국 종목의 영문 이름(SEC 회사 이름에서 Inc.·Corp 같은 꼬리를 뗀 것, 예 "Apple Inc." → "Apple"). 모르면 빈 글자."""
+        ticker = str(ticker or "").upper()
+        rows = self._sec_rows()
+        title = (rows.get(ticker) or rows.get(ticker.replace(".", "-")) or (0, ""))[1]
+        words = title.replace(",", " ").split()
+        while len(words) > 1 and words[-1].upper().rstrip(".").replace(".", "") in _SUFFIXES:
+            words.pop()
+        return " ".join(words)
+
+    def tickers_named(self, text: str, limit: int = 200) -> list[str]:
+        """영문 회사 이름에 text가 든 미국 티커(대소문자 무시, LEADER-1354 2번 — find_stock("Apple")). 단어 앞이 맞는 것부터."""
+        low = " ".join(str(text or "").lower().split())
+        if len(low) < 2 or not low.isascii():
+            return []
+        hits = [(not re.search(r"(^|\W)" + re.escape(low), title.lower()), len(title), t)
+                for t, (_, title) in self._sec_rows().items() if low in title.lower()]
+        return [t for *_, t in sorted(hits)[:limit]]
 
     def _quarters(self, cik: int, tag: str) -> dict[tuple[int, int], Decimal]:
         """XBRL 개념 하나의 달력 분기 값 {(해, 분기): 값}.
@@ -325,7 +458,8 @@ class StockInfo:
         ticker = str(ticker or "").upper()
         if not _TICKER.fullmatch(ticker):
             return None
-        return self._ciks().get(ticker) or self._ciks().get(ticker.replace(".", "-"))
+        rows = self._sec_rows()
+        return (rows.get(ticker) or rows.get(ticker.replace(".", "-")) or (None, ""))[0]
 
     def _us_tables(self, ticker: str) -> tuple[dict, dict, dict] | None:
         """(매출, 영업이익, 순이익) 달력 분기 표 — 하루 든다. 모르는 종목이면 None."""

@@ -415,7 +415,14 @@ def test_find_uses_the_saved_list_only(client, svc, toss, page, tap, me):  # noq
     add_listings(client.app)
     p = rendered(tap("stock/find", "find", form={"q": "가나"}))
     assert "찾은 종목 2개" in shown(p) and "000001 · 국내" in shown(p)
-    assert "영문 이름은 찾을 수 없어요" in shown(rendered(tap("stock/find", "find", form={"q": "Gamma"})))
+    assert "한글·영문 이름이나 코드" in shown(rendered(tap("stock/find", "find", form={"q": "Gamma"})))
+    # 영문 회사 이름으로도 찾는다(SEC 회사 목록, LEADER-1354 2번) — 화면 모양은 그대로, 한글 이름 줄로 보인다
+    add_listings(client.app, (("ALFA", "알파"), ("ALFB", "알파비")))
+    toss.override["/files/company_tickers.json"] = lambda r: httpx.Response(200, json={
+        "0": {"cik_str": 1111, "ticker": "ALFA", "title": "Alfa Robotics Inc."}, "1": {"cik_str": 2222, "ticker": "ALFB", "title": "Big Robotics Holdings Corp"}})
+    client.app.state.stock.info._memo.clear()  # 위 "Gamma"가 받아 둔 SEC 목록을 버린다
+    p = rendered(tap("stock/find", "find", form={"q": "robotics"}))
+    assert "찾은 종목 2개" in shown(p) and shown(p).index("ALFA · ") < shown(p).index("ALFB · ")  # 짧은 영문 이름 먼저
     page("stock")  # 홈이 본 보유가 '가진 종목'이 된다
     assert "가진 종목" in shown(page("stock/find")) and "다라바이오" in shown(page("stock/find"))
 
