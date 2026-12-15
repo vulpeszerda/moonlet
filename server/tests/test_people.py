@@ -181,12 +181,14 @@ def test_list_upcoming_and_people(client, fixed_today):  # noqa: F811
     secs = [n["title"] for n in walk(page["body"]) if n.get("type") == "section"]
     assert secs == ["다가오는 날 (60일 안)", "사람 3명"]
     up, folks = [n for n in page["body"] if n.get("type") == "card"]
+    # bg_grouped 화면이라 목록은 흰 카드(card padding="none"), 전폭 list_group(variant="list")이 아니다(#1039)
+    assert all(c.get("variant") is None and c["padding"] == "none" for c in (up, folks))
     rows = up["children"]
     assert [r["headline"] for r in rows] == ["아버지 생신", "결혼기념일"]
     assert rows[0]["supporting"] == "12월 28일(월) · 음력 11.20 · 아버지" and rows[0]["trailing"]["type"] == "count"
     assert rows[0]["trailing"]["label"] == "D-14" and rows[1]["trailing"] == {"type": "badge", "text": "D-26", "color": "accent_soft"}
     assert rows[0]["leading"]["name"] == "cake" and rows[1]["leading"]["name"] == "favorite"
-    assert [r["headline"] for r in folks["children"]] == ["아버지 · 아버지", "아내 · 배우자", "민수 · 친구"]
+    assert [r["headline"] for r in folks["children"]] == ["아버지", "아내 · 배우자", "민수 · 친구"]  # 이름=관계면 이름만
     assert folks["children"][0]["supporting"] == "생신 음력 11.20 · 등산·막걸리 · 10만원"
     assert folks["children"][0]["action"] == rows[0]["action"]  # 가장 가까운 날 카드로
 
@@ -230,6 +232,8 @@ def test_card_before_and_after_making(client, fixed_today):  # noqa: F811
     assert copy_btn["action"] == {"type": "copy", "text": "아버지, 생신 축하드려요 1", "message": "초안을 복사했어요"}
     gift_rows = [n for n in nodes if n.get("type") == "list_item"]
     assert [g["headline"] for g in gift_rows] == ["선물0", "선물1", "선물2"]
+    [gift_card] = [n for n in page["body"] if n.get("type") == "card" and gift_rows[0] in n.get("children", [])]
+    assert gift_card.get("variant") is None and gift_card["padding"] == "none"  # 흰 카드(#1039)
     assert gift_rows[0]["action"]["url"] == "https://search.shopping.naver.com/search/all?query=%EC%84%A0%EB%AC%BC0"
     texts = [n.get("text") for n in nodes if n.get("type") == "text"]
     assert "말투 예시 없음 — 노바에 보낸 메시지를 붙여 넣으면 맞춰 써요" in texts
