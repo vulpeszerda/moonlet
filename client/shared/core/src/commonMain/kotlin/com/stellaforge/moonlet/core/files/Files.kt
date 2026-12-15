@@ -89,6 +89,8 @@ data class FileEntry(
     val writable: Boolean = true,
     /** 찾기 결과에서만: "name"(이름에 듦) | "content"(글 내용으로만 맞음). */
     val match: String? = null,
+    /** 저장 공간 분석 결과에서만: 마지막으로 연 때(밀리초). 기기가 모르면 null — 화면은 바꾼 때를 쓴다. */
+    val atime: Long? = null,
 ) {
     /** 들어갈 수 있는 것(폴더, 폴더를 가리키는 링크). */
     val isDir: Boolean get() = kind == "dir" || (kind == "link" && link?.kind == "dir")
@@ -101,6 +103,26 @@ data class FileSearch(
     val truncated: Boolean = false,
     @SerialName("timed_out") val timedOut: Boolean = false,
 )
+
+/** 기기 시트의 사용량 막대(`GET …/usage`, 파일 메뉴 개선 10번) — 바이트. */
+@Serializable
+data class FileUsage(val total: Long, val used: Long, val free: Long)
+
+/** 중복 파일 한 묶음 — [files]는 오래된 것부터(맨 앞이 "원본으로 보임"). [save] = size × (개수-1). */
+@Serializable
+data class DupGroup(val size: Long, val save: Long, val files: List<FileEntry> = emptyList())
+
+/** `POST …/scan`(큰 파일 50개 [entries] 또는 중복 묶음 [groups]). [partial]이면 1분 한도로 다 못 훑음. */
+@Serializable
+data class FileScan(
+    val path: String = "",
+    val entries: List<FileEntry> = emptyList(),
+    val groups: List<DupGroup> = emptyList(),
+    val partial: Boolean = false,
+)
+
+@Serializable
+internal data class ScanBody(val kind: String, val path: String? = null)
 
 @Serializable
 data class FileRoot(val name: String, val path: String)

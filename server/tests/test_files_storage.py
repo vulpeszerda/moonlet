@@ -38,7 +38,7 @@ def test_large_orders_by_size_and_skips_hidden_system_and_protected(tmp_path):
     sizes = [e["size"] for e in r["entries"]]
     assert len(sizes) == 50 and sizes == sorted(sizes, reverse=True) and sizes[0] == 1054 and sizes[-1] == 1005
     assert not r["partial"] and r["files"] == 55
-    assert set(r["entries"][0]) == {"name", "path", "size", "mtime", "atime"} and r["entries"][0]["name"] == "f54.bin"
+    assert set(r["entries"][0]) == {"name", "path", "kind", "size", "mtime", "atime"} and r["entries"][0]["name"] == "f54.bin"
 
 
 def test_dup_groups_by_content_hash_oldest_first(tmp_path):

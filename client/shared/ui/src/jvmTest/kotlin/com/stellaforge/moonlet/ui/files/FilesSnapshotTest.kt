@@ -31,10 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.russhwolf.settings.PropertiesSettings
+import com.stellaforge.moonlet.core.files.DupGroup
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileFavorite
 import com.stellaforge.moonlet.core.files.FileLink
 import com.stellaforge.moonlet.core.files.FileRecent
+import com.stellaforge.moonlet.core.files.FileScan
+import com.stellaforge.moonlet.core.files.FileUsage
+import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.files.FileRoot
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
@@ -239,6 +243,21 @@ class FilesSnapshotTest {
             "files-home-lists" to { Home(lists = true) },
             // 꺼진 기기 줄: 흐리게 + "· 꺼져 있음"
             "files-home-lists-off" to { Home(listOf(cards[2], cards[0]), lists = true, offline = true) },
+            // 저장 공간 분석(파일 메뉴 개선 10번, UP-421 = A): 기기 시트 묶음(보통 · 90% 넘음 · 불러오는 중) · 이 PC 시트(이름 바꾸기 없음) ·
+            // 분석 화면(큰 파일 · 중복 · 훑는 중 · partial · 빈 결과 · 폴더로 좁힘)
+            "files-device-sheet-storage" to { DeviceSheet(namedMini, SheetUsage(usage = FileUsage(500 * gb, 412 * gb, 88 * gb))) },
+            "files-device-sheet-storage-full" to { DeviceSheet(namedMini, SheetUsage(usage = FileUsage(500 * gb, 452 * gb, 48 * gb))) },
+            "files-device-sheet-storage-loading" to { DeviceSheet(namedMini, SheetUsage(loading = true)) },
+            "files-device-sheet-local" to {
+                DeviceSheet(FileTarget(LOCAL_TARGET, "이 PC", "local", "macos", online = true, ready = true),
+                    SheetUsage(usage = FileUsage(994 * gb, 921 * gb, 73 * gb)), rename = false)
+            },
+            "files-storage-large" to { Storage(storage()) },
+            "files-storage-dup" to { Storage(storage(KIND_DUP)) },
+            "files-storage-scanning" to { Storage(storage(scanning = true)) },
+            "files-storage-partial" to { Storage(storage(KIND_DUP, partial = true)) },
+            "files-storage-empty" to { Storage(storage(KIND_DUP, empty = true)) },
+            "files-storage-folder" to { Storage(storage(path = "/Users/stella/Documents/가족")) },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -309,11 +328,55 @@ class FilesSnapshotTest {
 
     /** 앱 BottomSheet 안의 SheetFrame(이름) + 기기 시트 본문 — 화면 아래에 붙여 그린다. */
     @Composable
-    private fun DeviceSheet(t: FileTarget) {
+    private fun DeviceSheet(t: FileTarget, storage: SheetUsage? = null, rename: Boolean = true) {
         Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bgGrouped)) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MoonletTheme.colors.surface)) {
-                com.stellaforge.moonlet.ui.sdui.SheetFrame(t.name, {}) { DeviceSheetBody(t, onRename = {}, nowMillis = now, onWake = {}) }
+                com.stellaforge.moonlet.ui.sdui.SheetFrame(t.name, {}) {
+                    DeviceSheetBody(t, onRename = if (rename) ({}) else null, nowMillis = now, onWake = {}, storage = storage, onAnalyze = {})
+                }
             }
+        }
+    }
+
+    // ---- 저장 공간 분석(파일 메뉴 개선 10번) ----
+    private val gb = 1024L * 1024 * 1024
+    private val mb = 1024L * 1024
+    private val day = 86_400_000L
+
+    private fun big(name: String, dir: String, size: Long, atimeDays: Long?, mtimeDays: Long = 400) =
+        FileEntry(name, "/Users/stella/$dir/$name", "file", size, now - mtimeDays * day, atime = atimeDays?.let { now - it * day })
+
+    private val largeFiles = listOf(
+        big("가족여행 2024.mov", "Movies/2024", 38 * gb / 10, 95),
+        big("macOS Sonoma.dmg", "Downloads", 13 * gb, null, 200),
+        big("사진 백업.zip", "Documents/가족", 9 * gb, 400),
+        big("졸업식.mp4", "Movies", 2 * gb + 300 * mb, 3),
+        big("녹음 0312.m4a", "Music", 820 * mb, 30),
+        big("보험 서류 모음.pdf", "Documents/보험", 240 * mb, 12),
+    )
+
+    private val dupGroups = listOf(
+        DupGroup(12 * gb / 10, 24 * gb / 10, listOf(
+            big("가족여행.mp4", "Movies", 12 * gb / 10, 90, 900),
+            big("가족여행 (1).mp4", "Downloads", 12 * gb / 10, 20, 300),
+            big("가족여행 사본.mp4", "Desktop/옮길 것", 12 * gb / 10, 5, 100))),
+        DupGroup(300 * mb, 300 * mb, listOf(
+            big("계약서.pdf", "Documents/집", 300 * mb, 40, 500),
+            big("계약서.pdf", "Downloads", 300 * mb, 40, 60))),
+    )
+
+    private fun storage(kind: String = KIND_LARGE, path: String? = null, scanning: Boolean = false, partial: Boolean = false,
+                        empty: Boolean = false) = StorageState("server", "맥미니", "/", path).apply {
+        this.kind = kind
+        if (scanning) this.scanning[kind] = true
+        else results[kind] = if (kind == KIND_LARGE) FileScan("/", entries = if (empty) emptyList() else largeFiles, partial = partial)
+        else FileScan("/", groups = if (empty) emptyList() else dupGroups, partial = partial)
+    }
+
+    @Composable
+    private fun Storage(s: StorageState) {
+        ScreenScaffold("저장 공간 · ${s.targetName}", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
+            StorageList(s, rememberLazyListState(), now)
         }
     }
 

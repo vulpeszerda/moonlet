@@ -44,7 +44,7 @@ def _skip_dir(name: str, path: str) -> bool:
 
 
 def _row(path: str, st: os.stat_result) -> dict[str, Any]:
-    return {"name": os.path.basename(path) or path, "path": path, "size": st.st_size,
+    return {"name": os.path.basename(path) or path, "path": path, "kind": "file", "size": st.st_size,
             "mtime": int(st.st_mtime * 1000), "atime": int(st.st_atime * 1000)}
 
 
