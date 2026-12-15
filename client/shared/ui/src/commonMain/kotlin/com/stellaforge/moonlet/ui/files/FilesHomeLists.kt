@@ -130,8 +130,9 @@ private fun Modifier.homeRowClicks(key: String, onOpen: () -> Unit, onMenu: () -
         }
     }.combinedClickable(onClick = onOpen, onLongClick = onMenu)
 
+/** [onMenu]가 null이면(보내기 받는 곳 시트) 길게 누르기 없이 누르기만, 꺼진 줄은 누를 수 없다. */
 @Composable
-private fun HomeListCard(title: String, tag: String, rows: List<HomeRow>, onOpen: (HomeRow) -> Unit, onMenu: (HomeRow) -> Unit,
+private fun HomeListCard(title: String, tag: String, rows: List<HomeRow>, onOpen: (HomeRow) -> Unit, onMenu: ((HomeRow) -> Unit)?,
                          leading: @Composable (HomeRow) -> Unit, footer: (@Composable () -> Unit)? = null) {
     val c = MoonletTheme.colors
     MoonletCard(Modifier.fillMaxWidth().testTag(tag), variant = CardVariant.ELEVATED) {
@@ -141,8 +142,10 @@ private fun HomeListCard(title: String, tag: String, rows: List<HomeRow>, onOpen
         HorizontalDivider(thickness = 0.5.dp, color = c.line)
         ListGroup(rows.map { row ->
             @Composable {
-                ListRow(row.title, supporting = row.sub, leading = { leading(row) },
-                    headlineColor = if (row.offline) c.textMuted else androidx.compose.ui.graphics.Color.Unspecified,
+                val color = if (row.offline) c.textMuted else androidx.compose.ui.graphics.Color.Unspecified
+                if (onMenu == null) ListRow(row.title, supporting = row.sub, leading = { leading(row) }, headlineColor = color,
+                    modifier = Modifier.testTag("$tag-row-${row.title}"), onClick = if (row.offline) null else ({ onOpen(row) }))
+                else ListRow(row.title, supporting = row.sub, leading = { leading(row) }, headlineColor = color,
                     modifier = Modifier.homeRowClicks("${row.target}|${row.path}", { onOpen(row) }, { onMenu(row) })
                         .testTag("$tag-row-${row.title}"))
             }
@@ -150,11 +153,14 @@ private fun HomeListCard(title: String, tag: String, rows: List<HomeRow>, onOpen
     }
 }
 
-/** 1. 즐겨찾기 카드(있을 때만 부른다): 폴더 아이콘 + 폴더 이름 / 기기 이름 · 경로 끝 두 칸. */
+/**
+ * 1. 즐겨찾기 카드(있을 때만 부른다): 폴더 아이콘 + 폴더 이름 / 기기 이름 · 경로 끝 두 칸.
+ * 보내기 받는 곳 시트(7번)도 같은 카드를 [onMenu] = null로 다시 쓴다(꺼진 기기 줄은 흐리게, 누를 수 없음).
+ */
 @Composable
-internal fun FavoritesCard(rows: List<HomeRow>, onOpen: (HomeRow) -> Unit, onMenu: (HomeRow) -> Unit) {
+internal fun FavoritesCard(rows: List<HomeRow>, onOpen: (HomeRow) -> Unit, onMenu: ((HomeRow) -> Unit)?, tag: String = "files-favorites") {
     val c = MoonletTheme.colors
-    HomeListCard("즐겨찾기", "files-favorites", rows, onOpen, onMenu, leading = { row ->
+    HomeListCard("즐겨찾기", tag, rows, onOpen, onMenu, leading = { row ->
         Icon(MoonletIcons.Folder, contentDescription = null, tint = if (row.offline) c.textMuted else c.accent, modifier = Modifier.size(24.dp))
     })
 }

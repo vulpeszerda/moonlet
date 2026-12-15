@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.FileFavorite
 import com.stellaforge.moonlet.core.files.FileRoot
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
@@ -56,6 +57,19 @@ class FilesSendTest {
         sweep(600) { Column { SendPlacesBody(listOf(mini, off), onPlace = { c, p -> picked += c.target.id to p.path }, onOther = { other++ }) } }
         assertEquals(setOf("server" to "/Users/stella", "server" to "/Users/stella/Documents"), picked)  // 꺼진 기기 줄은 없음
         assertTrue(other > 0, "\"다른 폴더…\"가 눌리지 않는다")
+    }
+
+    /** 시트 맨 위 즐겨찾기 줄(DV-14314): 켜진 기기 폴더 줄을 누르면 그 폴더로, 꺼진 기기 줄은 눌리지 않는다. */
+    @Test
+    fun favoriteRowsPickFolderOfReadyDevice() {
+        val favs = favoriteRows(listOf(FileFavorite("server", "/Users/stella/Documents/세금"), FileFavorite("pc-2", "C:\\Users\\me\\Pictures")),
+            listOf(mini.target, off.target))
+        assertEquals(listOf("맥미니 · Documents/세금", "거실 PC · me\\Pictures · 꺼져 있음"), favs.map { it.sub })
+        val picked = mutableSetOf<Pair<String, String>>()
+        sweep(780) {
+            Column { SendPlacesBody(listOf(mini, off), onPlace = { _, _ -> }, onOther = {}, favorites = favs, onFavorite = { picked += it.target to it.path }) }
+        }
+        assertEquals(setOf("server" to "/Users/stella/Documents/세금"), picked)
     }
 
     @Test

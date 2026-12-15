@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.FileFavorite
 import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.files.SendDest
 import com.stellaforge.moonlet.core.network.ApiException
@@ -60,7 +61,7 @@ import com.stellaforge.moonlet.ui.theme.Space
  * 기기끼리 바로 보내기(집주인 지시 LEADER-1361 7번, 설계 UX-434, 결정 UP-414 = C: 위치 시트 + 즐겨찾기 + "다른 폴더…").
  * 입구는 고른 상태 앱 바 ⋮ · 파일 줄 ⋮ · 미리보기 ⋮의 "다른 기기로 보내기" 한 줄(늘 보이는 버튼은 늘지 않음).
  * 보내기는 복사(원본은 그대로). 실제 전송은 core.fileTransfers.send — 전송 띠에 한 줄, 끝나면 "맥미니 문서로 보냈어요" + [열기].
- * 즐겨찾기 칸(5번)은 5번이 머지되면 시트 맨 위에 더한다(지금은 없음).
+ * 시트 맨 위 즐겨찾기 칸(5번 목록 `/api/files/home`을 다시 씀, DV-14314)은 즐겨찾기가 있을 때만 — 줄 꼴은 첫 화면 즐겨찾기 카드 그대로.
  */
 
 /** 받는 곳을 고르는 흐름: 시트(기기마다 위치 줄) → 또는 "다른 폴더…" → 기기 고르기 → 폴더 고르기 화면. 고르면 보내기를 시작하고 닫는다. */
@@ -70,8 +71,13 @@ internal fun SendFlow(host: NativeHost, from: String, fromName: String, entries:
     var error by remember { mutableStateOf<String?>(null) }
     var step by remember { mutableStateOf(SendStep.PLACES) }
     var picking by remember { mutableStateOf<TargetCard?>(null) }
+    var favorites by remember { mutableStateOf<List<FileFavorite>>(emptyList()) }
     LaunchedEffect(Unit) {
         try { cards = targetCards(host, filesTargets(host)) } catch (e: ApiException) { error = e.message }
+    }
+    // 즐겨찾기는 못 읽어도 시트는 그대로(칸만 없음)
+    LaunchedEffect(Unit) {
+        favorites = try { host.core.files.home().favorites } catch (e: ApiException) { emptyList() }
     }
     fun go(card: TargetCard, dir: String, place: String) {
         // 이 휴대폰에 처음 보낼 때(허용 전) "모든 파일 접근"부터(UX-304 3절) — 허용 뒤 다시 고른다
@@ -92,7 +98,9 @@ internal fun SendFlow(host: NativeHost, from: String, fromName: String, entries:
                 error != null -> Text(error.orEmpty(), color = MoonletTheme.colors.danger, modifier = Modifier.padding(horizontal = Inset.PAGE))
                 cards == null -> Box(Modifier.fillMaxWidth().padding(Space.LG), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
                 step == SendStep.PLACES -> SendPlacesBody(cards.orEmpty(), onPlace = { card, place -> go(card, place.path, place.name) },
-                    onOther = { step = SendStep.DEVICES })
+                    onOther = { step = SendStep.DEVICES },
+                    favorites = favoriteRows(favorites, cards.orEmpty().map { it.target }),
+                    onFavorite = { row -> cards.orEmpty().firstOrNull { it.target.id == row.target }?.let { go(it, row.path, row.title) } })
                 else -> SendDevicesBody(cards.orEmpty(), onPick = { picking = it })
             }
         }
@@ -106,12 +114,17 @@ internal fun folderName(dir: String, sep: String): String =
     displayName(dir.trimEnd(sep.first()).substringAfterLast(sep.first()).ifEmpty { dir })
 
 /**
- * 받는 곳 시트 본문(UX-434 7번): 기기마다 묶음(머리 = 기기 이름, 줄 = 위치) → 맨 아래 "다른 폴더…".
+ * 받는 곳 시트 본문(UX-434 7번): 즐겨찾기 폴더(있을 때만) → 기기마다 묶음(머리 = 기기 이름, 줄 = 위치) → 맨 아래 "다른 폴더…".
  * 보내는 기기 자신도 둔다(같은 기기 다른 폴더로 복사). 준비 안 된 기기는 머리·줄을 흐리게(text_muted) + 머리 끝 상태("꺼져 있음"), 누를 수 없다.
+ * 즐겨찾기 줄도 같다 — 꺼진 기기 줄은 흐리게 + "· 꺼져 있음", 누를 수 없다.
  */
 @Composable
-internal fun SendPlacesBody(cards: List<TargetCard>, onPlace: (TargetCard, Place) -> Unit, onOther: () -> Unit) {
+internal fun SendPlacesBody(
+    cards: List<TargetCard>, onPlace: (TargetCard, Place) -> Unit, onOther: () -> Unit,
+    favorites: List<HomeRow> = emptyList(), onFavorite: (HomeRow) -> Unit = {},
+) {
     val c = MoonletTheme.colors
+    if (favorites.isNotEmpty()) FavoritesCard(favorites, onFavorite, onMenu = null, tag = "send-favorites")
     cards.forEach { card ->
         val t = card.target
         MoonletCard(Modifier.fillMaxWidth().testTag("send-device-${t.id}"), variant = CardVariant.ELEVATED) {
