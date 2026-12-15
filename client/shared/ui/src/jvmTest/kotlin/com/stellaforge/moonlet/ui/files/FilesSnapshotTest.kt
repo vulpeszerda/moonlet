@@ -146,6 +146,9 @@ class FilesSnapshotTest {
             "files-home-nova" to { Home(nova = true) },
             "files-dir-nova" to { Folder(dir(), prefs(), nova = true) },
             "files-view-nova" to { FileView() },
+            // 코드 미리보기 하이라이트(UX-434 6번): 키워드 accent · 글자열 success · 주석 text_muted · 숫자 warning
+            "files-view-code-py" to { CodeView("정리.py", SAMPLE_PY) },
+            "files-view-code-kt" to { CodeView("Main.kt", SAMPLE_KT) },
             "library-home-nova" to { Library() },
         )
         for ((name, content) in phone) {
@@ -211,6 +214,47 @@ class FilesSnapshotTest {
             }
         }
     }
+
+    /** 코드 파일 보기 — ViewScreen 글 미리보기 상자와 같은 모양에 [highlightCode]를 입힌 것. */
+    @Composable
+    private fun CodeView(name: String, code: String) {
+        val c = MoonletTheme.colors
+        ScreenScaffold(name, loading = false, error = null, onBack = {}) {
+            Column(Modifier.fillMaxSize().padding(Space.LG), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+                Column(Modifier.fillMaxWidth().background(c.surface).padding(Space.MD)) {
+                    androidx.compose.material3.Text(highlightCode(code, name, c)!!, color = c.text,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+
+    private val SAMPLE_PY = """
+        |# 다운로드 폴더에서 30일 넘은 파일 찾기
+        |import os, time
+        |
+        |def old_files(path: str, days: int = 30):
+        |    limit = time.time() - days * 86400
+        |    for name in os.listdir(path):
+        |        if os.path.getmtime(os.path.join(path, name)) < limit:
+        |            yield name  # 오래된 파일
+        |
+        |print("찾음:", list(old_files('/Users/stella/Downloads')))
+    """.trimMargin()
+
+    private val SAMPLE_KT = """
+        |/* 장보기 목록 */
+        |fun main() {
+        |    val items = listOf("우유", "달걀", "사과")
+        |    for (i in 0 until items.size) {
+        |        // 번호를 붙여 보인다
+        |        println("${'$'}{i + 1}. ${'$'}{items[i]}")
+        |    }
+        |    val total = 3.5e2
+        |    if (total > 0x10) return
+        |}
+    """.trimMargin()
 
     /** 서재 첫 화면(LibraryScreen) 위 막대 `서재 [노바]` + 이어 읽기. */
     @Composable

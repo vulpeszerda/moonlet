@@ -940,8 +940,10 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                             img != null -> AsyncImage(img, contentDescription = displayName(e.name), contentScale = ContentScale.FillWidth,
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("preview-image"))
                             t != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface).padding(Space.MD)) {
+                                // 코드 파일은 기존 색 토큰으로 하이라이트(UX-434 6번) — 그 밖 글 파일은 한 색 그대로
+                                val code = remember(t.text, e.name, c) { highlightCode(t.text, e.name, c) }
                                 SelectionContainer {
-                                    Text(t.text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = c.text,
+                                    Text(code ?: AnnotatedString(t.text), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = c.text,
                                         modifier = Modifier.horizontalScroll(rememberScrollState()).testTag("preview-text"))
                                 }
                                 if (t.truncated) Text("앞 64KB만 보여요", color = c.textMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = Space.SM))
