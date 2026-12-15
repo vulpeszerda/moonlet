@@ -284,7 +284,7 @@ class FilesSnapshotTest {
             "files-undo-nova" to { Undo(novaChangedMessage(14)) { Folder(dir(), prefs()) } },
             // 모든 기기에서 찾기(UX-434 4번, PR #1054 — 장면 보강 LEADER-1380): 찾기 칸만 연 첫 화면 ·
             // 결과 있음(맥미니 = 내용 일치 줄 포함, STELLA-PC = 일부만 + 못 찾은 기기 줄 둘) · 결과 없음 · 찾는 중(PC 끝, 맥미니 진행 표시) ·
-            // 0개 기기(맥미니 N개, STELLA-PC 0개 — 0개 기기 카드가 사라지는 모습, UX-437 보류 건)
+            // 0개 기기(맥미니 N개, STELLA-PC 0개 — STELLA-PC는 맨 아래 "찾은 파일이 없어요" 회색 줄, issue #1094)
             "files-home-search" to { SearchHome(null) },
             "files-search-results" to { SearchHome(search("보고서", searchProblems + listOf(
                 DeviceHits(mini, "/", "/", searching = false, entries = miniHits),
