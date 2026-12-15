@@ -48,8 +48,11 @@ COMMON = Path(__file__).with_name("common.md")  # 공통 맥락 층 — 사용�
 # 같은 파일을 읽어 공통 층 뒤에 그대로 붙인다(지금까지와 같은 규격을 받는다)
 UI_SKILL = worker.PACKAGE_DIR / "skills" / "moonlet-ui"
 UI_REFERENCES = ("chart.md", "canvas.md", "freeform.md")
-UI_SKILL_NOTE = ("- 블록을 쓰기 전에 `moonlet-ui` 스킬을 먼저 읽고 그 작성법(템플릿·차트·그림·자유형 규격)대로 씁니다. "
-                 f"스킬이 안 보이면 `{UI_SKILL / 'SKILL.md'}`를 Read로 엽니다.")
+UI_SKILL_NOTE = ("- 블록의 필드 이름·값은 여기 없습니다. 블록을 쓸 답이면 쓰기 전에 그 턴에서 도구로 `moonlet-ui` 스킬을 실제로 읽습니다"
+                 f"(Skill 도구, 안 보이면 `{UI_SKILL / 'SKILL.md'}`를 Read). 차트·그림이면 같은 폴더 `references/`의 그 파일도 읽습니다. "
+                 "읽지 않고 짐작해 쓴 블록은 앱이 그리지 못합니다.")
+# 도구를 잘 안 부르는 모델도 틀을 맞추도록 안내 줄에 덧붙이는 스킬의 "## 최소 꼴" 절(원본은 스킬 파일, DV-14009 OpenCode 실측)
+UI_MIN_HEAD = "## 최소 꼴"
 # 집주인 공통 층 — 레포 밖 `<worker>/common.md`(운영 ~/srv/moonlet/data/cc/worker/common.md). 집주인 지침(말투 등)을 격리된
 # 노바·tf 모듈 대화까지 모든 프로필에 붙인다(LEADER-949). 내용은 레포에 두지 않는다
 OWNER_COMMON = "common.md"
@@ -259,8 +262,17 @@ def common(p: AgentProfile) -> str:
     if not base:
         return ""
     if "package" in p.skills:  # "## 답 꾸미기" 목록의 마지막 줄로 잇는다
-        return f"{base}\n{UI_SKILL_NOTE}"
+        return f"{base}\n{UI_SKILL_NOTE}" + (f" 최소 꼴: {m}" if (m := ui_min()) else "")
     return "\n\n".join(x for x in (base, ui_spec()) if x)
+
+
+def ui_min() -> str:
+    """스킬 `moonlet-ui`의 "## 최소 꼴" 절 본문(한 줄로) — 없으면 빈 글."""
+    body = _read(UI_SKILL / "SKILL.md", "답 꾸미기 스킬")
+    if UI_MIN_HEAD not in body:
+        return ""
+    sec = body.split(UI_MIN_HEAD, 1)[1].split("\n## ", 1)[0]
+    return " ".join(ln.strip() for ln in sec.splitlines() if ln.strip())
 
 
 def context(p: AgentProfile, worker_dir: Path) -> str:

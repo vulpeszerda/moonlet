@@ -50,10 +50,12 @@ def test_griffin_five_backends_get_short_common_and_skill(cfg, tmp_path):  # noq
     e = _bare_engine(cfg)
     short = profile.common(profile.PROFILES[profile.GRIFFIN])
     assert profile.UI_SKILL_NOTE in short and all(k in short for k in KEEP)
+    assert profile.ui_min() and profile.ui_min() in short  # 스킬의 "## 최소 꼴" 한 줄(도구를 잘 안 부르는 모델용)
+    assert profile.UI_MIN_HEAD not in profile.ui_spec()  # 규격 전문을 받는 프로필에는 안 붙는다(지금 그대로)
     ctxs = {"claude": _ctx_of(e._argv(_sess(), False)), **{n: BACKENDS[n].rules(e) for n in FIVE}}
     for name, ctx in ctxs.items():
         assert ctx.startswith(short + "\n\n"), name
-        assert '{"template":"chart"' not in ctx and "`canvas`(좌표" not in ctx, name
+        assert '"kind":"line","title":"우리집 에너지"' not in ctx and "`canvas`(좌표" not in ctx, name
     # 스킬 전달: claude는 --plugin-dir(패키지 = 스킬 폴더의 부모), 나머지는 각 CLI가 찾는 자리에 symlink — references도 따라간다
     argv = e._argv(_sess(), False)
     assert str(worker.PACKAGE_DIR) in [argv[i + 1] for i, a in enumerate(argv) if a == "--plugin-dir"]

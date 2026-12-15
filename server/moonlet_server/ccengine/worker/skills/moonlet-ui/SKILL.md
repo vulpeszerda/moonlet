@@ -24,3 +24,6 @@ description: 답에 ```moonlet-ui 블록(카드·숫자 묶음·단계·버튼·
 - 그래프(선·영역·막대·원·도넛) `chart`: `references/chart.md`
 - 좌표로 그리는 그림(배치도 등) `canvas`: `references/canvas.md`
 - 맞는 템플릿이 없을 때의 자유형 `tree`: `references/freeform.md`
+
+## 최소 꼴
+차트 `{"template":"chart","data":{"kind":"bar","labels":["6월"],"series":[{"name":"전기","values":[260]}]}}` · 그림 `{"template":"canvas","data":{"size":[100,64],"desc":"그린 것 설명","draw":[{"op":"rect","x":6,"y":6,"w":40,"h":15,"fill":"chart_1"}]}}` — 늘 ```` ```moonlet-ui ```` 코드 블록 안에(`json` 블록은 앱이 안 그림), 색은 `chart_1`~`chart_6` 같은 이름만(hex 안 됨).
