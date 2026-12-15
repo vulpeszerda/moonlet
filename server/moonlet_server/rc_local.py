@@ -136,6 +136,8 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
             await stock_nova.tell_home(public_app, owner)
         if op in ("watchlist_add", "watchlist_remove") and data.get("ok"):  # 관심 종목 화면을 연 기기가 다시 받게(LEADER-1356)
             await stock_nova.tell_home(public_app, owner, ["stock/watch", "stock/report"])
+        if op == "draft_alert" and "alert" in data:  # 가격 알림 목록을 연 기기가 다시 받게(LEADER-1354 8번)
+            await stock_nova.tell_home(public_app, owner, ["stock/alerts"])
         return {"ok": True, "data": data}
 
     # 생일·기념일 노바 도구(LEADER-1344, UP-397) — 엔진 훅 `/v1/hook/people`(ccengine/peopledesk.py)이 부른다. 엔진이 세션 대상
@@ -224,6 +226,10 @@ class StockRequest(BaseModel):
     # 실현손익(realized_pnl) 연도 · 취소·정정 초안(draft_cancel·draft_modify)의 토스 주문 번호(LEADER-1354)
     year: str | None = Field(default=None, max_length=4)
     order_id: str | None = Field(default=None, max_length=200)
+    # 가격 알림(draft_alert)의 종류·값 · 일정(schedule)의 달 "2026-12"(LEADER-1354 8·10번)
+    kind: str | None = Field(default=None, max_length=8)
+    value: str | None = Field(default=None, max_length=30)
+    month: str | None = Field(default=None, max_length=7)
 
 
 class CalcRequest(BaseModel):

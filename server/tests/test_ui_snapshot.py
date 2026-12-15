@@ -363,6 +363,13 @@ SNAPSHOTS = [
     ("stock-watch-4", "stock/watch", {}),
     ("stock-watch-10", "stock/watch", {}),
     ("stock-item-debate", "stock/item", {"symbol": "000001"}),
+    # 주식 2차(LEADER-1354 6·8·10번, UX-430): 정정 모드 · 가격 알림 목록·만들기·고치기 · 일정(그달 · 알림이 연 날)
+    ("stock-order-modify", "stock/order", {"symbol": "000001", "side": "buy", "modify": "TOSS-OPEN"}),
+    ("stock-alerts", "stock/alerts", {}),
+    ("stock-alerts-new", "stock/alerts/edit", {"symbol": "000001"}),
+    ("stock-alerts-edit", "stock/alerts/edit", {"id": "{stock-alert}"}),
+    ("stock-schedule", "stock/schedule", {"month": "2026-12"}),
+    ("stock-schedule-day", "stock/schedule", {"day": "2026-12-25"}),
     ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
     ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
     ("stock-order-pending", "stock/order", {"symbol": "000001", "side": "buy"}),

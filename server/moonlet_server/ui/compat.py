@@ -94,6 +94,9 @@ MANDATE_RENDERER = 42
 # 렌더러 43: 노드 grid(카드 여러 열, LEADER-1173·UX-351 — 결정 UP-357). 낮출 것은 없다 — 화면이 이 값 미만 앱에는 grid 없이
 # 카드를 평평하게 보낸다(ui/screens/news.py). fallback(대체 글)로 낮추면 목록이 글 한 줄로 바뀌니 쓰지 않는다.
 GRID_RENDERER = 43
+# 렌더러 44: 노드 month_calendar(한 달 달력 칸, LEADER-1354 10번 · UP-403 모양 B). 낮출 것은 없다 — 화면이 이 값 미만 앱에는
+# 달력 없이 그달 일정을 날짜별 목록으로 보낸다(ui/screens/stock_schedule.py).
+CALENDAR_RENDERER = 44
 
 
 def line_color(color: str, client_version: int) -> str:

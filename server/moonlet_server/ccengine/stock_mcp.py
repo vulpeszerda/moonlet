@@ -16,9 +16,10 @@ from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_stock"
 OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "realized_pnl", "orders", "news", "filings", "earnings", "price_history",
-       "draft_order", "draft_cancel", "draft_modify", "draft_mandate", "watchlist_list", "watchlist_add", "watchlist_remove")
-# 관심 종목 넣기·빼기(LEADER-1356) — owner_said가 이 대화의 사람 메시지에 있어야 넘긴다(people MCP와 같은 꼴, stockdesk.py)
-WRITE_OPS = ("watchlist_add", "watchlist_remove")
+       "draft_order", "draft_cancel", "draft_modify", "draft_mandate", "watchlist_list", "watchlist_add", "watchlist_remove",
+       "draft_alert", "list_alerts", "schedule")
+# 관심 종목 넣기·빼기(LEADER-1356)·가격 알림 걸기(LEADER-1354 8번) — owner_said가 이 대화의 사람 메시지에 있어야 넘긴다(people MCP와 같은 꼴, stockdesk.py)
+WRITE_OPS = ("watchlist_add", "watchlist_remove", "draft_alert")
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 
 _SYMBOL = {"type": "string", "description": "종목 코드(국내 6자리 예 005930, 미국 티커 예 AAPL). 모르면 find_stock"}
@@ -112,6 +113,21 @@ _TOOLS = [
      "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL, "owner_said": _OWNER_SAID}, "required": ["symbol", "owner_said"]}},
     {"name": "watchlist_remove", "description": "관심 종목 하나 빼기.",
      "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL, "owner_said": _OWNER_SAID}, "required": ["symbol", "owner_said"]}},
+    {"name": "draft_alert", "description": "가격 알림을 건다(바로 저장, 지문 없음 — 돈이 오가지 않는다). 알림만이다: 손절가 알림도 자동으로 팔지 않는다. "
+                                           "kind above = 목표가 이상(value 가격), below = 손절가 이하(value 가격), day_move = 하루 등락률 ±value%. "
+                                           "가격은 그 종목 통화(국내 원 정수, 미국 달러). 그 시장 정규장 동안 5분마다 보고, 맞으면 집주인 기기에 푸시한다. "
+                                           "above·below는 한 번 울리면 꺼지고 day_move는 하루 한 번. 결과: alert(id·name·kind·value)·open(stock/alerts).",
+     "inputSchema": {"type": "object", "properties": {
+         "symbol": _SYMBOL,
+         "kind": {"type": "string", "enum": ["above", "below", "day_move"]},
+         "value": {"type": "string", "description": "가격(주당) 또는 등락률 %(0 초과 30 이하, 예 \"5\")"},
+         "owner_said": _OWNER_SAID,
+     }, "required": ["symbol", "kind", "value", "owner_said"]}},
+    {"name": "list_alerts", "description": "집주인이 걸어 둔 가격 알림 목록(id·종목·kind·value·enabled 켜짐 여부).",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "schedule", "description": "한 달 일정: 국내·미국 휴장일 + 보유 미국 종목의 실적 발표 예정일·배당락·배당 지급일(앱 '일정' 화면과 같은 값). "
+                                        "미국 날짜는 뉴욕 날짜. 국내 실적 발표 예정일은 받을 곳이 없어 없다(kr_note). failed가 있으면 그 종목 일정은 못 받은 것이다(0건 아님).",
+     "inputSchema": {"type": "object", "properties": {"month": {"type": "string", "description": "YYYY-MM(기본 이번 달, 앞뒤 1년 안)"}}}},
 ]
 
 

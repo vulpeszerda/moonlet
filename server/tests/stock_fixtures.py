@@ -14,7 +14,7 @@ from moonlet_server.stock import StockService
 from moonlet_server.stock.errors import APPROVAL_MESSAGES
 from moonlet_server.stock.models import StockApprover, StockListing, StockMandate, StockOrder
 from moonlet_server.ui.screens import stock as stock_ui
-from moonlet_server.ui.screens import stock_market, stock_pnl
+from moonlet_server.ui.screens import stock_alerts, stock_market, stock_pnl, stock_schedule
 
 from test_stock import ID, KEK, SECRET
 from test_stock_orders import FakeBroker, error, result, session
@@ -228,6 +228,15 @@ class ScreenBroker(FakeBroker):
                ("10-K", "2026-02-20", "0001111000-26-000010", "", "Annual report"), ("10-K", "2025-02-21", "0001111000-25-000010", "a.htm", ""))
         self.override["/submissions/CIK0000001111.json"] = lambda r: httpx.Response(200, json={"filings": {"recent": {
             k: [row[i] for row in sub] for i, k in enumerate(("form", "filingDate", "accessionNumber", "primaryDocument", "primaryDocDescription"))}}})
+        # Nasdaq 공개 API(stock/schedule.py, LEADER-1354 10번) — 실적 발표 예정일·배당(실측 꼴 2026-12-15). 날짜는 지어낸 것
+        self.override["/api/analyst/ALFA/earnings-date"] = lambda r: httpx.Response(200, json={"data": {
+            "reportText": "Alfa Inc. is expected* to report earnings on  12/17/2026 after market close.  The report will be for the fiscal Quarter ending Nov 2026."},
+            "status": {"rCode": 200}})
+        self.override["/api/analyst/BETA/earnings-date"] = lambda r: httpx.Response(200, json={"data": {"reportText": ""}, "status": {"rCode": 200}})
+        self.override["/api/quote/ALFA/dividends"] = lambda r: httpx.Response(200, json={"data": {"dividends": {"rows": []}}})
+        self.override["/api/quote/BETA/dividends"] = lambda r: httpx.Response(200, json={"data": {"dividends": {"rows": [
+            {"exOrEffDate": "12/21/2026", "type": "Cash", "amount": "$0.31", "paymentDate": "12/25/2026"},
+            {"exOrEffDate": "09/21/2026", "type": "Cash", "amount": "$0.31", "paymentDate": "09/25/2026"}]}}})
 
     def book(self, r):
         last = float(self.last.get(r.url.params["symbol"], 0) or 0)
@@ -292,7 +301,7 @@ class ScreenBroker(FakeBroker):
 
 def clear_memory():
     for memo in (stock_ui._FORMS, stock_ui._FINDS, stock_ui._HELD, stock_ui._PICKS, stock_ui._NOTICES, stock_ui._NEXT, stock_ui._PERIODS,
-                 stock_market._PICKS, stock_market._PAGES, stock_pnl._PICKS):
+                 stock_market._PICKS, stock_market._PAGES, stock_pnl._PICKS, stock_ui._MODS, stock_alerts._FORMS, stock_schedule._VIEW):
         memo.clear()
 
 
@@ -405,6 +414,12 @@ def fill_stock(app, user_id):
     stock_ui._FORMS.put((user_id, "000001", "buy"), {"type": "LIMIT", "qty": "3", "price": "78000", "high_for": None})
     stock_ui._FORMS.put((user_id, "000004", "buy"), {"type": "LIMIT", "qty": "3", "price": "41000", "high_for": None})
     ids |= add_mandates(app, user_id, stock)
+    # 가격 알림(LEADER-1354 8번, UP-402 안 C): 목표가 · 손절가 · 하루 등락률(미국) · 울려서 꺼진 것
+    ids["alert"] = stock.alerts.make(user_id, "000001", "above", "80000").id
+    stock.alerts.make(user_id, "000001", "below", "70000")
+    stock.alerts.make(user_id, "ALFA", "day_move", "5")
+    fired = stock.alerts.make(user_id, "000002", "above", "110000")
+    stock.alerts._fire(user_id, fired, NOW)
     return {f"{{stock-{k}}}": str(v) for k, v in ids.items()}, broker
 
 

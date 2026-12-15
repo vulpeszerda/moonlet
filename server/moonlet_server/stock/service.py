@@ -29,9 +29,11 @@ from .approvers import Phones
 from .crypto import load_kek, seal, unseal
 from .errors import StockError
 from .info import StockInfo
+from .alerts import Alerts
 from .mandates import Mandates
 from .models import StockCredential, StockListing
 from .orders import Orders
+from .schedule import Schedule
 from .toss import Sent, TossApi, as_dict, as_list
 from .tokens import Tokens
 
@@ -201,11 +203,14 @@ class StockService:
         self.orders_desk = Orders(self, db, now_ms)  # 주문 엔진. orders()는 토스의 주문 목록 조회다
         self.phones = Phones(settings, db, now_ms, verify)  # 주문용 휴대폰과 지문 서명 검사기(phones.approver)
         self.mandates = Mandates(self, db, now_ms)  # 노바 전략 위임장과 그 검사기(mandates.approver, LEADER-1141)
+        self.alerts = Alerts(self, db, now_ms)  # 가격 알림(LEADER-1354 8번) — 확인은 stock/alert_watch.py
+        self.schedule = Schedule(self, transport)  # 보유 종목 일정(LEADER-1354 10번) — 휴장·실적·배당
 
     def close(self) -> None:
         self._toss.close()
         self._ip_client.close()
         self.info.close()
+        self.schedule.close()
 
     def public_ip(self) -> str | None:
         """이 서버가 밖으로 나가는 IPv4 주소(토스 허용 IP 칸에 적을 값). 못 얻으면 None. 사람에 관한 값은 보내지 않는다."""

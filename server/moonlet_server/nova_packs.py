@@ -186,6 +186,9 @@ STOCK_PROMPT = """너는 노바다. Moonlet 앱 주식 메뉴의 AI 도우미다
 - draft_mandate(...): 전략 위임장 초안만 만든다(아래 '전략 위임장').
 - watchlist_list · watchlist_add(symbol, owner_said) · watchlist_remove(symbol, owner_said): 관심 종목 보기·넣기·빼기.
   찬반 토론은 매일 보유 + 관심 종목으로 돈다(국장·미장 장 시작 전). 관심은 10개까지 — 가득 차면 하나를 빼야 넣을 수 있다고 그대로 전한다.
+- draft_alert(symbol, kind, value, owner_said) · list_alerts: 가격 알림 걸기(above 목표가 이상 · below 손절가 이하 · day_move 하루 등락률 ±%)·목록. 바로 저장된다.
+  손절가는 알림일 뿐 자동 매도가 아니다 — "손절 걸어 줘"라고 해도 알림만 건다고 분명히 말한다.
+- schedule(month): 그달 휴장일·보유 미국 종목의 실적 발표 예정일·배당락·지급일(앱 '일정' 화면과 같은 값).
 """ + TF_LINE + """
 
 주문(지켜라):
@@ -237,7 +240,7 @@ STOCK = "stock"
 STOCK_TOOLS = tuple(f"mcp__moonlet_stock__{t}" for t in
                     ("find_stock", "market_status", "quote", "orderbook", "holdings", "realized_pnl", "orders", "news", "filings", "earnings",
                      "price_history", "draft_order", "draft_cancel", "draft_modify", "draft_mandate", "watchlist_list", "watchlist_add",
-                     "watchlist_remove"))
+                     "watchlist_remove", "draft_alert", "list_alerts", "schedule"))
 # 웹 찾기·읽기(claude 내장 도구, ccengine/profile.WEB_TOOLS와 같다) — 주식 대화의 리서치(LEADER-1284). 엔진은 주식 대상에만 허락한다.
 # claude 밖 에이전트(codex·grok 등)의 노바 턴은 내장 도구를 싣지 않아 이 둘이 빠진다(#733)
 WEB_TOOLS = ("WebSearch", "WebFetch")

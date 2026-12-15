@@ -39,6 +39,7 @@ from .stock import StockService
 from .stock.ai_agent import StockAi
 from .stock.ai_agent import claude_ask as stock_ai_ask
 from .stock.mandate_runner import MandateRunner, claude_ask
+from .stock.alert_watch import AlertWatch
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
 from .ui import chat_ui
@@ -125,6 +126,10 @@ def create_app(
         mandate_runner = app.state.mandate_runner = MandateRunner(app.state.stock, app.state.hub, app.state.messenger,
                                                                   claude_ask(settings, nova_packs.MODEL))
         mandate_runner.start()
+        # 가격 알림(정규장 5분마다)·보유 종목 하루 전 알림(20:00 KST) — LEADER-1354 8·10번. 알림이 없으면 DB만 본다
+        stock_watch = AlertWatch(app.state.stock, db, app.state.hub, app.state.messenger) if settings.stock_watch else None
+        if stock_watch:
+            stock_watch.start()
         # 생일·기념일 예약(LEADER-1344, UP-397): 매일 8:55 선물·초안(AI 한 번), 9:00 집주인 Android 알림. 날이 없으면 DB만 본다
         # 화면 [지금 만들기]·[다시 쓰기]도 같은 호출(app.state.people_ask)
         app.state.people_ask = people_gifts.claude(settings, nova_packs.MODEL)
@@ -188,6 +193,8 @@ def create_app(
         if rc_local:
             await rc_local.stop()
         await mandate_runner.close()
+        if stock_watch:
+            await stock_watch.close()
         if people_scheduler:
             await people_scheduler.close()
         if stock_ai:

@@ -340,6 +340,38 @@ def realized_pnl(stock, user_id: int, year: Any) -> dict[str, Any]:
     return gains.realized(stock, user_id, y)
 
 
+def draft_alert(stock, user_id: int, symbol: str, kind: str, value: Any) -> dict[str, Any]:
+    """가격 알림을 건다(LEADER-1354 8번 — 화면 stock/alerts와 같은 alerts.make). 알림만이다 — 주문·자동 매도는 없다(UP-352).
+    돈이 오가지 않아 초안·지문 없이 바로 저장한다(UX-430 2-1)."""
+    a = stock.alerts.make(user_id, symbol, kind, value)
+    return {"alert": a.view(), "open": {"route": "stock/alerts", "params": {}},
+            "note": "알림을 걸었다(켜짐). 그 종목 시장의 정규장 동안 5분마다 보고, 조건이 맞으면 집주인 기기에 푸시한다. 알림만이고 자동으로 사고팔지 않는다."}
+
+
+def list_alerts(stock, user_id: int) -> dict[str, Any]:
+    return {"alerts": [a.view() for a in stock.alerts.list(user_id)]}
+
+
+def schedule(stock, user_id: int, month: Any) -> dict[str, Any]:
+    """그달 보유 종목 일정(LEADER-1354 10번 — 화면 stock/schedule과 같은 schedule.month_events)."""
+    from ...stock import schedule as sch
+    try:
+        y, m = sch.month_of(month, _now(stock).astimezone(checks.KST).date())
+    except ValueError as e:
+        raise StockError("bad_input", str(e)) from None
+    got = stock.schedule.month_events(user_id, y, m)
+    out: dict[str, Any] = {"month": f"{y}-{m:02d}", "events": [{**e.view(), "weekday": sch.weekday(e.day)} for e in got.events],
+                           "note": "미국 실적·배당 날짜는 뉴욕 날짜다. 휴장은 평일만 적었다."}
+    if got.failed:
+        out["failed"] = got.failed
+        out["why"] = "이 종목들의 실적·배당 일정을 Nasdaq에서 못 받았다 — 일정이 없다는 뜻이 아니다."
+    if got.held_kr:
+        out["kr_note"] = sch.KR_NO_EARNINGS + " — 국내 실적 발표 예정일은 받을 곳이 없다(0건이라는 뜻이 아니다)."
+    if got.notes:
+        out["notes"] = got.notes
+    return out
+
+
 def mandate_view(m) -> dict[str, Any]:
     return {"id": m.id, "status": m.status, "text": m.text, "sign_by": t.at_ms(m.sign_by_ms).isoformat(timespec="minutes"),
             "used": m.used, "sold": m.sold, "today_count": m.today_count, "last_note": m.last_note}
@@ -396,6 +428,12 @@ def run(stock, user_id: int, op: str, a: dict[str, Any]) -> dict[str, Any]:
             return draft_modify(stock, user_id, str(a.get("order_id") or ""), a.get("price"))
         if op in ("watchlist_list", "watchlist_add", "watchlist_remove"):
             return watch(stock, user_id, op, str(a.get("symbol") or ""))
+        if op == "draft_alert":
+            return draft_alert(stock, user_id, str(a.get("symbol") or ""), str(a.get("kind") or ""), a.get("value"))
+        if op == "list_alerts":
+            return list_alerts(stock, user_id)
+        if op == "schedule":
+            return schedule(stock, user_id, a.get("month"))
         symbol = str(a.get("symbol") or "")
         if op == "quote":
             return quote(stock, user_id, symbol)
@@ -440,7 +478,7 @@ async def announce(app, user_id: int, order_id: int) -> None:
 
 
 async def tell_home(app, user_id: int, topics: list[str] | None = None) -> None:
-    """새 위임장 초안을 집주인 기기의 주식 홈에 알린다(서명 대기 줄). topics를 주면 그 화면들에(관심 종목 — LEADER-1356)."""
+    """새 위임장 초안을 집주인 기기의 주식 홈에 알린다(서명 대기 줄). topics를 주면 그 화면들에(관심 종목 — LEADER-1356, 가격 알림 — LEADER-1354)."""
     from . import stock as ui
     try:
         await app.state.hub.broadcast({"type": "ui", "topics": topics or [ui.HOME]}, user_ids={user_id})

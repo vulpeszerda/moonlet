@@ -21,7 +21,8 @@ _KEYS = {"text": 50, "symbol": 20, "side": 4, "order_type": 6, "price": 30, "sta
          "sides": 4, "max_quantity": 12, "price_min": 30, "price_max": 30, "day_count": 12, "day_amount": 30, "until": 10, "owner_said": 500,
          "count": 3,  # 뉴스 기사 수(news, LEADER-1175)·공시 수(filings)
          "days": 4,  # 과거 주가 기간(price_history, LEADER-1284)
-         "year": 4, "order_id": 200}  # 실현손익 연도(realized_pnl)·취소·정정할 토스 주문 번호(draft_cancel·draft_modify, LEADER-1354)
+         "year": 4, "order_id": 200,  # 실현손익 연도(realized_pnl)·취소·정정할 토스 주문 번호(draft_cancel·draft_modify, LEADER-1354)
+         "kind": 8, "value": 30, "month": 7}  # 가격 알림 종류·값(draft_alert)·일정 달(schedule, LEADER-1354 8·10번)
 
 
 async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
