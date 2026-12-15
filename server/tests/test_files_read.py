@@ -14,7 +14,7 @@ import zipfile
 
 from fastapi.testclient import TestClient
 
-from moonlet_server import files_nova, files_read
+from moonlet_server import files_nova, files_read, rc
 from moonlet_server.ccengine import files_mcp
 from moonlet_server.rc_local import _owner_id, create_rc_local_app
 from test_api import OWNER, login
@@ -241,7 +241,8 @@ def test_mac_mini_reads_zip_image_and_refuses_protected(client, tmp_path):  # no
 # ---- 연결된 PC(rc fs_read) ----
 
 def _serve(conn, pending, handle):
-    """가짜 기기: 결과가 나올 때까지 오는 명령마다 handle(frame) → (ok, data|error)로 답한다."""
+    """가짜 기기: 결과가 나올 때까지 오는 명령마다 handle(frame) → (ok, data|error)로 답한다.
+    명령마다 0.3초를 먼저 기다리므로, 쓰는 시험은 rc 한도를 넉넉히 둔다(`_slow_rc`)."""
     while True:
         try:
             return pending.result(0.3)
@@ -254,7 +255,10 @@ def _serve(conn, pending, handle):
         conn.send_json(reply)
 
 
-def test_connected_pc_reads_with_fs_read_and_old_app_needs_update(client):  # noqa: F811
+def test_connected_pc_reads_with_fs_read_and_old_app_needs_update(client, monkeypatch):  # noqa: F811
+    # 시험 rc 한도(0.5초 기준)로는 fs_stat이 0.5초라, `_serve`의 0.3초 기다림과 겹치면 바쁠 때 넘는다 — 넉넉히
+    monkeypatch.setitem(rc.FS_TIMEOUTS, "fs_stat", 200.0)
+    monkeypatch.setitem(rc.FS_TIMEOUTS, "fs_read", 200.0)
     owner = login(client, OWNER)
     uid = _owner_id(client.app)
     data = make_zip(FILES)
@@ -274,7 +278,7 @@ def test_connected_pc_reads_with_fs_read_and_old_app_needs_update(client):  # no
         fs_state(conn, ops=["shot", "info", *FS_OPS, "fs_read"])
         got = _serve(conn, client.portal.start_task_soon(files_nova.run, client.app, uid, "archive_read",
                                                           {"target": DEVICE, "path": path, "member": "읽어줘.txt"}), device)
-        assert got["text"].startswith("안녕하세요 노바") and seen[0] == "fs_stat" and "fs_read" in seen
+        assert (got.get("text") or "").startswith("안녕하세요 노바") and seen[0] == "fs_stat" and "fs_read" in seen, (got, seen)
         got = _serve(conn, client.portal.start_task_soon(files_nova.run, client.app, uid, "zip_check", {"target": DEVICE, "path": path}), device)
         assert got["summary"].startswith("zip 구조는 멀쩡해요")
         # 옛 데스크톱 앱(fs_read 모름): 업데이트 안내
