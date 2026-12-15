@@ -35,6 +35,14 @@ internal object MessageTime {
         }
     }
 
+    /** "12월 14일 23:10"(KST, 24시간). 못 읽으면 null. */
+    fun monthDayClock(createdAt: String): String? {
+        val local = local(createdAt) ?: return null
+        val (_, month, date) = civil(local.floorDiv(DAY_MILLIS))
+        val minutes = local.mod(DAY_MILLIS) / 60_000
+        return "${month}월 ${date}일 ${(minutes / 60).toString().padStart(2, '0')}:${(minutes % 60).toString().padStart(2, '0')}"
+    }
+
     fun today(): Long = (Clock.System.now().toEpochMilliseconds() + KST_MILLIS).floorDiv(DAY_MILLIS)
 
     private fun local(createdAt: String): Long? =

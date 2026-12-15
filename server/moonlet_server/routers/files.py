@@ -10,6 +10,7 @@ import hmac
 import re
 import time
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Request
@@ -18,11 +19,13 @@ from pydantic import BaseModel, Field
 
 from ..deps import CurrentUser, SessionDep
 from ..files import CHUNK, ERRORS, FilesError, Transfers, Xfer, check_link
-from ..models import User, UserStatus
+from ..models import FileDeviceName, User, UserStatus
 
 router = APIRouter(prefix="/api/files", tags=["files"])
 
 SERVER = "server"
+SERVER_NAME = "맥미니"
+ALIAS_MAX = 40
 SIZED_WAIT = 15.0  # 기기 받기: fs_send 답이 늦게 처리될 때 첫 조각이 기다리는 시간
 READ_BLOCK = 1024 * 1024
 
@@ -115,21 +118,49 @@ async def perform(app, user_id: int, target: str, op: str, log: dict, local_call
 # ---- 대상 목록 ----
 
 @router.get("/targets")
-def targets(user: CurrentUser, request: Request) -> list[dict]:
-    """기기에 묻지 않고 서버가 아는 것만(빠르게). 준비 안 된 기기는 reason·detail(화면이 알약·이유로)."""
+def targets(user: CurrentUser, request: Request, session: SessionDep) -> list[dict]:
+    """기기에 묻지 않고 서버가 아는 것만(빠르게). 준비 안 된 기기는 reason·detail(화면이 알약·이유로).
+
+    name = 집주인이 붙인 별칭(alias) → 기기가 알린 이름(host, 꺼져도 file_device_names에 남음) → `기기 <앞 8자>`(LEADER-1361 1번).
+    """
     _owner(user)
-    out = [{"id": SERVER, "name": "맥미니", "kind": "server", "os": "macos", "online": True, "ready": True,
-            "reason": None, "detail": None}]
+    server_row = session.get(FileDeviceName, SERVER)
+    server_alias = server_row.alias if server_row else None
+    out = [{"id": SERVER, "name": server_alias or SERVER_NAME, "alias": server_alias, "host": SERVER_NAME,
+            "kind": "server", "os": "macos", "online": True, "ready": True, "reason": None, "detail": None,
+            "last_seen": None}]
     for d in request.app.state.rc.devices():
         if d["reason"] == "not_owner":
             continue
         reason = None if d["reason"] == "files_only" else d["reason"]
         if reason is None and "fs_list" not in (d.get("ops") or ()):
             reason = "needs_update"
-        out.append({"id": d["id"], "name": d["host"] or f"기기 {d['id'][:8]}", "kind": "desktop", "os": d.get("os"),
+        out.append({"id": d["id"], "name": d.get("alias") or d["host"] or f"기기 {d['id'][:8]}",
+                    "alias": d.get("alias"), "host": d["host"] or None, "kind": "desktop", "os": d.get("os"),
                     "online": d["online"], "ready": reason is None, "reason": reason,
-                    "detail": ERRORS[reason][1] if reason else None})
+                    "detail": ERRORS[reason][1] if reason else None, "last_seen": d.get("last_seen")})
     return out
+
+
+class TargetNameBody(BaseModel):
+    name: str = Field(max_length=200)  # 앞뒤 공백을 뗀 뒤 40자까지(아래에서 확인)
+
+
+@router.post("/targets/{target}/name")
+def rename_target(target: str, body: TargetNameBody, user: CurrentUser, request: Request, session: SessionDep) -> dict:
+    """기기 별칭 바꾸기 — 빈 글이면 별칭을 지워 원래 이름으로 돌린다. 집주인만, 대상은 맥미니와 기기 목록의 기기."""
+    _owner(user)
+    if target != SERVER:
+        _device(request, target)
+    name = body.name.strip()
+    if len(name) > ALIAS_MAX:
+        raise FilesError("bad_name", f"이름은 {ALIAS_MAX}자까지예요")
+    row = session.get(FileDeviceName, target) or FileDeviceName(device_id=target)
+    row.alias = name or None
+    row.updated_at = datetime.now(UTC)
+    session.add(row)
+    session.commit()
+    return next(t for t in targets(user, request, session) if t["id"] == target)
 
 
 # ---- 전송(대상 길보다 먼저 — /xfer/…가 /{target}/…에 잡히지 않게) ----
