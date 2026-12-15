@@ -4,7 +4,7 @@
 import os
 from pathlib import Path
 
-from moonlet_server import files_nova, files_storage
+from moonlet_server import files_nova, files_storage, rc
 from moonlet_server.ccengine import files_mcp
 from moonlet_server.nova_packs import FILES_TOOLS
 from moonlet_server.rc_local import _owner_id
@@ -103,7 +103,10 @@ def test_usage_and_scan_api_for_mac_mini(client, tmp_path):
     assert client.post("/api/files/server/scan", json={"kind": "all"}, headers=owner).status_code == 422
 
 
-def test_remote_usage_and_scan(client):
+def test_remote_usage_and_scan(client, monkeypatch):
+    # 시험 설정(rc_timeout_seconds 0.5)이면 fs_usage는 0.5초만 기다린다 — 전체 시험이 바쁠 때 답이 늦어 흔들렸다(DV-14321)
+    monkeypatch.setitem(rc.FS_TIMEOUTS, "fs_usage", 200.0)
+    monkeypatch.setitem(rc.FS_TIMEOUTS, "fs_scan", 200.0)
     owner = login(client, OWNER)
     ws, conn = connect(client, owner)
     try:
