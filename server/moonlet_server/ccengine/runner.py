@@ -132,7 +132,7 @@ def mcp_servers(names: tuple[str, ...] = profile.PROFILES[profile.GRIFFIN].mcp) 
     grok·Codex·OpenCode는 각자 설정 꼴로 받는다(DV-618 — 모든 에이전트 세션이 같은 도구를 쓴다)."""
     mods = {"moonlet": "permission_mcp", "moonlet_tf": "tf_mcp", "moonlet_news": "news_mcp", "moonlet_calc": "calc_mcp",
             "moonlet_stock": "stock_mcp", "moonlet_rp": "rp_mcp", "moonlet_ui": "ui_mcp", "moonlet_share": "share_mcp",
-            "moonlet_people": "people_mcp", "moonlet_cooking": "cooking_mcp"}
+            "moonlet_people": "people_mcp", "moonlet_cooking": "cooking_mcp", "moonlet_files": "files_mcp"}
     return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mods[name]}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
             for name in names}
 
@@ -254,6 +254,7 @@ class Engine:
         self.share_mcp_file = cfg.data_dir / "share_mcp.json"  # moonlet_share 서버(노바 파일 보내기, LEADER-1304) — 집주인 노바 대화에만
         self.people_mcp_file = cfg.data_dir / "people_mcp.json"  # moonlet_people 서버(생일·기념일 목록, LEADER-1344) — 노바 생일·기념일 대상에만
         self.cooking_mcp_file = cfg.data_dir / "cooking_mcp.json"  # moonlet_cooking 서버(레시피북·장보기, LEADER-1358) — 노바 요리 대상에만
+        self.files_mcp_file = cfg.data_dir / "files_mcp.json"  # moonlet_files 서버(파일 노바 쓰기, LEADER-1361) — 노바 파일 대상에만
         self.tf = TfDesk(self)
         self.files = filestore.FileStore(cfg.data_dir)  # 올린·맡긴·보낸 파일 폴더(#574 4단계)
         self._spawned: collections.deque[float] = collections.deque()
@@ -279,7 +280,7 @@ class Engine:
                 ]}]},
         }
         servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER, "moonlet_news", "moonlet_calc", "moonlet_stock", "moonlet_rp", "moonlet_ui",
-                                       "moonlet_share", "moonlet_people", "moonlet_cooking"))
+                                       "moonlet_share", "moonlet_people", "moonlet_cooking", "moonlet_files"))
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
         for name in servers:
             self._mcp_file(name).write_text(json.dumps({"mcpServers": {name: servers[name]}}, ensure_ascii=False, indent=1))
@@ -1392,7 +1393,7 @@ class Engine:
                 "moonlet_news": self.news_mcp_file, "moonlet_calc": self.calc_mcp_file,
                 "moonlet_stock": self.stock_mcp_file, "moonlet_rp": self.rp_mcp_file, "moonlet_ui": self.ui_mcp_file,
                 "moonlet_share": self.share_mcp_file, "moonlet_people": self.people_mcp_file,
-                "moonlet_cooking": self.cooking_mcp_file}[server]
+                "moonlet_cooking": self.cooking_mcp_file, "moonlet_files": self.files_mcp_file}[server]
 
     async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
         sid = turn.session_id

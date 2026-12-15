@@ -94,4 +94,21 @@ class JvmFilesHostTest {
         assertEquals("report (2).pdf", JvmFilesHost.numbered("report.pdf", 2))
         assertEquals(".bashrc (3)", JvmFilesHost.numbered(".bashrc", 3))
     }
+
+    /** fs_move(파일 노바 옮기기, LEADER-1361): 다른 폴더로 옮기고, 같은 이름이 있으면 덮지 않는다. */
+    @Test
+    fun moveToOtherFolderWithoutOverwriting() = runBlocking {
+        val docs = dir.resolve("문서").createDirectory()
+        dir.resolve("보고서.pdf").writeText("r")
+        dir.resolve("dup.txt").writeText("new")
+        docs.resolve("dup.txt").writeText("old")
+        val moved = host.move(dir.resolve("보고서.pdf").toString(), docs.toString())
+        assertEquals(docs.resolve("보고서.pdf").toString() to "file", moved.path to moved.kind)
+        assertFalse(dir.resolve("보고서.pdf").exists())
+        assertEquals("exists", assertFailsWith<RemoteError> { host.move(dir.resolve("dup.txt").toString(), docs.toString()) }.code)
+        assertEquals("old" to "new", String(docs.resolve("dup.txt").readBytes()) to String(dir.resolve("dup.txt").readBytes()))
+        assertEquals("not_found", assertFailsWith<RemoteError> { host.move(dir.resolve("none").toString(), docs.toString()) }.code)
+        assertEquals("not_dir", assertFailsWith<RemoteError> { host.move(dir.resolve("dup.txt").toString(), dir.resolve("dup.txt").toString()) }.code)
+        assertEquals("bad_args", assertFailsWith<RemoteError> { host.move(docs.toString(), docs.toString()) }.code)
+    }
 }

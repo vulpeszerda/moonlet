@@ -44,6 +44,12 @@ class RemoteFilesTest {
         override suspend fun thumb(path: String, maxSide: Int) = byteArrayOf(1, 2, 3)
         override suspend fun mkdir(path: String) = entry("x")
         override suspend fun rename(path: String, name: String) = entry(name)
+        val moved = mutableListOf<Pair<String, String>>()
+        override suspend fun move(path: String, toDir: String): RemoteFileEntry {
+            if (path !in disk) throw RemoteError("not_found", "파일이 없어요")
+            moved += path to toDir
+            return entry(path.substringAfterLast('/'))
+        }
         override suspend fun trash(path: String) {
             if (path.startsWith("/Volumes/USB")) throw RemoteError("no_trash", "휴지통에 넣을 수 없는 곳이에요(지우지 않았어요)")
             trashed += path
@@ -140,8 +146,14 @@ class RemoteFilesTest {
         agent.onFrame(rc("2", "fs_list", """{"path":"/Users/s","max":5000}"""))
         agent.onFrame(rc("3", "fs_preview", """{"path":"/Users/s/a.txt","kind":"text","max_bytes":65536}"""))
         agent.onFrame(rc("4", "fs_trash", """{"paths":["/Users/s/a.bin","/Volumes/USB/x"]}"""))
+        agent.onFrame(rc("6", "fs_move", """{"path":"/Users/s/a.bin","to_dir":"/Users/s/문서"}"""))  // 파일 노바 옮기기(LEADER-1361)
+        agent.onFrame(rc("7", "fs_move", """{"path":"/Users/s/none","to_dir":"/Users/s/문서"}"""))
         agent.onFrame(rc("5", "fs_stat", """{"path":"/nope"}"""))
         runCurrent()
+        assertEquals("a.bin", result("6").data()["name"]!!.jsonPrimitive.content)
+        assertEquals(listOf("/Users/s/a.bin" to "/Users/s/문서"), files.moved)
+        assertEquals("not_found", result("7").code())
+        assertTrue("fs_move" in RemoteControlAgent.FS_OPS)
         assertEquals("/Users/s", result("1").data()["home"]!!.jsonPrimitive.content)
         assertEquals("a.bin", result("2").data()["entries"]!!.jsonArray[0].jsonObject["name"]!!.jsonPrimitive.content)
         assertEquals("6", result("3").data()["bytes"]!!.jsonPrimitive.content)

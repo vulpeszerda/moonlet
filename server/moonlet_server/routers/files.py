@@ -66,34 +66,42 @@ def _transfers(request: Request) -> Transfers:
 
 
 def _device(request: Request, target: str) -> str:
+    return device_of(request.app, target)
+
+
+def device_of(app, target: str) -> str:
     """기기 대상 확인 — 집주인 계정의 데스크톱 기기만."""
-    for d in request.app.state.rc.devices():
+    for d in app.state.rc.devices():
         if d["id"] == target and d["reason"] != "not_owner":
             return target
     raise FilesError("not_found", "기기가 없어요")
 
 
 async def _do(request: Request, user: User, target: str, op: str, log: dict, local_call, remote_call):
-    """대상에 따라 맥미니·기기로 나눠 부르고, 결과와 상관없이 files_log에 한 줄."""
     _owner(user)
+    return await perform(request.app, user.id, target, op, log, local_call, remote_call)
+
+
+async def perform(app, user_id: int, target: str, op: str, log: dict, local_call, remote_call):
+    """대상에 따라 맥미니·기기로 나눠 부르고, 결과와 상관없이 files_log에 한 줄. 파일 화면과 파일 노바 쓰기 도구(files_nova.py)가 함께 쓴다."""
     started = time.monotonic()
-    transfers = _transfers(request)
+    transfers: Transfers = app.state.files
     host = "맥미니" if target == SERVER else ""
     error = None
     try:
         if target == SERVER:
-            result = await local_call(request.app.state.files_local)
+            result = await local_call(app.state.files_local)
         else:
-            device_id = _device(request, target)
-            host = request.app.state.rc.host(device_id)
-            result = await remote_call(request.app.state.files_remote, device_id)
+            device_id = device_of(app, target)
+            host = app.state.rc.host(device_id)
+            result = await remote_call(app.state.files_remote, device_id)
         if isinstance(result, dict):
             if op == "list":
                 log.update(count=result.get("total"), truncated=result.get("truncated") or None)
             elif op == "search":
                 log.update(count=len(result.get("entries") or []), truncated=result.get("truncated") or None,
                            timed_out=result.get("timed_out") or None)
-            elif op == "trash":
+            elif op in ("trash", "move"):
                 log.update(failed=len(result.get("failed") or []) or None)
         return result
     except FilesError as e:
@@ -101,7 +109,7 @@ async def _do(request: Request, user: User, target: str, op: str, log: dict, loc
         raise
     finally:
         transfers.record({"op": op, "target": target, "host": host, **log, "ok": error is None, "error": error,
-                          "ms": int((time.monotonic() - started) * 1000)}, user_id=user.id)
+                          "ms": int((time.monotonic() - started) * 1000)}, user_id=user_id)
 
 
 # ---- 대상 목록 ----

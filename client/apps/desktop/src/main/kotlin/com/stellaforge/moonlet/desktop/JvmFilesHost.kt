@@ -177,6 +177,20 @@ class JvmFilesHost : RemoteFilesHost {
         entry(target)
     }
 
+    override suspend fun move(path: String, toDir: String): RemoteFileEntry = io {
+        val p = path(path)
+        val dir = path(toDir)
+        val name = p.fileName ?: throw RemoteError("bad_args", "드라이브는 옮길 수 없어요")
+        if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) throw RemoteError("not_found", "파일이 없어요")
+        if (!Files.isDirectory(dir)) throw RemoteError("not_dir", "옮길 곳이 폴더가 아니에요")
+        if (dir.toAbsolutePath().normalize().startsWith(p.toAbsolutePath().normalize())) throw RemoteError("bad_args", "폴더를 자기 안으로 옮길 수 없어요")
+        val target = dir.resolve(name.toString())
+        // 같은 이름이 있으면 덮지 않는다(REPLACE_EXISTING 없음 — 있으면 FileAlreadyExistsException → exists)
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw RemoteError("exists", "같은 이름이 이미 있어요")
+        Files.move(p, target)
+        entry(target)
+    }
+
     override suspend fun trash(path: String) = io { trashNow(path(path)) }
 
     private fun trashNow(p: Path) {

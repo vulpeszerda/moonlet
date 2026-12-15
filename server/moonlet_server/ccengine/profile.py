@@ -26,6 +26,8 @@ from .calc_mcp import SERVER_NAME as CALC_SERVER
 from .calc_mcp import TOOLS as CALC_TOOLS
 from .cooking_mcp import SERVER_NAME as COOKING_SERVER
 from .cooking_mcp import TOOLS as COOKING_TOOLS
+from .files_mcp import SERVER_NAME as FILES_SERVER
+from .files_mcp import TOOLS as FILES_TOOLS
 from .news_mcp import SERVER_NAME as NEWS_SERVER
 from .news_mcp import TOOLS as NEWS_TOOLS
 from .nova_mcp import SERVER_NAME as NOVA_SERVER
@@ -78,9 +80,13 @@ NOVA_RP = "rp"
 NOVA_PEOPLE = "people"
 # 요리 도구(COOKING_TOOLS, cooking_mcp.py — 레시피북 읽기 + 장보기 넣기, 쓰기는 owner_said)를 여는 노바 대상 — `cooking`·`cooking:<레시피 번호>`만(LEADER-1358)
 NOVA_COOKING = "cooking"
+# 파일 노바 도구(FILES_TOOLS, files_mcp.py — 폴더 보기 + 이름 바꾸기·옮기기·휴지통·새 폴더, 쓰기는 owner_said)를 여는 노바 대상 —
+# `files`(첫 화면) · `files:dir|file:<기기>:<경로>`만(LEADER-1361 3번). 서재(`library…`)는 읽기만이라 열지 않는다
+NOVA_FILES = "files"
 # 파일 보내기(SHARE_TOOLS, share_mcp.py — 글 파일을 대화 보낸 파일 폴더에 쓰고 📎 줄)는 노바면 대상과 상관없이 연다(LEADER-1304 — 모든 노바 팩).
 # 가족 대화는 서버가 싣지 않고, 엔진 훅(Engine.share_file)도 하네스 sender가 있으면 거절한다
-ENGINE_TOOLS = TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS + SHARE_TOOLS + PEOPLE_TOOLS + COOKING_TOOLS  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
+ENGINE_TOOLS = (TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS + SHARE_TOOLS + PEOPLE_TOOLS + COOKING_TOOLS
+                + FILES_TOOLS)  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
 READ_TOOLS = ("Read", "Glob", "Grep")  # 하네스 소속이 실을 수 있는 CLI 도구(읽기만)
@@ -145,6 +151,8 @@ class AgentProfile:
             out += PEOPLE_TOOLS
         if cooking_allowed(scope, target):
             out += COOKING_TOOLS
+        if files_allowed(scope, target):
+            out += FILES_TOOLS
         return out
 
     def servers(self) -> tuple[str, ...]:
@@ -172,8 +180,9 @@ PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # 브리핑 홈(NOVA_NEWS_TARGETS)만 구성 쓰기 `moonlet_news`(설계 AR-52 4절), 계산기 대상(calc_allowed)만 계산 `moonlet_calc`(LEADER-1047),
     # 주식 대상(stock_allowed)만 주식 `moonlet_stock`(LEADER-1141), 롤플레이 대상(rp_allowed)만 `moonlet_rp`(LEADER-1210)
     # 파일 보내기 `moonlet_share`는 모든 집주인 노바 팩(LEADER-1304), 생일·기념일 대상(people_allowed)만 `moonlet_people`(LEADER-1344),
-    # 요리 대상(cooking_allowed)만 `moonlet_cooking`(LEADER-1358)
+    # 요리 대상(cooking_allowed)만 `moonlet_cooking`(LEADER-1358), 파일 대상(files_allowed)만 `moonlet_files`(LEADER-1361)
     AgentProfile(NOVA, mcp=(NOVA_SERVER, TF_SERVER, NEWS_SERVER, CALC_SERVER, STOCK_SERVER, RP_SERVER, SHARE_SERVER, PEOPLE_SERVER, COOKING_SERVER,
+                            FILES_SERVER,
                             UI_SERVER), tool_limit=READ_TOOLS + NOVA_TOOLS, switchable=True, env=MCP_ENV,
                  backends=("claude", "codex", "grok", "kimi", "opencode")),
 )}
@@ -249,6 +258,18 @@ def cooking_allowed(scope: str | None, target: str | None) -> bool:
         return True
     n = t.removeprefix(f"{NOVA_COOKING}:")
     return t.startswith(f"{NOVA_COOKING}:") and n.isascii() and n.isdigit()
+
+
+def files_allowed(scope: str | None, target: str | None) -> bool:
+    """파일 노바 도구(`/v1/hook/files`)를 쓸 수 있는 세션: 노바 대상 `files`(첫 화면) · `files:dir:<기기>:<경로>` · `files:file:<기기>:<경로>`만
+    (서버 nova_packs.parse_place와 같은 꼴). 서재·그리핀 세션은 안 된다. 그 기기가 집주인 것인지는 서버가 본다."""
+    if scope != NOVA:
+        return False
+    t = target or ""
+    if t == NOVA_FILES:
+        return True
+    parts = t.split(":", 3)
+    return len(parts) == 4 and parts[0] == NOVA_FILES and parts[1] in ("dir", "file") and bool(parts[2]) and bool(parts[3])
 
 
 def of(scope: str | None) -> AgentProfile:
