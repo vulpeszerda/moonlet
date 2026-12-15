@@ -19,6 +19,7 @@ ARGS_MAX = 600_000  # 도구 인자 글자 수 한도(경로 4096자 × 100개 +
 READ_WAIT = 150.0  # 파일 읽기(zip 진단 등)는 서버가 90초까지 읽는다 — 그보다 넉넉히
 _finds: dict[tuple[int, int], int] = {}  # (세션, 턴) → 이 답에서 부른 find 수(UX-435 — 한 답에 5번까지)
 _FINDS_KEEP = 500
+SCAN_WAIT = 90.0  # storage_scan: 서버가 60초까지 훑고(기기는 70초까지 기다린다) 답할 여유
 _reads: dict[tuple, int] = {}  # (세션, 턴, 기기, 경로) → 이 답에서 읽은 글 바이트(UX-435 3절 — 한 파일 1MB까지)
 
 
@@ -101,7 +102,8 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
                                       "'앞 N쪽만 요약했어요'처럼 어디까지 읽었는지 밝혀라"}
     # session: 이 휴대폰 파일(local) 읽기는 이 대화를 열어 둔 앱이 읽어 넘긴다 — 서버가 그 기기를 찾는다(LEADER-1360)
     body = {"target": s["scope_target"], "args": args, "session": sid}
-    wait = BUNDLE_WAIT if op == BUNDLE else READ_WAIT if op in FILE_OPS or op == COMPARE else link.TIMEOUT
+    wait = (BUNDLE_WAIT if op == BUNDLE else READ_WAIT if op in FILE_OPS or op == COMPARE
+            else SCAN_WAIT if op == "storage_scan" else link.TIMEOUT)
     try:
         out = await asyncio.to_thread(link.request, engine.cfg.rc_url, engine.cfg.rc_token_file, "POST", f"/files/{op}", body, wait)
     except EngineError as e:

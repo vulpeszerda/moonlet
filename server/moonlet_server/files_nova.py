@@ -142,7 +142,8 @@ async def _find(app: FastAPI, user_id: int, args: dict[str, Any]) -> dict[str, A
 
 
 FILE_OPS = ("inspect", "read", "archive_list", "archive_read", "zip_check")
-READ_OPS = ("find", "list_dir", "stat") + FILE_OPS
+# storage_scan = 저장 공간 분석(파일 메뉴 개선 10번) — 분석 화면 [큰 파일·중복 찾기]와 같은 함수(files_storage.scan · 기기 fs_scan)
+READ_OPS = ("find", "list_dir", "stat", "storage_scan") + FILE_OPS
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
 # 주간 정리안(LEADER-1362 3번, files_tidy.py): 정리안 보기·끝내기·때 바꾸기(tidy_schedule은 엔진이 owner_said를 본다)
 TIDY_OPS = ("tidy_plan", "tidy_close", "tidy_schedule")
@@ -155,6 +156,7 @@ SERVER_BUDGET = 512 * 1024 * 1024  # 맥미니는 디스크라 한 호출에 많
 TOPIC = "files"  # 쓰기 뒤 집주인 앱에 보내는 ui 알림 주제(앱 FilesNova.TOPIC — 열린 폴더 화면이 다시 읽는다)
 LIST_SHOW = 300  # 노바에게 보이는 폴더 항목 수(긴 목록이 대화 맥락을 다 먹지 않게) — 넘으면 truncated
 LOCAL_ERROR = "이 휴대폰·이 PC 파일은 아직 바꿀 수 없어요 — 계획을 세우지 말고 그대로 알려라"
+LOCAL_SCAN = "이 휴대폰·이 PC 저장 공간은 노바가 못 훑는다 — 파일 화면 그 기기 카드 머리를 눌러 [큰 파일·중복 찾기]로 보라고 알려라"
 # 노바가 그대로 전할 한국어(파일 화면 ERRORS와 같되, 옛 데스크톱 앱만 노바 말투로 — 명세)
 NEEDS_UPDATE = "그 PC의 Moonlet을 업데이트해야 해요"
 
@@ -399,6 +401,8 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session
     try:
         if op in FILE_OPS:
             return await _read_file(app, user_id, target, op, args, session)
+        if target == LOCAL and op == "storage_scan":  # 이 기기 훑기는 앱 화면이 직접 한다(명세 UX-434 10번)
+            return {"ok": False, "error": LOCAL_SCAN}
         if target == LOCAL:
             return await _local_dir(app, user_id, op, args, session)
         match op:
@@ -418,6 +422,14 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session
                 path = check_path(args.get("path"))
                 r = await perform(app, user_id, target, "stat", {"path": path, **by}, lambda f: f.stat(path), lambda f, d: f.stat(d, path))
                 return {"ok": True, **_entry(r)}
+            case "storage_scan":
+                kind = args.get("kind")
+                if kind not in ("large", "dup"):
+                    return {"ok": False, "error": "kind는 large(큰 파일 50개)·dup(같은 파일 묶음)이다"}
+                path = check_path(args.get("path")) if args.get("path") else None
+                r = await perform(app, user_id, target, "scan", {"path": path, "kind": kind, **by},
+                                  lambda f: f.scan(path, kind), lambda f, d: f.scan(d, path, kind))
+                return {"ok": True, **r}
             case "mkdir":
                 path = check_path(args.get("path"))
                 r = await perform(app, user_id, target, "mkdir", {"path": path, **by},

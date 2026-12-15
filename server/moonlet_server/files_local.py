@@ -21,6 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from . import files_storage
 from .files import (LIST_MAX, SEARCH_MAX, SEARCH_SECONDS, TEXT_MAX, THUMB_SIDE, FilesError, Transfers, Xfer, check_name,
                     check_path, check_query, is_within, numbered, search_skip)
 
@@ -295,6 +296,24 @@ class LocalFiles:
                 e["match"] = "name" if low in p.name.casefold() else "content"
                 entries.append(e)
             return {"entries": entries, "truncated": truncated, "timed_out": timed_out}
+        return await self._run(go)
+
+    # ---- 저장 공간(파일 메뉴 개선 10번, files_storage.py) ----
+
+    async def usage(self) -> dict[str, int]:
+        """홈이 있는 디스크의 {total, used, free}."""
+        return await self._run(files_storage.usage, self.home)
+
+    async def scan(self, path: str | None, kind: str, seconds: float = files_storage.SCAN_SECONDS) -> dict[str, Any]:
+        """[path](없으면 홈) 아래 큰 파일·중복 파일. 운영 폴더(protected)는 들어가지 않는다."""
+        root = self._abs(path) if path else self.home
+
+        def go():
+            if not root.exists():
+                raise FilesError("not_found", "폴더가 없어요")
+            if not root.is_dir():
+                raise FilesError("not_dir")
+            return files_storage.scan(root, kind, seconds, skip=self.protected)
         return await self._run(go)
 
     # ---- 쓰기 ----

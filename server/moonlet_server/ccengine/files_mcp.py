@@ -14,7 +14,7 @@ from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_files"
 FILE_OPS = ("inspect", "read", "archive_list", "archive_read", "zip_check")
-READ_OPS = ("find", "list_dir", "stat") + FILE_OPS
+READ_OPS = ("find", "list_dir", "stat", "storage_scan") + FILE_OPS  # storage_scan = 저장 공간 분석(파일 메뉴 개선 10번)
 FIND_PER_TURN = 5  # 한 답에서 find를 부를 수 있는 횟수(UX-435) — filesdesk가 센다
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
 # 주간 정리안(LEADER-1362 3번, 서버 files_tidy.py): 보기·끝내기 + 때 바꾸기(owner_said — 엔진이 맞댄다)
@@ -62,6 +62,13 @@ _TOOLS = [
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH}, "required": ["target"]}},
     {"name": "stat", "description": "파일·폴더 하나의 정보.",
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH}, "required": ["target", "path"]}},
+    {"name": "storage_scan", "description": "저장 공간 분석 — 파일 화면 [큰 파일·중복 찾기]와 같은 결과. kind large = 큰 순서 50개(entries: name·path·size·"
+                                           "mtime·atime ms), dup = 내용이 같은 파일 묶음(groups: size·save(아낄 크기)·files — 맨 앞이 가장 오래된 것, 1MB 미만 제외, "
+                                           "아낄 크기 순서 30묶음). 숨은 폴더·Library는 보지 않는다. 60초까지 — 넘으면 partial(그때까지 결과). "
+                                           "맥미니·연결된 PC만(이 휴대폰·이 PC는 앱 화면에서). 지우기는 이 결과로 계획을 보이고 확인받은 뒤 trash로.",
+     "inputSchema": {"type": "object", "properties": {
+         "target": _TARGET, "path": {"type": "string", "description": "이 폴더 아래만(절대 경로). 비우면 그 기기 홈"},
+         "kind": {"type": "string", "enum": ["large", "dup"]}}, "required": ["target", "kind"]}},
     {"name": "inspect", "description": "파일 하나의 크기·바꾼 때와, 앞 바이트 서명으로 본 실제 종류(kind_label). 이름과 내용이 다르면 note "
                                       "(예: 이름은 .zip인데 실은 HTML).",
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "why": _WHY}, "required": ["target", "path", "why"]}},
