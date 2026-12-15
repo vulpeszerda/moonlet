@@ -327,6 +327,7 @@ class StartRequest(BaseModel):
     target: str | None = None
     list_: str | None = Field(None, alias="list")  # 롤플레이 메뉴의 새 롤플레이(list=roleplay, UX 명세 DV-5532)
     context: str | None = Field(None, max_length=40_000)  # 파일·서재 노바: 앱이 넘긴 '보던 화면'(UX-397 — nova.start가 2만 자로 자른다)
+    auto: bool = False  # 첫 메시지를 앱이 대신 보냄(파일 노바 주간 정리안, LEADER-1362 3번) — 엔진이 확인 말(owner_said)로 치지 않는다
 
 
 @router.post("/sessions")

@@ -131,7 +131,9 @@ async def _find(app: FastAPI, user_id: int, args: dict[str, Any]) -> dict[str, A
 
 READ_OPS = ("find", "list_dir", "stat")
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
-OPS = READ_OPS + WRITE_OPS
+# 주간 정리안(LEADER-1362 3번, files_tidy.py): 정리안 보기·끝내기·때 바꾸기(tidy_schedule은 엔진이 owner_said를 본다)
+TIDY_OPS = ("tidy_plan", "tidy_close", "tidy_schedule")
+OPS = READ_OPS + WRITE_OPS + TIDY_OPS
 LOCAL = "local"
 TOPIC = "files"  # 쓰기 뒤 집주인 앱에 보내는 ui 알림 주제(앱 FilesNova.TOPIC — 열린 폴더 화면이 다시 읽는다)
 LIST_SHOW = 300  # 노바에게 보이는 폴더 항목 수(긴 목록이 대화 맥락을 다 먹지 않게) — 넘으면 truncated
@@ -173,6 +175,9 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any]) -> dict
             return await _find(app, user_id, args)
         except FilesError as e:
             return {"ok": False, "error": _message(e), "code": e.code}
+    if op in TIDY_OPS:
+        from . import files_tidy
+        return await asyncio.to_thread(files_tidy.tool, app.state.db, user_id, op, args)
     target = str(args.get("target") or "")
     if target == LOCAL:
         return {"ok": False, "error": LOCAL_ERROR}
@@ -223,4 +228,4 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any]) -> dict
     return {"ok": False, "error": "모르는 op"}
 
 
-__all__ = ["OPS", "READ_OPS", "WRITE_OPS", "SERVER", "run"]
+__all__ = ["OPS", "READ_OPS", "WRITE_OPS", "TIDY_OPS", "SERVER", "run"]

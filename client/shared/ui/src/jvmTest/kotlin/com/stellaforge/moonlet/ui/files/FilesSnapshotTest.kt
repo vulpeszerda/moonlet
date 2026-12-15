@@ -36,6 +36,7 @@ import com.stellaforge.moonlet.core.files.FileLink
 import com.stellaforge.moonlet.core.files.FileRoot
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
+import com.stellaforge.moonlet.core.files.TidyBrief
 import com.stellaforge.moonlet.core.files.TransferItem
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
@@ -220,6 +221,8 @@ class FilesSnapshotTest {
             "files-home-waking" to { Home(staleCards, waking = setOf(wakePc.id)) },
             "files-device-sheet-wake" to { DeviceSheet(wakePc) },
             "files-dir-stale" to { Folder(staleDir(), prefs(), stale = true) },
+            // 주간 정리안 줄(LEADER-1362 3번, UX-435): 앱 바 아래 본문 맨 위 한 줄 — 노바 문양 · "이번 주 정리안 23건" · ›, 그 아래 기기 카드
+            "files-home-tidy" to { Home(nova = true, tidy = TidyBrief(7, 23, "23건 — 문서로 옮기기 18 · 휴지통 5")) },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -258,11 +261,12 @@ class FilesSnapshotTest {
     }
 
     @Composable
-    private fun Home(shown: List<TargetCard> = cards, nova: Boolean = false, waking: Set<String> = emptySet()) {
+    private fun Home(shown: List<TargetCard> = cards, nova: Boolean = false, waking: Set<String> = emptySet(), tidy: TidyBrief? = null) {
         val opened = FILES_DIR to mapOf("t" to "server", "p" to "/Users/stella/Downloads")
         ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped,
             actions = { if (nova) NovaButton(FILES_NOVA, { _, _ -> }) }) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+                tidy?.let { t -> item { TidyRow(t) {} } }
                 items(shown) { DeviceCard(it, opened, {}, {}, nowMillis = now, waking = it.target.id in waking, onWake = {}) }
             }
         }

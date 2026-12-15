@@ -534,7 +534,7 @@ class Engine:
             return done
         if scope != GRIFFIN:
             return self._open_scoped(text, title, files, tf_root, backend, worktree, command, scope, target, harness, context,
-                                     model, effort)
+                                     model, effort, origin)
         top = await asyncio.to_thread(self.git_top_of, backend, repo_id)
         try:  # git을 보는 동안 같은 ID가 먼저 세션을 열었으면 기록 줄이 겹쳐 이 세션은 되돌려진다
             s = self._add_session(repo_id, text, model, effort, title, files, tf_root, backend, system_prompt, worktree, None, top,
@@ -556,8 +556,9 @@ class Engine:
 
     def _open_scoped(self, text: str, title: str, files: list[str] | None, tf_root: str | None, backend: str, worktree: bool,
                      command: tuple[str, str] | None, scope: str, target: str, harness: dict | None, context: str,
-                     model: str | None = None, effort: str | None = None) -> dict:
+                     model: str | None = None, effort: str | None = None, origin: str = "") -> dict:
         """griffin 밖 소속 세션(#571 3단계): 레포 없이, 서버 플러그인이 준 하네스로 도는 claude 세션.
+        origin "auto": 첫 메시지를 앱이 대신 보냈다(파일 노바 주간 정리안) — 대화 줄에 남기되 owner_said로 치지 않는다.
         소속과 하네스를 함께 받는다 — 소속만 붙이고 그리핀 하네스(승인 카드·MCP·스킬)로 도는 세션이 생기지 않게.
         첨부·worktree·tf 잇기는 받지 않는다(그 칸이 없는 소속, 화면만 숨기지 않고 여기서도 막는다).
         model·effort: 대화에서 고르는 프로필(노바, LEADER-934)만 받는다 — 없으면 하네스 기본 모델. tf 모듈 대화는 하네스 모델 그대로.
@@ -588,7 +589,7 @@ class Engine:
             return self.command_result(*command)
         self._scopes[s["id"]] = scope
         self.harnesses[s["id"]] = h
-        self.send_message(s["id"], text, context=context)
+        self.send_message(s["id"], text, context=context, origin=origin)
         return self.summary(self.store.session(s["id"]))
 
     def _check_harness(self, h: dict | None, scope: str, target: str = "") -> dict:
@@ -693,7 +694,7 @@ class Engine:
         if self.scoped(s):
             if ooc:
                 raise EngineError("bad_option", "이 대화는 OOC 지시를 받지 않아요", 400)
-            return self._send_scoped(s, text, files, cid, harness, context)
+            return self._send_scoped(s, text, files, cid, harness, context, origin)
         if cid:
             if any(w["data"].get("cid") == cid for w in self.waiting.get(sid, [])):
                 return True
@@ -726,7 +727,8 @@ class Engine:
             return False
         return self.enqueue(sid, prompt, paths)
 
-    def _send_scoped(self, s: dict, text: str, files: list[str] | None, cid: str | None, harness: dict | None, context: str) -> bool:
+    def _send_scoped(self, s: dict, text: str, files: list[str] | None, cid: str | None, harness: dict | None, context: str,
+                     origin: str = "") -> bool:
         """griffin 밖 소속 세션의 메시지: 하네스를 바꾸고(모델이 바뀌었으면 세션 모델도), 맥락을 붙인 글로 줄 선다.
         답하는 중이면 그리핀처럼 대기 말풍선으로(LEADER-656) — 맥락은 그 말풍선의 글과 함께 기다린다."""
         sid = s["id"]
@@ -748,7 +750,7 @@ class Engine:
         prompt = f"{context}\n\n# 이번 질문\n{text}" if context.strip() else text
         running = sid in self.tasks and not self.tasks[sid].done()
         busy = running and self._answered_turn(sid, prompt) is None
-        data = {"text": text, "queued": busy, **({"cid": cid} if cid else {})}
+        data = {"text": text, "queued": busy, **({"cid": cid} if cid else {}), **({"origin": origin} if origin else {})}
         if busy:
             self._waiting_id += 1
             self.waiting.setdefault(sid, []).append({"id": self._waiting_id, "data": data, "prompt": prompt, "paths": []})

@@ -15,7 +15,7 @@ import json
 import os
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -87,6 +87,8 @@ class SessionIn(BaseModel):
     target: str = Field(default="", max_length=200)
     harness: HarnessIn | None = None
     context: str = Field(default="", max_length=100_000)  # 첫 질문 앞에 붙일 맥락(대화 줄에는 안 보임)
+    # "auto" = 첫 메시지를 앱이 대신 보냈다(파일 노바 주간 정리안, LEADER-1362 3번) — 집주인 원문(owner_said)으로 치지 않는다(#820과 같은 표시)
+    origin: Literal["", "auto"] = ""
 
     def command(self) -> tuple[str, str] | None:
         """(요청 ID, 나머지 몸통의 해시) — 같은 ID에 다른 내용이 오면 엔진이 충돌로 거절한다."""
@@ -405,7 +407,7 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
                                                            system_prompt=body.system_prompt, worktree=body.worktree,
                                                            command=body.command(), scope=body.scope, target=body.target,
                                                            harness=body.harness and body.harness.model_dump(),
-                                                           context=body.context)}
+                                                           context=body.context, origin=body.origin)}
 
     @app.get("/v1/commands")
     def command(request: Request, key: str):

@@ -380,7 +380,7 @@ internal class ChatNewState(
         try {
             if (mode == NewMode.Legacy || scoped) {
                 mode = NewMode.Legacy
-                fetch()
+                if (fetch()) autoSend()
             } else {
                 if (mode == NewMode.App) refreshGit() // 저장소를 다시 받는 동안 브랜치 칩도 함께
                 val st = store.refresh()
@@ -635,6 +635,25 @@ internal class ChatNewState(
         }
     }
 
+    /** 앱이 대신 보낸 첫 말을 이미 보냈나 · 다음 보내기가 그 말인가(StartRequest.auto). */
+    private var autoSent = false
+    private var autoNext = false
+
+    /**
+     * 앱이 대신 보낼 첫 말(params [com.stellaforge.moonlet.ui.components.NOVA_AUTO_PARAM] — 파일 노바 주간 정리안 "이번 주 정리안 보여 줘", LEADER-1362 3번):
+     * 소속 대화 화면 데이터를 처음 받은 뒤 한 번만 입력창에 넣어 보낸다. 엔진은 이 말을 집주인 확인 말로 치지 않는다(auto).
+     * 못 열리면 글은 입력창에 남는다 — 그때 사람이 다시 누른 보내기는 사람 말이다.
+     */
+    private fun autoSend() {
+        val say = params[com.stellaforge.moonlet.ui.components.NOVA_AUTO_PARAM]?.takeIf { it.isNotBlank() } ?: return
+        if (autoSent || sent != null || data?.off != false) return
+        autoSent = true
+        text = TextFieldValue(say, TextRange(say.length))
+        autoNext = true
+        send()
+        autoNext = false
+    }
+
     /**
      * 앱 상태의 세션 열기 몸통: 고른 레포·에이전트·모델·노력·worktree + 보낸 글·파일 + 이어 얘기(tf·title).
      * 새 worktree는 git 응답이 그 레포를 맨 위 폴더라고 했거나 아직 모를 때만(골라 둔 채 git 아닌 레포로 바꿨으면 싣지 않는다).
@@ -657,6 +676,7 @@ internal class ChatNewState(
             target = params["target"],
             list = params["list"],
             context = params[com.stellaforge.moonlet.ui.components.NOVA_CONTEXT_PARAM],
+            auto = autoNext,
         )
     }
 

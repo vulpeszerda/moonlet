@@ -416,6 +416,8 @@ def start(ctx: UiContext, body: dict) -> dict:
                              **({"model": model} if model else {}), **({"effort": effort} if effort else {})}
     if seen := _screen_context(p, body.get("context")):
         extra["context"] = seen
+    if body.get("auto"):  # 앱이 대신 보낸 첫 말(주간 정리안 "이번 주 정리안 보여 줘") — 대화 줄에는 보이되 집주인 확인 말이 아니다
+        extra["origin"] = "auto"
     if cid := str(body.get("cid") or ""):
         extra["cid"] = view._command_key(ctx, cid)
     try:

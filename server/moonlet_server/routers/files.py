@@ -178,6 +178,14 @@ def wake_target(target: str, user: CurrentUser, request: Request, session: Sessi
                                     "ms": int((time.monotonic() - started) * 1000)}, user_id=user.id)
 
 
+@router.get("/tidy")
+def tidy(user: CurrentUser, request: Request) -> dict:
+    """파일 첫 화면 맨 위 줄(LEADER-1362 3번, UX-435): 열린 주간 정리안 {id, count, summary} 또는 null. 집주인만."""
+    from ..files_tidy import open_brief
+    _owner(user)
+    return {"tidy": open_brief(request.app.state.db, user.id)}
+
+
 class TargetNameBody(BaseModel):
     name: str = Field(max_length=200)  # 앞뒤 공백을 뗀 뒤 40자까지(아래에서 확인)
 

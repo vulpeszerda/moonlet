@@ -22,6 +22,13 @@ interface LocalFileAccess {
     fun request()
 }
 
+/** 열린 주간 정리안(LEADER-1362 3번, `GET /api/files/tidy`) — 파일 첫 화면 맨 위 줄 "이번 주 정리안 [count]건". */
+@Serializable
+data class TidyBrief(val id: Int, val count: Int = 0, val summary: String = "")
+
+@Serializable
+internal data class TidyResponse(val tidy: TidyBrief? = null)
+
 /**
  * 파일을 볼 수 있는 곳 하나(맥미니·데스크톱 기기). 준비 안 됐으면 [reason](offline·disabled·needs_update·unsupported)과 [detail].
  * [name]은 서버가 고른 보일 이름(별칭 [alias] → 기기가 알린 [host] → `기기 <앞 8자>`). [lastSeen]은 마지막 연결 ISO 시각(LEADER-1361 1번).

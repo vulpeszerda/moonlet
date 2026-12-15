@@ -184,6 +184,11 @@ def create_app(
         app.state.files.start()
         app.state.files_local = LocalFiles(app.state.files)
         app.state.files_remote = RemoteFiles(app.state.rc, app.state.files)
+        # 파일 노바 주간 정리안(LEADER-1362 3번, UP-418·419) — 기본 일요일 10:00 다운로드·데스크톱 → AI 한 번 → 집주인 Android + 파일 첫 화면 줄
+        from .files_tidy import TidyScheduler
+        tidy = app.state.files_tidy = TidyScheduler(app, db, app.state.messenger, settings=settings)
+        if settings.files_tidy_watch:
+            tidy.start()
         rc_local = None
         if settings.rc_local_port:
             rc_local = LocalRcServer(app, settings.rc_local_port, ensure_token(settings.rc_token_file))
@@ -192,6 +197,7 @@ def create_app(
         yield
         if rc_local:
             await rc_local.stop()
+        await tidy.close()
         await mandate_runner.close()
         if stock_watch:
             await stock_watch.close()

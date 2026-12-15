@@ -444,6 +444,8 @@ data class StartRequest(
     val list: String? = null,
     /** 파일·서재 노바: 노바를 연 때 보던 화면 글(UX-397) — 서버가 엔진 맥락으로 싣는다(대화 줄에는 안 보임). 옛 서버는 무시한다. */
     val context: String? = null,
+    /** 첫 메시지를 앱이 대신 보냈다(파일 노바 주간 정리안 "이번 주 정리안 보여 줘", LEADER-1362 3번) — 엔진이 집주인 확인 말로 치지 않는다. */
+    val auto: Boolean = false,
 )
 
 @Serializable

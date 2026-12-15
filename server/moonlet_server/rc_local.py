@@ -206,7 +206,7 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
         if owner is None:
             return {"ok": True, "data": {"ok": False, "error": "집주인 계정이 없어요"}}
         data = await files_nova.run(public_app, owner, op, body.args)
-        if op in files_nova.WRITE_OPS and data.get("ok"):
+        if (op in files_nova.WRITE_OPS or op == "tidy_close") and data.get("ok"):  # 정리안을 끝내면 첫 화면 줄도 사라지게
             # 넓은 창에서 옆 칸에 남은 폴더 화면이 다시 읽게(앱 FilesNova.TOPIC). 휴대폰은 폴더로 돌아올 때 다시 읽는다
             try:
                 await public_app.state.hub.broadcast({"type": "ui", "topics": [files_nova.TOPIC]}, user_ids={owner})
@@ -214,7 +214,21 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
                 log.warning("files: 갱신 알림을 보내지 못함")
         return {"ok": True, "data": data}
 
+    # 주간 정리안을 손으로 한 번(명세 UX-435 6절 "운영에서 예약을 한 번 손으로 돌려") — 맥미니 로컬 창구 토큰으로만.
+    # notify=false면 정리안만 만들고 알림은 보내지 않는다. → {id | null}(정리할 것이 없으면 null)
+    @app.post("/files/tidy/run")
+    async def tidy_run(body: TidyRunRequest):
+        owner = _owner_id(public_app)
+        if owner is None:
+            return JSONResponse({"error": "no_owner", "detail": "집주인 계정이 없어요"}, status_code=409)
+        tid = await public_app.state.files_tidy.run(owner, notify=body.notify)
+        return {"ok": True, "data": {"id": tid}}
+
     return app
+
+
+class TidyRunRequest(BaseModel):
+    notify: bool = False
 
 
 class FilesRequest(BaseModel):
