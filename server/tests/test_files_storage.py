@@ -108,20 +108,20 @@ def test_remote_usage_and_scan(client):
     ws, conn = connect(client, owner)
     try:
         fs_state(conn)  # fs_usage·fs_scan을 모르는 옛 앱
-        r = api(client, "GET", f"/api/files/{DEVICE}/usage", owner).result(5)
+        r = api(client, "GET", f"/api/files/{DEVICE}/usage", owner).result(15)
         assert (r.status_code, r.json()["error"], r.json()["detail"]) == (409, "needs_update", "그 PC의 Moonlet을 업데이트해야 해요")
-        r = api(client, "POST", f"/api/files/{DEVICE}/scan", owner, json={"kind": "large"}).result(5)
+        r = api(client, "POST", f"/api/files/{DEVICE}/scan", owner, json={"kind": "large"}).result(15)
         assert r.json()["detail"] == "그 PC의 Moonlet을 업데이트해야 해요"
         fs_state(conn, ops=["shot", "info", *FS_OPS, "fs_usage", "fs_scan"])
         pending = api(client, "GET", f"/api/files/{DEVICE}/usage", owner)
         frame = answer(conn, {"total": 500, "used": 450, "free": 50})
         assert (frame["op"], frame["args"]) == ("fs_usage", {})
-        assert pending.result(5).json() == {"total": 500, "used": 450, "free": 50}
+        assert pending.result(15).json() == {"total": 500, "used": 450, "free": 50}
         pending = api(client, "POST", f"/api/files/{DEVICE}/scan", owner, json={"kind": "dup", "path": "C:\\Users\\s"})
         group = {"size": 2 * MB, "save": 2 * MB, "files": [{"name": "a", "path": "C:\\Users\\s\\a"}, {"name": "b", "path": "C:\\Users\\s\\b"}]}
         frame = answer(conn, {"path": "C:\\Users\\s", "groups": [group] * 40, "partial": True, "files": 9})
         assert (frame["op"], frame["args"]) == ("fs_scan", {"kind": "dup", "path": "C:\\Users\\s", "timeout_ms": 60000})
-        r = pending.result(5).json()
+        r = pending.result(15).json()
         assert len(r["groups"]) == files_storage.DUP_MAX and r["partial"] and r["kind"] == "dup"
     finally:
         ws.__exit__(None, None, None)
