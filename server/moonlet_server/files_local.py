@@ -16,15 +16,18 @@ import shutil
 import stat as statmod
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .files import LIST_MAX, TEXT_MAX, THUMB_SIDE, FilesError, Transfers, Xfer, check_name, check_path, is_within, numbered
+from .files import (LIST_MAX, SEARCH_MAX, SEARCH_SECONDS, TEXT_MAX, THUMB_SIDE, FilesError, Transfers, Xfer, check_name,
+                    check_path, check_query, is_within, numbered, search_skip)
 
 PROTECTED = Path.home() / "srv" / "moonlet"
 TRASH_BIN = "/usr/bin/trash"
 SIPS = "/usr/bin/sips"
+MDFIND = "/usr/bin/mdfind"
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".bmp", ".tif", ".tiff"}
 UF_HIDDEN = getattr(statmod, "UF_HIDDEN", 0x8000)
 
@@ -47,6 +50,58 @@ def sips_thumb(path: Path, side: int) -> bytes:
         if result.returncode != 0 or not out.exists():
             raise FilesError("not_image")
         return out.read_bytes()
+
+
+def spotlight(q: str, root: Path, seconds: float) -> tuple[list[str], bool] | None:
+    """macOS Spotlight(`mdfind`)로 [root] 아래에서 이름(일부) 또는 글 내용(낱말 앞부분)에 [q]가 든 것. (경로들, 시간 넘김).
+    mdfind가 없거나 실패하면 None — 부른 쪽이 이름만 직접 찾는다."""
+    if not Path(MDFIND).exists():
+        return None
+    e = q.replace("\\", "\\\\").replace('"', '\\"').replace("*", "\\*")
+    query = f'kMDItemFSName == "*{e}*"cd || kMDItemTextContent == "{e}*"cdw'
+    try:
+        proc = subprocess.Popen([MDFIND, "-onlyin", str(root), query], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    timed_out = False
+    try:
+        out, _ = proc.communicate(timeout=max(seconds, 0.1))
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, _ = proc.communicate()  # 그때까지 나온 줄은 쓴다
+        timed_out = True
+    if proc.returncode not in (0, None) and not timed_out:
+        return None
+    return [line for line in out.decode("utf-8", errors="replace").splitlines() if line], timed_out
+
+
+def walk_names(q: str, roots: list[Path], max_count: int, deadline: float) -> tuple[list[Path], bool, bool]:
+    """이름에 [q]가 든 것을 폭 우선으로(Spotlight가 없을 때). (찾은 경로, 넘침, 시간 넘김)."""
+    low = q.casefold()
+    queue, seen, found = list(roots), {str(r) for r in roots}, []
+    while queue:
+        if time.monotonic() >= deadline:
+            return found, False, True
+        d = queue.pop(0)
+        try:
+            items = sorted(os.scandir(d), key=lambda x: x.name.casefold())
+        except OSError:
+            continue
+        for it in items:
+            if it.name.startswith("."):
+                continue
+            if low in it.name.casefold():
+                if len(found) >= max_count:
+                    return found, True, False
+                found.append(Path(it.path))
+            try:
+                is_dir = it.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_dir and not search_skip(it.name) and it.path not in seen:
+                seen.add(it.path)
+                queue.append(Path(it.path))
+    return found, False, False
 
 
 def entry(path: Path) -> dict[str, Any]:
@@ -106,7 +161,9 @@ class LocalFiles:
         self.protected = Path(os.path.realpath(protected))
         self.trash_fn = trash
         self.thumb_fn = thumb
+        self.spotlight_fn = spotlight
         self.home = home or Path.home()
+        self.volumes = Path("/Volumes")
 
     @staticmethod
     async def _run(fn, *args):
@@ -185,6 +242,57 @@ class LocalFiles:
             with p.open("rb") as f:
                 raw = f.read(TEXT_MAX)
             return {"text": raw.decode("utf-8", errors="replace"), "bytes": size, "truncated": size > TEXT_MAX, "encoding": "utf-8"}
+        return await self._run(go)
+
+    async def search(self, q: str) -> dict[str, Any]:
+        """홈과 바깥 드라이브(/Volumes) 아래에서 이름 + 글 내용(Spotlight)으로 찾는다(UX-434 4번). 50개·10초까지.
+        Spotlight가 없으면 이름만 직접. 줄마다 match = name(이름에 듦) | content(내용으로만 맞음)."""
+        q = check_query(q)
+
+        def go():
+            deadline = time.monotonic() + SEARCH_SECONDS
+            roots = [self.home]
+            try:
+                roots += [v for v in sorted(self.volumes.iterdir()) if v.is_dir() and os.path.realpath(v) != "/"]
+            except OSError:
+                pass
+            paths: list[Path] = []
+            truncated = timed_out = False
+            for i, root in enumerate(roots):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    timed_out = True
+                    break
+                got = self.spotlight_fn(q, root, left)
+                if got is None:  # Spotlight 없음 — 남은 곳은 이름만
+                    found, truncated, timed_out = walk_names(q, roots[i:], SEARCH_MAX + 1 - len(paths), deadline)
+                    paths += found
+                    break
+                lines, late = got
+                timed_out = timed_out or late
+                for line in lines:
+                    p = Path(line)
+                    try:
+                        rel = p.relative_to(root).parts
+                    except ValueError:
+                        continue
+                    if rel and not any(search_skip(part) for part in rel):
+                        paths.append(p)
+                if late:
+                    break
+            low = q.casefold()
+            # 이름으로 맞은 것 먼저(내용으로 맞은 것이 수천 개여도 이름 맞은 것이 잘리지 않게). 같은 무리 안 순서는 그대로
+            paths.sort(key=lambda p: low not in p.name.casefold())
+            truncated = truncated or len(paths) > SEARCH_MAX
+            entries = []
+            for p in paths[:SEARCH_MAX]:
+                try:
+                    e = entry(p)
+                except OSError:
+                    continue
+                e["match"] = "name" if low in p.name.casefold() else "content"
+                entries.append(e)
+            return {"entries": entries, "truncated": truncated, "timed_out": timed_out}
         return await self._run(go)
 
     # ---- 쓰기 ----

@@ -65,6 +65,8 @@ fun ListRow(
      */
     mark: Boolean = false,
     onClick: (() -> Unit)? = null,
+    /** 제목을 칠한 글로(찾기에서 맞은 글자 — UX-434 4번). 있으면 [headline] 대신 그린다. */
+    headlineStyled: AnnotatedString? = null,
 ) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
@@ -91,7 +93,10 @@ fun ListRow(
         }
         Column(Modifier.weight(1f).padding(vertical = RowVertical)) {
             overline?.let { Text(it.keepWords(), color = c.textMuted, style = type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Text(
+            if (headlineStyled != null) Text(
+                headlineStyled, color = if (headlineColor == Color.Unspecified) c.text else headlineColor, style = type.bodyLarge,
+                textDecoration = headlineDecoration, maxLines = LIST_HEADLINE_LINES, overflow = TextOverflow.Ellipsis,
+            ) else Text(
                 headline.keepWords(), color = if (headlineColor == Color.Unspecified) c.text else headlineColor, style = type.bodyLarge,
                 textDecoration = headlineDecoration, maxLines = LIST_HEADLINE_LINES, overflow = TextOverflow.Ellipsis,
             )

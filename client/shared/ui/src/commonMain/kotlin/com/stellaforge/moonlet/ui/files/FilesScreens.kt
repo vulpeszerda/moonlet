@@ -240,6 +240,27 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     var loading by mutableStateOf(false)
     var sheet by mutableStateOf<FileTarget?>(null)
     var askAccess by mutableStateOf(false)
+    /** 아래 떠 있는 "모든 기기에서 파일 찾기"(UX-434 4번)와 그 결과. 결과 줄에서 띄운 뷰어. */
+    val search = ScreenSearchState()
+    val found = AllSearch()
+    var reading by mutableStateOf<ReadRequest?>(null)
+
+    private fun dirLink(d: DeviceHits, path: String) =
+        mapOf("t" to d.target.id, "tn" to d.target.name, "p" to path, "s" to d.sep, "r" to (d.root ?: d.sep))
+
+    /** 결과 줄 누르기: 폴더 → 폴더 화면, 파일 → 폴더 화면에서 누른 것과 같게(뷰어/미리보기). 넓은 창이면 오른쪽 칸에. */
+    fun openHit(d: DeviceHits, e: FileEntry) {
+        val t = d.target
+        val req = if (e.isDir) null else readRequest(t.id, t.name, parentOf(e.path, d.sep), d.sep, e)
+        when {
+            e.isDir -> host.open(FILES_DIR, dirLink(d, e.path))
+            req != null -> reading = req
+            else -> host.open(FILES_VIEW, mapOf("t" to t.id, "tn" to t.name, "p" to e.path, "s" to d.sep))
+        }
+    }
+
+    /** 길게 누르기: 들어 있는 폴더 열기. */
+    fun openHitFolder(d: DeviceHits, e: FileEntry) = host.open(FILES_DIR, dirLink(d, parentOf(e.path, d.sep)))
 
     private suspend fun fetchTargets(): List<FileTarget> {
         val files = host.core.files
@@ -304,6 +325,15 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             if (cards == null) load() else recheck()
             while (true) { delay(TARGETS_RECHECK_MS); recheck() }
         }
+        // 2자 이상 + 0.5초 멈춤이면 기기마다 찾는다. 글을 바꾸면 앞 찾기는 취소, 비우거나 닫으면 기기 카드로
+        LaunchedEffect(search.open, search.query, cards != null) {
+            val q = search.query.trim()
+            val list = cards
+            if (!search.open || q.length < SEARCH_MIN_CHARS || list == null) { found.clear(); return@LaunchedEffect }
+            delay(ALL_SEARCH_DELAY_MS)
+            val access = host.core.localAccess
+            runAllSearch(found, q, list, localBlocked = access != null && !access.granted) { t, text -> host.core.files.search(t, text) }
+        }
         val c = MoonletTheme.colors
         val opened = LocalOpenedLink.current
         FilesFrame(host) {
@@ -317,24 +347,33 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                 scrolled = host.listState.firstVisibleItemIndex > 0 || host.listState.firstVisibleItemScrollOffset > 0,
             ) {
                 val list = cards
-                LazyColumn(
-                    Modifier.fillMaxSize().testTag("files-home"),
-                    state = host.listState,
-                    contentPadding = insetPadding(LocalTopBarInset.current, bottom = LocalBottomBarInset.current + Space.LG + FloatingHeight),
-                    verticalArrangement = Arrangement.spacedBy(Space.MD),
-                ) {
-                    // 첫 줄부터 기기 카드. 이어 읽기는 '서재' 첫 화면에만 둔다(집주인 지시 LEADER-1076)
-                    if (list != null) items(list, key = { it.target.id }) { card ->
-                        DeviceCard(card, opened, onPlace = { place ->
-                            // 이 휴대폰을 처음 열 때(허용 전) 한 번 "모든 파일 접근" 안내(UX-304 3절)
-                            val access = host.core.localAccess
-                            if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
-                            else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
-                        }, onBlocked = { sheet = card.target })
+                val barInset = LocalBottomBarInset.current
+                Box(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        Modifier.fillMaxSize().testTag("files-home"),
+                        state = host.listState,
+                        contentPadding = insetPadding(LocalTopBarInset.current, bottom = barInset + Space.LG + FloatingHeight),
+                        verticalArrangement = Arrangement.spacedBy(Space.MD),
+                    ) {
+                        // 찾는 중이면 기기 카드 대신 결과(UX-434 4번)
+                        if (found.active) searchResults(found, thumb = { t, p -> runCatching { host.core.files.thumb(t, p) }.getOrNull() },
+                            onOpen = ::openHit, onOpenFolder = ::openHitFolder)
+                        // 첫 줄부터 기기 카드. 이어 읽기는 '서재' 첫 화면에만 둔다(집주인 지시 LEADER-1076)
+                        else if (list != null) items(list, key = { it.target.id }) { card ->
+                            DeviceCard(card, opened, onPlace = { place ->
+                                // 이 휴대폰을 처음 열 때(허용 전) 한 번 "모든 파일 접근" 안내(UX-304 3절)
+                                val access = host.core.localAccess
+                                if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
+                                else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
+                            }, onBlocked = { sheet = card.target })
+                        }
                     }
+                    // 폴더 화면의 🔍와 같은 자리·같은 부품 — 바닥에 떠 있다(고정 영역은 앱 바 하나 그대로)
+                    ScreenSearch(ALL_SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(bottom = searchBottom(barInset)).testTag("files-search"))
                 }
             }
         }
+        reading?.let { r -> Reader(host, r, onChange = { reading = it }) }
         sheet?.let { t ->
             val close = { sheet = null }
             BottomSheet(close) {

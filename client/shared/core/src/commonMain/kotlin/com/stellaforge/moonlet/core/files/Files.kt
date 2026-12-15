@@ -51,10 +51,20 @@ data class FileEntry(
     val link: FileLink? = null,
     val readable: Boolean = true,
     val writable: Boolean = true,
+    /** 찾기 결과에서만: "name"(이름에 듦) | "content"(글 내용으로만 맞음). */
+    val match: String? = null,
 ) {
     /** 들어갈 수 있는 것(폴더, 폴더를 가리키는 링크). */
     val isDir: Boolean get() = kind == "dir" || (kind == "link" && link?.kind == "dir")
 }
+
+/** `search?q=` — 한 기기에서 찾은 것(50개·10초까지). [truncated] 50개를 넘음 · [timedOut] 시간 안에 다 못 봄. */
+@Serializable
+data class FileSearch(
+    val entries: List<FileEntry> = emptyList(),
+    val truncated: Boolean = false,
+    @SerialName("timed_out") val timedOut: Boolean = false,
+)
 
 @Serializable
 data class FileRoot(val name: String, val path: String)
