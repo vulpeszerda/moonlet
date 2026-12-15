@@ -243,7 +243,10 @@ def test_bundle_tool_only_in_files_pack_and_prompt_has_plan_shape():
     assert set(tool["inputSchema"]["required"]) == {"name", "items", "as", "owner_said"}
     prompt = nova_packs.pack("files").prompt
     for phrase in ("묶음 계획 — 2025 연말정산 (7개)", "폴더로, PDF로, 둘 다?", "PDF에는 못 넣어요(폴더에만)", "작업 PC가 꺼져 있어 못 가져와요",
-                   "이 휴대폰 파일은 아직 못 가져와요", "계획을 보인 답에서는 bundle을 부르지 않는다", "묶었어요 — <place>"):
+                   "이 휴대폰 파일은 아직 못 가져와요", "계획을 보인 답에서는 bundle을 부르지 않는다", "묶었어요 — <place>",
+                   # issue #1084: 계획이 moonlet-ui 카드로 나오고, 'PDF로만'이면 hwp를 계획에서 뺐다
+                   "계획은 위 꼴 그대로 글 줄로 쓴다 — moonlet-ui 카드로 바꾸지 않는다",
+                   "\"PDF로만\"이어도 PDF에 못 넣는 파일은 빼지 말고"):
         assert phrase in prompt, phrase
     # 서재·다른 노바에는 싣지 않는다
     for key in ("library", "cooking"):
