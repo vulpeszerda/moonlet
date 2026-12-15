@@ -19,7 +19,7 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from stock_fixtures import NOW, PHONE, add_phone
 from test_ccengine import _bare_engine
 from test_ccengine import cfg  # noqa: F401  (fixture 재사용)
@@ -35,7 +35,7 @@ from moonlet_server.stock import mandates as mandates_mod
 from moonlet_server.stock.approval import signed_message
 from moonlet_server.stock.mandate_runner import MandateRunner, slot_of
 from moonlet_server.stock.mandates import mandate_message
-from moonlet_server.stock.models import StockApprover, StockMandate, StockMandateOrder, StockOrder
+from moonlet_server.stock.models import StockApprover, StockMandate, StockMandateCurrency, StockMandateOrder, StockOrder
 from moonlet_server.ui.screens import stock_nova
 
 DAY = 86_400_000
@@ -105,7 +105,7 @@ def _row(client, mid):  # noqa: F811
 
 
 def _sign(client, svc, me, phone, m):  # noqa: F811
-    proof = {"key_id": phone.id, "sig": phone.sign(mandate_message(_row(client, m.id), phone.id))}
+    proof = {"key_id": phone.id, "sig": phone.sign(mandate_message(_row(client, m.id), phone.id, m.currency))}
     return svc.mandates.sign_finish(me, m.id, m.digest, proof, Origin(me, "android", PHONE, client.app.state.hub))
 
 
@@ -155,7 +155,9 @@ def test_signed_text_has_every_limit(svc, me):  # noqa: F811
 
 @pytest.mark.parametrize("kw", [{"sides": "buy"}, {"max_quantity": "0"}, {"price_min": None}, {"sides": "both", "price_max": None},
                                 {"price_min": "80000", "price_max": "70000"}, {"day_count": "0"}, {"day_amount": "1.5"}, {"until": "2026-11-24"},
-                                {"until": "2028-01-01"}, {"until": "12월"}, {"said": " "}, {"symbol": "ALFA"}, {"symbol": "NOPE"}])
+                                {"until": "2028-01-01"}, {"until": "12월"}, {"said": " "}, {"symbol": "NOPE"},
+                                # 미국 종목(LEADER-1354): 달러는 소수 둘째 자리까지, 0은 안 됨
+                                {"symbol": "ALFA", "price_min": "185.505"}, {"symbol": "ALFA", "day_amount": "0"}, {"symbol": "ALFA", "price_min": "-1"}])
 def test_bad_drafts_are_refused(svc, me, kw):  # noqa: F811
     with pytest.raises(StockError):
         _draft(svc, me, **kw)
@@ -419,7 +421,7 @@ def test_nova_tool_only_drafts_and_cannot_sign_change_or_widen(client, svc, brok
     # 위임장 쪽 공개 함수에 고치기·넓히기가 없다
     public = {n for n in dir(svc.mandates) if not n.startswith("_")}
     assert public == {"approver", "draft", "sign_begin", "sign_finish", "end", "get", "mine", "sweep", "active", "watching", "claim", "note",
-                      "finish_done", "link", "to_watch", "filled"}
+                      "finish_done", "link", "to_watch", "filled", "currency"}  # currency = 읽기만(LEADER-1354)
     assert broker.sent() == []
 
 
@@ -504,6 +506,56 @@ def test_mandate_screen_on_pc_old_app_and_unenrolled_phone(client, svc, page, ta
     # PC에서도 버리기는 된다
     tap("stock/mandate", "end", platform="desktop", version=V, id=m.id)
     assert svc.mandates.get(me, m.id).end_reason == "discarded"
+
+
+# ---- 미국 종목 위임장(집주인 지시 LEADER-1354 7번, 설계 UX-430 4절) ------------------------------
+
+
+def test_us_mandate_text_signature_and_screen(client, svc, broker, page, me, phone):  # noqa: F811
+    m = _draft(svc, me, symbol="ALFA", sides="both", price_min="185.5", price_max="200", day_amount="2000")
+    assert m.currency == "USD" and m.text.splitlines()[1:] == [
+        f"위임장 {m.id}번 · 알파(ALFA) · 미국 주식(달러)", "방향: 매수·매도", "수량: 매수·매도 합계 최대 10주", "가격: 주당 $185.50 이상 $200.00 이하",
+        "하루 최대: 3건 · $2,000.00", "기간: 2026-11-25 ~ 2027-01-01 07:00 (KST)",  # 만료일 밤 미국 장이 끝난 뒤까지
+        "노바는 이 안에서만 주문해요. 위임장을 고치거나 넓힐 수 없어요."]
+    assert m.digest != mandates_mod.mandate_digest(_row(client, m.id))  # 통화가 digest에 든다(국내 값과 다르다)
+    # 국내 글로 한 서명은 미국 위임장에 맞지 않는다
+    bad = {"key_id": phone.id, "sig": phone.sign(mandate_message(_row(client, m.id), phone.id))}
+    with pytest.raises(StockError):
+        svc.mandates.sign_finish(me, m.id, m.digest, bad, Origin(me, "android", PHONE, client.app.state.hub))
+    text_ = shown(page("stock/mandate", version=V, id=m.id))
+    for x in ("주당 $185.50 이상 $200.00 이하", "3건 · $2,000.00", "미국 장(한국 시각 밤 11:30~새벽 6시, 서머타임이면 한 시간 빨라요)에 30분마다 판단해요."):
+        assert x in text_, x
+    assert "미국 장(" not in shown(page("stock/mandate", version=V, id=_draft(svc, me).id))  # 국내 위임장엔 없다
+    signed = _sign(client, svc, me, phone, m)
+    assert signed.status == "active"
+    assert "오늘 0/3건 · $0.00/$2,000.00" in shown(page("stock/mandate", version=V, id=m.id))
+    # 통화 줄을 지우면(국내로 바꾸면) 서명이 맞지 않아 검사기가 거절한다
+    with client.app.state.db.open() as s:
+        s.execute(delete(StockMandateCurrency).where(StockMandateCurrency.mandate_id == m.id))
+        s.commit()
+    note = _place(client, svc, me, svc.mandates.get(me, m.id), "sell", 1, "190")
+    assert "위임장 서명이 글과 맞지 않아" in note and broker.sent() == []
+
+
+def test_us_mandate_runs_only_in_us_regular_session_with_dollar_prices(client, svc, broker, clock, me, phone):  # noqa: F811
+    from test_stock_orders import session
+    broker.us = {"today": {"date": "2026-11-25", "regularMarket": session("25T23:30:00", "26T06:00:00")}}
+    kr = _signed(client, svc, me, phone)
+    us = _signed(client, svc, me, phone, symbol="ALFA", price_min="185.50", day_amount="2000")
+    r = _runner(client, svc, [{"action": "skip", "reason": "기다림"}, {"action": "order", "side": "sell", "quantity": 1, "price": "190.10", "reason": "밤 강세"}])
+    r.tick()  # 한국 오후 2:31 — 국내 정규장만
+    assert [a["위임장(집주인이 서명한 글)"] for a in r.asked] == [kr.text]
+    clock[0] = NOW + 9 * 3600_000  # 한국 밤 11:31 — 미국 정규장, 국내는 닫힘
+    r.tick()
+    assert [a["위임장(집주인이 서명한 글)"] for a in r.asked] == [kr.text, us.text]
+    assert r.asked[1]["남은 한도"]["오늘 남은 금액(달러)"] == "2000" and r.asked[1]["남은 한도"]["통화"] == "USD"
+    assert [(b["symbol"], b["side"], b["quantity"], b["price"]) for b in _posts(broker)] == [("ALFA", "SELL", "1", "190.1")]
+    assert svc.mandates.get(me, us.id).last_note.startswith("오후 11:31 매도 1주 · $190.10 — 접수됨")
+    # 센트 아래·범위 밖은 보내지 않는다
+    assert _runner(client, svc, []).act(me, svc.mandates.get(me, us.id), {"action": "order", "side": "sell", "quantity": 1, "price": "190.123"}) \
+        == "노바 답의 꼴이 틀려 쉼"
+    assert "가격 범위 밖" in _place(client, svc, me, svc.mandates.get(me, us.id), "sell", 1, "180")
+    assert len(_posts(broker)) == 1
 
 
 def test_ended_mandates_listed_in_order_history(client, svc, broker, page, me, phone):  # noqa: F811

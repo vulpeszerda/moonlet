@@ -1,5 +1,6 @@
 """노바 전략 위임장 화면(집주인 지시 LEADER-1141, 명세 UX-334 2단계 — 화면 자리 UP-344 안 A). 전부 SDUI.
 
+  (미국 종목 위임장 LEADER-1354 7번, UX-430 4절: 금액은 위임장 통화로 — 달러면 "$182.50", 서명 대기 본문에 미국 장 안내 한 줄)
   stock/mandate   위임장 하나(id) — 상태에 따라 같은 화면이 바뀐다: 서명 대기 · 진행 중 · 끝남(만료·철회·다 팖·버림)
   홈 stock        "확인을 기다리는 주문" 줄에 서명 대기 위임장(draft_rows) · 그 아래 "노바 위임" 칸(진행 중이 있을 때만, active_block)
   주문 내역       끝난 위임장 줄(ended_block — "끝난 위임장은 ⋮ › 주문 내역에 남아요")
@@ -29,6 +30,7 @@ from . import stock_text as t
 ROUTE = "stock/mandate"
 SIGN_TITLE = "노바 위임장 서명"
 _TONE = {"draft": ("서명 대기", "done"), "active": ("진행 중", "live"), "ended": ("끝남", "idle")}
+US_HOURS = "미국 장(한국 시각 밤 11:30~새벽 6시, 서머타임이면 한 시간 빨라요)에 30분마다 판단해요."  # 미국 위임장 서명 대기 안내(UX-430 4절)
 
 
 # ---- 글 ----
@@ -58,14 +60,14 @@ def _until(m: Mandate) -> str:
 
 
 def _price(m: Mandate) -> str:
-    lo, hi = m.price_min, m.price_max
+    lo, hi, cur = m.price_min, m.price_max, m.currency
     if lo and hi:
-        return f"주당 {t.money(lo, 'KRW')} 이상 {t.money(hi, 'KRW')} 이하"
-    return f"주당 {t.money(lo, 'KRW')} 이상" if lo else f"주당 {t.money(hi, 'KRW')} 이하"
+        return f"주당 {t.money(lo, cur)} 이상 {t.money(hi, cur)} 이하"
+    return f"주당 {t.money(lo, cur)} 이상" if lo else f"주당 {t.money(hi, cur)} 이하"
 
 
 def _day(m: Mandate) -> str:
-    return f"{m.day_count:,}건 · {t.money(m.day_amount, 'KRW')}"
+    return f"{m.day_count:,}건 · {t.money(m.day_amount, m.currency)}"
 
 
 def _today(m: Mandate) -> str:
@@ -81,8 +83,8 @@ def _order_state(o: MandateOrder) -> str:
     return {"sending": "보내는 중", "unknown": "확인 필요", "rejected": "거절됨", "closed": "확인함"}.get(o.status, "나가지 않음")
 
 
-def _order_row(o: MandateOrder, now: datetime) -> Node:
-    price = t.money(o.avg_price if o.avg_price and o.closed else o.price, "KRW")
+def _order_row(o: MandateOrder, now: datetime, currency: str = "KRW") -> Node:
+    price = t.money(o.avg_price if o.avg_price and o.closed else o.price, currency)
     head = f"{'매도' if o.side == 'sell' else '매수'} {o.quantity:,}주 · {price} · {_order_state(o)}"
     when = t.when(t.at_ms(o.created_ms), now)
     return list_item(head, supporting=f"{when} · {o.reason}" if o.reason else when)
@@ -95,7 +97,7 @@ def _end_line(m: Mandate) -> str:
 
 
 def _avg(m: Mandate) -> str | None:
-    return f"평균 {t.money(m.avg_sell, 'KRW')}" if m.avg_sell is not None else None
+    return f"평균 {t.money(m.avg_sell, m.currency)}" if m.avg_sell is not None else None
 
 
 # ---- 홈·주문 내역의 줄 ----
@@ -138,7 +140,7 @@ def _head(m: Mandate, *lines: str | None) -> Node:
 def _orders(m: Mandate, now: datetime, title: str) -> list[Node | None]:
     if not m.orders:
         return [section(title), s._muted("아직 낸 주문이 없어요.")]
-    return [section(title), card(*[_order_row(o, now) for o in reversed(m.orders)], padding="none", spacing="none")]
+    return [section(title), card(*[_order_row(o, now, m.currency) for o in reversed(m.orders)], padding="none", spacing="none")]
 
 
 def _limits(m: Mandate) -> Node:
@@ -160,6 +162,7 @@ def _draft_body(ctx: UiContext, m: Mandate) -> list[Node | None]:
         _limits(m),
         s._muted("노바는 이 안에서만 주문하고, 위임장을 고치거나 넓히지 못해요.", "body_small"),
         s._muted("체결마다 알림이 오고, 언제든 이 화면에서 철회할 수 있어요.", "body_small"),
+        s._muted(US_HOURS, "body_small") if m.currency == "USD" else None,
         *s._notice_card(note if note and note[0] != state else None, enroll=state != "not_enrolled"),
     ]
     sign_by = f"{_date(m.sign_by_ms)} {t.clock(t.at_ms(m.sign_by_ms))}"
@@ -178,7 +181,7 @@ def _draft_body(ctx: UiContext, m: Mandate) -> list[Node | None]:
 
 def _active_body(ctx: UiContext, m: Mandate) -> list[Node | None]:
     now = s._now(ctx)
-    money = f"{t.number(m.today_amount, 'KRW')}/{t.money(m.day_amount, 'KRW')}"
+    money = f"{t.number(m.today_amount, m.currency)}/{t.money(m.day_amount, m.currency)}"
     signed = f"{_date(m.signed_ms)} 서명" if m.signed_ms else None
     return [
         _head(m, " · ".join(x for x in (_avg(m), _today(m), money) if x), " · ".join(x for x in (_until(m), signed) if x)),

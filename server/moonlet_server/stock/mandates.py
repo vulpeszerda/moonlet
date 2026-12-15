@@ -32,7 +32,7 @@ from .approvers import KeyApprover, verify_signature
 from .calc import dec
 from .checks import KST
 from .errors import StockError
-from .models import StockApprover, StockMandate, StockMandateOrder, StockOrder
+from .models import StockApprover, StockMandate, StockMandateCurrency, StockMandateOrder, StockOrder
 from .toss import as_dict
 
 if TYPE_CHECKING:
@@ -45,12 +45,14 @@ PURPOSE = "mandate"
 SIGN_MS = 24 * 3600_000  # 서명 대기 위임장은 만들고 24시간이 지나면 저절로 버려진다
 MAX_DAYS = 366
 CLOSE = time(15, 30)  # 만료일의 끝 = KRX 정규장 끝
+US_CLOSE = time(7, 0)  # 미국 위임장: 만료일 다음 날 이 시각(KST)까지 — 만료일 밤 미국 정규장(서머타임 05:00, 아니면 06:00 끝)을 덮는다
 SIDES = {"sell": "매도만", "both": "매수·매도"}
 ENDS = {"expired": "기간이 끝남", "revoked": "철회함", "done": "다 팖", "discarded": "버림", "lapsed": "24시간 안에 서명하지 않음"}
 PLATFORM = "mandate"  # 실행기가 confirm()에 넘기는 Origin.platform — 사람 기기 종류(android 등)와 겹치지 않는다
 _SAID_MAX = 500
 _INT = re.compile(r"[1-9][0-9]{0,8}")
 _WON = re.compile(r"[1-9][0-9]{0,11}")
+_DOLLAR = re.compile(r"(0|[1-9][0-9]{0,9})(\.[0-9]{1,2})?")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 # 한도에 드는 주문 상태(토스에 나갔거나 나갔을 수 있다). rejected는 수량엔 안 들고 하루 건수·금액엔 든다
 _SENT = ("sending", "accepted", "unknown", "closed")
@@ -63,44 +65,58 @@ def _won(d: Decimal | int | str) -> str:
     return f"{Decimal(str(d)):,f}원"
 
 
+def _amount(d: Decimal | int | str, currency: str) -> str:
+    """서명할 글의 금액: 원화 "78,000원"(전과 같은 글자) · 달러 "$182.50"."""
+    return _won(d) if currency == "KRW" else f"${Decimal(str(d)):,.2f}"
+
+
 def _kst_day(ms: int) -> date:
     return datetime.fromtimestamp(ms / 1000, KST).date()
 
 
-def mandate_text(m: StockMandate) -> str:
-    """서명할 글(지문 창에 그대로 보인다, 명세 "서명할 글"). 얼린 칸만으로 만든다 — 같은 행이면 늘 같은 글."""
+def mandate_text(m: StockMandate, currency: str = "KRW") -> str:
+    """서명할 글(지문 창에 그대로 보인다, 명세 "서명할 글"). 얼린 칸만으로 만든다 — 같은 행이면 늘 같은 글.
+    국내(KRW) 위임장의 글은 미국 위임장이 생기기 전과 한 글자도 같다 — 이미 서명한 위임장의 서명이 그대로 맞는다."""
     lo, hi = m.price_min, m.price_max
     if lo and hi:
-        price = f"주당 {_won(lo)} 이상 {_won(hi)} 이하"
+        price = f"주당 {_amount(lo, currency)} 이상 {_amount(hi, currency)} 이하"
     elif lo:
-        price = f"주당 {_won(lo)} 이상 (상한 없음)"
+        price = f"주당 {_amount(lo, currency)} 이상 (상한 없음)"
     else:
-        price = f"주당 {_won(hi)} 이하 (하한 없음)"
+        price = f"주당 {_amount(hi, currency)} 이하 (하한 없음)"
     end = datetime.fromtimestamp(m.ends_ms / 1000, KST)
     count = f"합계 최대 {m.max_quantity:,}주" if m.sides == "sell" else f"매수·매도 합계 최대 {m.max_quantity:,}주"
     return "\n".join((
         V,
-        f"위임장 {m.id}번 · {m.name}({m.symbol})",
+        f"위임장 {m.id}번 · {m.name}({m.symbol})" + ("" if currency == "KRW" else " · 미국 주식(달러)"),
         f"방향: {SIDES[m.sides]}",
         f"수량: {count}",
         f"가격: {price}",
-        f"하루 최대: {m.day_count:,}건 · {_won(m.day_amount)}",
+        f"하루 최대: {m.day_count:,}건 · {_amount(m.day_amount, currency)}",
         f"기간: {_kst_day(m.starts_ms).isoformat()} ~ {end.date().isoformat()} {end:%H:%M} (KST)",
         "노바는 이 안에서만 주문해요. 위임장을 고치거나 넓힐 수 없어요.",
     ))
 
 
-def mandate_digest(m: StockMandate) -> str:
-    """얼린 칸 전체(사람 말 포함)의 SHA-256. 저장하지 않고 쓸 때마다 다시 계산한다."""
+def mandate_digest(m: StockMandate, currency: str = "KRW") -> str:
+    """얼린 칸 전체(사람 말 포함)의 SHA-256. 저장하지 않고 쓸 때마다 다시 계산한다.
+    통화는 KRW가 아닐 때만 넣는다 — 국내 위임장의 값은 전과 같고, 통화 줄을 지우거나 바꾸면 미국 위임장의 서명이 맞지 않는다."""
     frozen = {"v": V, "id": m.id, "user": m.user_id, "symbol": m.symbol, "name": m.name, "sides": m.sides, "max": m.max_quantity,
               "min_price": m.price_min, "max_price": m.price_max, "day_count": m.day_count, "day_amount": m.day_amount,
               "starts_ms": m.starts_ms, "ends_ms": m.ends_ms, "said": m.said, "sign_by_ms": m.sign_by_ms}
+    if currency != "KRW":
+        frozen["currency"] = currency
     return hashlib.sha256(json.dumps(frozen, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def mandate_message(m: StockMandate, key_id: int) -> bytes:
+def mandate_message(m: StockMandate, key_id: int, currency: str = "KRW") -> bytes:
     """휴대폰이 서명하는 글(approval.signed_message — 앱 ApprovalRequest.message와 같다)."""
-    return signed_message(PURPOSE, m.user_id, key_id, str(m.id), mandate_digest(m), m.sign_by_ms, mandate_text(m))
+    return signed_message(PURPOSE, m.user_id, key_id, str(m.id), mandate_digest(m, currency), m.sign_by_ms, mandate_text(m, currency))
+
+
+def currency_of(s: Session, mandate_id: int) -> str:
+    """위임장의 통화. 줄이 없으면 KRW(stock_mandate_currencies, LEADER-1354)."""
+    return s.scalar(select(StockMandateCurrency.currency).where(StockMandateCurrency.mandate_id == mandate_id)) or "KRW"
 
 
 @dataclass(frozen=True)
@@ -150,6 +166,7 @@ class Mandate:
     today_count: int
     today_amount: Decimal
     avg_sell: Decimal | None
+    currency: str = "KRW"  # 한도 금액의 통화(미국 종목이면 USD, LEADER-1354)
 
 
 def _used(rows: list[tuple[StockMandateOrder, str]]) -> int:
@@ -240,7 +257,7 @@ class MandateApprover:
         if row is None or not self._keys.genuine(row):
             raise ApprovalError("mandate_key")
         try:
-            verify_signature(row.public_key, m.sig, mandate_message(m, row.id))
+            verify_signature(row.public_key, m.sig, mandate_message(m, row.id, currency_of(s, m.id)))
         except ApprovalError:
             raise ApprovalError("mandate_signature") from None
 
@@ -260,30 +277,33 @@ class Mandates:
         if sides not in SIDES:
             raise StockError("bad_input", errors.MSG_MANDATE_SIDES)
         qty, count = _int(max_quantity, errors.MSG_QUANTITY), _int(day_count, errors.MSG_MANDATE_DAY)
-        amount = _price(day_amount, errors.MSG_MANDATE_DAY)
-        lo, hi = _price(price_min, errors.MSG_PRICE, True), _price(price_max, errors.MSG_PRICE, True)
-        # 매도엔 하한, 매수엔 상한이 있어야 한다 — 없는 쪽은 아무 값에나 팔고 살 수 있다
-        if lo is None and sides in ("sell", "both") or hi is None and sides == "both":
-            raise StockError("bad_price", errors.MSG_MANDATE_PRICE)
-        if lo is not None and hi is not None and Decimal(lo) > Decimal(hi):
-            raise StockError("bad_price", errors.MSG_MANDATE_PRICE)
         if not isinstance(said, str) or not said.strip():
             raise StockError("bad_input", errors.MSG_MANDATE_SAID)
         now = self._now()
         if not isinstance(until, str) or not _DAY.fullmatch(until):
             raise StockError("bad_input", errors.MSG_MANDATE_UNTIL)
         try:
-            end = datetime.combine(date.fromisoformat(until), CLOSE, KST)
+            last_day = date.fromisoformat(until)
         except ValueError:
             raise StockError("bad_input", errors.MSG_MANDATE_UNTIL) from None
-        ends_ms = int(end.timestamp() * 1000)
-        if ends_ms <= now or end.date() > _kst_day(now) + timedelta(days=MAX_DAYS):
-            raise StockError("bad_input", errors.MSG_MANDATE_UNTIL)
         info = next((x for x in self._stock.stocks(user_id, [str(symbol)]) if x.get("symbol") == symbol), None)
         if info is None:
             raise StockError("no_stock", errors.MSG_NO_STOCK)
-        if info.get("currency") != "KRW":
-            raise StockError("currency", errors.MSG_MANDATE_KRW)
+        currency = info.get("currency")
+        if currency not in ("KRW", "USD"):
+            raise StockError("currency", errors.MSG_MANDATE_CURRENCY)
+        amount = _price(day_amount, errors.MSG_MANDATE_DAY, currency=currency)
+        lo, hi = _price(price_min, errors.MSG_PRICE, True, currency), _price(price_max, errors.MSG_PRICE, True, currency)
+        # 매도엔 하한, 매수엔 상한이 있어야 한다 — 없는 쪽은 아무 값에나 팔고 살 수 있다
+        if lo is None and sides in ("sell", "both") or hi is None and sides == "both":
+            raise StockError("bad_price", errors.MSG_MANDATE_PRICE)
+        if lo is not None and hi is not None and Decimal(lo) > Decimal(hi):
+            raise StockError("bad_price", errors.MSG_MANDATE_PRICE)
+        # 끝 = 국내는 만료일 KRX 장 끝(15:30 KST), 미국은 만료일 밤에 열리는 미국 정규장이 끝난 뒤(다음 날 07:00 KST — 서머타임 05:00·아니면 06:00 끝)
+        end = datetime.combine(last_day, CLOSE, KST) if currency == "KRW" else datetime.combine(last_day + timedelta(days=1), US_CLOSE, KST)
+        ends_ms = int(end.timestamp() * 1000)
+        if ends_ms <= now or last_day > _kst_day(now) + timedelta(days=MAX_DAYS):
+            raise StockError("bad_input", errors.MSG_MANDATE_UNTIL)
         self._stock.order_key(user_id)  # 키가 없으면 여기서 막힌다
         row = StockMandate(user_id=user_id, symbol=str(symbol), name=str(info.get("name") or symbol)[:100], sides=sides, max_quantity=qty,
                            price_min=lo, price_max=hi, day_count=count, day_amount=amount, starts_ms=now, ends_ms=ends_ms,
@@ -291,6 +311,9 @@ class Mandates:
         with self._db.open() as s:
             self._sweep(s, user_id)
             s.add(row)
+            s.flush()
+            if currency != "KRW":
+                s.add(StockMandateCurrency(mandate_id=row.id, currency=currency))
             s.commit()
             return self._view(s, row)
 
@@ -311,12 +334,13 @@ class Mandates:
         keys = self._stock.phones.approver
         with self._db.open() as s:
             row = self._own(s, user_id, mandate_id)
-            if not isinstance(digest, str) or digest != mandate_digest(row):
+            currency = currency_of(s, mandate_id)
+            if not isinstance(digest, str) or digest != mandate_digest(row, currency):
                 raise StockError("changed", errors.MSG_ORDER_CHANGED)
             if row.status != "draft" or row.sign_by_ms <= self._now():
                 raise StockError("mandate_not_draft", errors.MSG_MANDATE_NOT_DRAFT)
             key = keys.row(s, user_id, origin.device_id)
-            keys.verify(key, proof, mandate_message(row, key.id))
+            keys.verify(key, proof, mandate_message(row, key.id, currency))
             now = self._now()
             done = s.execute(update(StockMandate).where(StockMandate.id == mandate_id, StockMandate.status == "draft", StockMandate.sign_by_ms > now)
                              .values(status="active", approver_id=key.id, sig=proof["sig"], signed_ms=now)
@@ -383,10 +407,12 @@ class Mandates:
         sells = [o for o in orders if o.side == "sell" and dec(o.filled)]
         sold = sum(int(dec(o.filled) or 0) for o in sells)
         worth = sum((dec(o.avg_price or o.price) * int(dec(o.filled) or 0) for o in sells), Decimal(0))
+        currency = currency_of(s, r.id)
+        avg = (worth / sold).quantize(Decimal(1) if currency == "KRW" else Decimal("0.01")) if sold else None
         return Mandate(r.id, status, reason, r.symbol, r.name, r.sides, r.max_quantity, r.price_min, r.price_max, r.day_count, r.day_amount,
-                       r.starts_ms, r.ends_ms, r.said, r.sign_by_ms, r.created_ms, r.signed_ms, r.ended_ms, r.last_note, mandate_digest(r),
-                       mandate_text(r), orders, _used(rows), sold, sum(int(dec(o.filled) or 0) for o in orders if o.side == "buy"),
-                       count, amount, (worth / sold).quantize(Decimal(1)) if sold else None)
+                       r.starts_ms, r.ends_ms, r.said, r.sign_by_ms, r.created_ms, r.signed_ms, r.ended_ms, r.last_note, mandate_digest(r, currency),
+                       mandate_text(r, currency), orders, _used(rows), sold, sum(int(dec(o.filled) or 0) for o in orders if o.side == "buy"),
+                       count, amount, avg, currency)
 
     # ---- 실행기가 쓰는 것 ----
 
@@ -414,6 +440,10 @@ class Mandates:
         with self._db.open() as s:
             return [(u, i) for i, u in s.execute(select(StockMandate.id, StockMandate.user_id).where(
                 StockMandate.status == "active", StockMandate.ends_ms > self._now())).all()]
+
+    def currency(self, mandate_id: int) -> str:
+        with self._db.open() as s:
+            return currency_of(s, mandate_id)
 
     def watching(self) -> list[tuple[int, int]]:
         """체결을 더 볼 주문이 남은 (사람, 위임장) — 끝난 위임장도(철회 직전에 낸 주문이 채워질 수 있다)."""
@@ -488,9 +518,10 @@ def _int(v: Any, message: str) -> int:
     return int(str(v))
 
 
-def _price(v: Any, message: str, optional: bool = False) -> str | None:
+def _price(v: Any, message: str, optional: bool = False, currency: str = "KRW") -> str | None:
+    """국내는 원 정수, 미국은 달러(소수 둘째 자리까지, 0보다 크게)."""
     if optional and v in (None, ""):
         return None
-    if isinstance(v, bool) or not _WON.fullmatch(str(v)):
+    if isinstance(v, bool) or not (_WON if currency == "KRW" else _DOLLAR).fullmatch(str(v)) or not Decimal(str(v)):
         raise StockError("bad_price", message)
     return str(v)

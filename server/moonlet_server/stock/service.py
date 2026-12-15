@@ -57,6 +57,8 @@ DAY_SECONDS = 86_400  # 섹터 분류·수수료율
 # 장 운영 구간·지금 환율은 한도가 문서에 없고 홈마다 부르면 429가 잦았다(issue #949). 장 구간은 시각이 든 값이라 들어도 판정이 맞는다
 CALENDAR_SECONDS = 300
 FX_SECONDS = 60  # 토스 환율은 1분마다 바뀐다
+HISTORY_SECONDS = 600  # 매매 거래내역 전부(실현손익·환차손익, LEADER-1354) — 홈이 열릴 때마다 처음부터 받지 않게
+HISTORY_PAGES = 40  # 100건씩 — 4,000건 넘는 계좌는 '끝까지 못 받음'으로 센다
 MEMO_CAP = 2000
 DAY_PAGES = 3  # 하루 1분봉을 받는 쪽 수(200개씩)
 DAY_GAP = timedelta(minutes=60)  # 1분봉 사이가 이보다 벌어지면 다른 거래 구간(밤·주말)
@@ -315,8 +317,8 @@ class StockService:
         return cred.ver, cred.account_seq
 
     def send_once(self, user_id: int, ver: int, account_seq: int, body: str, client_order_id: str | None,
-                  orig_order_id: str | None) -> Sent:
-        """주문·취소를 한 번 보낸다. Orders.confirm만 부른다. 토큰까지 막히면 안 나감이고, 401이어도 다시 보내지 않는다."""
+                  orig_order_id: str | None, modify: bool = False) -> Sent:
+        """주문·취소·가격 정정(modify, LEADER-1354)을 한 번 보낸다. Orders.confirm만 부른다. 토큰까지 막히면 안 나감이고, 401이어도 다시 보내지 않는다."""
         try:
             cred = self._credential(user_id)
             if (cred.ver, cred.account_seq) != (ver, account_seq):
@@ -324,7 +326,9 @@ class StockService:
             token = self._token(user_id, cred)
         except StockError as e:
             return Sent("not_sent", e.code, e.status)
-        if orig_order_id is not None:
+        if orig_order_id is not None and modify:
+            sent = self._toss.modify(token, account_seq, body, orig_order_id)
+        elif orig_order_id is not None:
             sent = self._toss.cancel(token, account_seq, body, orig_order_id)
         else:
             sent = self._toss.order(token, account_seq, body, client_order_id)
@@ -648,6 +652,22 @@ class StockService:
         nxt = out.get("nextCursor")
         return {"transactions": as_list(out.get("transactions")), "nextCursor": nxt if isinstance(nxt, str) and _CURSOR.fullmatch(nxt) else None,
                 "hasNext": out.get("hasNext") is True}
+
+    def trade_history(self, user_id: int) -> tuple[list[dict[str, Any]], bool]:
+        """매매·입출고 거래내역 전부(처음부터) — 실현손익·환차손익(pnl.py)의 재료. (행들, 끝까지 받았나).
+        HISTORY_PAGES쪽(100건씩)까지만 받는다. 사람·키마다 HISTORY_SECONDS 동안 든다(홈이 열릴 때마다 처음부터 받지 않게)."""
+        def get() -> tuple[list[dict[str, Any]], bool]:
+            rows: list[dict[str, Any]] = []
+            cursor = None
+            for _ in range(HISTORY_PAGES):
+                page = self.transactions(user_id, cursor, 100, ("BUY", "SELL", "SECURITIES_TRANSFER_IN", "SECURITIES_TRANSFER_OUT"))
+                rows += page["transactions"]
+                if not page["hasNext"] or not page["nextCursor"]:
+                    return rows, True
+                cursor = page["nextCursor"]
+            return rows, False
+
+        return self._kept(("trades", user_id, self._active_ver(user_id)), HISTORY_SECONDS, get, user_id)
 
     def commission_rates(self, user_id: int, cached_only: bool = False) -> dict[str, Decimal]:
         """계좌의 시장별 매매 수수료율 {"KR": 0.00015, "US": …}(소수 비율). 하루 든다. cached_only면 토스를 부르지 않는다(없으면 빈 것)."""

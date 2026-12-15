@@ -103,8 +103,12 @@ def test_stock_pack_names_engine_tools_and_greeting():
                  "검색 요약, 원문 못 읽음", "블록도 검사 통과했어요\" 금지", "다른 해·다른 분기의 글"):
         assert need in nova_packs.STOCK_PROMPT, need
     # 주문 보내기·취소·서명 도구는 없다 — 읽기 열(뉴스·공시 LEADER-1175, 실적·과거 주가 LEADER-1284) + 초안 하나 + 위임장 초안 하나(DV-2436)
-    assert [t.rsplit("__", 1)[1] for t in nova_packs.STOCK_TOOLS] == ["find_stock", "market_status", "quote", "orderbook", "holdings", "orders",
-                                                                      "news", "filings", "earnings", "price_history", "draft_order", "draft_mandate"]
+    # + 올해 실현손익·취소·가격 정정 초안(LEADER-1354)
+    assert [t.rsplit("__", 1)[1] for t in nova_packs.STOCK_TOOLS] == ["find_stock", "market_status", "quote", "orderbook", "holdings", "realized_pnl",
+                                                                      "orders", "news", "filings", "earnings", "price_history", "draft_order",
+                                                                      "draft_cancel", "draft_modify", "draft_mandate"]
+    for need in ("realized_pnl을 부르고 답 첫머리에 '추정'", "draft_cancel 또는 draft_modify", "미국 종목 모두"):
+        assert need in nova_packs.STOCK_PROMPT, need
 
 
 def test_other_packs_keep_their_tools_and_greeting():
@@ -431,11 +435,12 @@ def test_nova_cannot_confirm_without_signature(client, svc, toss, desk, me):  # 
     files["rc_local /stock"] = local.split('@app.post("/stock/{op}")')[1].split("return app")[0]
     for name, text in files.items():
         text = text.replace('"stock/confirm"', "")  # 확인 화면 링크(여는 것만) 글자는 뺀다
-        for word in ("confirm", "send_once", "approve", "approver", "_toss", "desk.discard", "draft_cancel", "stock_key", "Origin(",
+        # 취소·가격 정정 초안(draft_cancel·draft_modify)은 집주인 승인으로 노바 도구가 됐다(LEADER-1354 6번) — 초안만, 확인·발송은 여전히 없다
+        for word in ("confirm", "send_once", "approve", "approver", "_toss", "desk.discard", "stock_key", "Origin(",
                      "sign_begin", "sign_finish", "mandates.end", "claim", "place("):
             assert word not in text, (name, word)
-    assert stock_mcp.OPS == ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "news", "filings", "earnings",
-                             "price_history", "draft_order", "draft_mandate")
+    assert stock_mcp.OPS == ("find_stock", "market_status", "quote", "orderbook", "holdings", "realized_pnl", "orders", "news", "filings", "earnings",
+                             "price_history", "draft_order", "draft_cancel", "draft_modify", "draft_mandate")
     d = _local(client, "draft_order", symbol="000001", side="buy", quantity="2", order_type="LIMIT", price="78100")
     for op in ("confirm", "approve_begin", "approve_send", "send", "cancel"):
         assert _local(client, op, symbol="000001") == {"ok": False, "error": "모르는 주식 도구다"}, op

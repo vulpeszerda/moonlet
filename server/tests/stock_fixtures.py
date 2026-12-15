@@ -124,6 +124,13 @@ class ScreenBroker(FakeBroker):
         self.power = {"KRW": "1240000", "USD": "356.2"}
         self.sellable = "12"
         self.us = {"today": {"date": "2026-11-25", "dayMarket": session("25T09:00:00", "25T16:50:00")}}
+        # 보유 달러 주식(알파 3주·베타 0.3527주)을 산 기록 — 홈 요약 카드 환차손익 줄(LEADER-1354 4번). 환율은 지어낸 값
+        self.trades = [
+            {"transactionType": "BUY", "symbol": "ALFA", "assetClass": "STOCK", "quantity": "3", "currency": "USD", "netAmount": "547.20", "commission": "0.55",
+             "tax": "0", "exchangeRate": "1372.50", "settled": True, "settlementDate": "2026-10-02", "transactionTime": "2026-10-02T06:30:00+09:00"},
+            {"transactionType": "BUY", "symbol": "BETA", "assetClass": "STOCK", "quantity": "0.3527", "currency": "USD", "netAmount": "144.61",
+             "commission": "0.14", "tax": "0", "exchangeRate": "1395.00", "settled": True, "settlementDate": "2026-11-03",
+             "transactionTime": "2026-11-03T06:30:00+09:00"}]
         p = "/api/v1/"
         self.override[p + "holdings"] = lambda r: result(self.held)
         self.override[p + "candles"] = self.candles
@@ -252,6 +259,8 @@ class ScreenBroker(FakeBroker):
             for i, s in enumerate(pool[: int(r.url.params.get("count", 100))])]})
 
     def history(self, r):
+        if r.url.params.get("transactionTypes"):  # 매매·입출고만 처음부터(실현손익·환차손익, LEADER-1354) — 거래내역 화면 줄과 따로 둔다
+            return result({"transactions": self.trades, "nextCursor": None, "hasNext": False})
         rows = [{"transactionType": "BUY", "symbol": "000001", "quantity": "2", "currency": "KRW", "netAmount": "157023", "commission": "23", "tax": "0",
                  "settled": False, "settlementDate": "2026-11-27", "transactionTime": None},
                 {"transactionType": "DIVIDEND", "symbol": "000004", "currency": "KRW", "netAmount": "12690", "commission": "0", "tax": "2310",
@@ -320,7 +329,7 @@ def set_order(app, order_id, **kw):
 
 # 스냅샷 장면: 이름 → (누르기 전에 바꿀 것, route, params). 주문 확인은 status 표의 줄마다 하나
 PHONE_HEADERS = {"X-Moonlet-Client": f"android/117/{PHONE}"}
-CONFIRM_SCENES = ("waiting", "warned", "stopped", "market", "cancel", "expired", "sending", "accepted", "rejected", "notsent", "unknown", "closed", "moved",
+CONFIRM_SCENES = ("waiting", "warned", "stopped", "market", "cancel", "modify", "expired", "sending", "accepted", "rejected", "notsent", "unknown", "closed", "moved",
                   "discarded")
 
 
@@ -345,6 +354,7 @@ def fill_stock(app, user_id):
     ids = {"waiting": buy(made_on="android").id, "stopped": buy(quantity=15, made_on="android").id,
            "market": buy(kind="sell", order_type="MARKET", price=None, made_on="android").id,
            "cancel": desk.draft_cancel(user_id, "TOSS-OPEN", made_on="android").id,
+           "modify": desk.draft_modify(user_id, "TOSS-OPEN", "76500", made_on="nova").id,  # 노바 가격 정정 초안(LEADER-1354 6번, UX-430 3절)
            # PC에서 적은 것(DV-1824)
            "pc": buy(made_on="desktop").id, "nova": buy(quantity=2, price="78100", made_on="nova").id,  # 노바가 적은 초안(LEADER-1141)
            "alfa": buy(kind="sell", symbol="ALFA", quantity=1, order_type="MARKET", price=None, made_on="android").id}
@@ -405,4 +415,6 @@ def add_mandates(app, user_id, stock) -> dict[str, int]:
     with app.state.db.open() as s:
         s.execute(update(StockMandate).where(StockMandate.id == done.id).values(status="ended", end_reason="done", ended_ms=NOW))
         s.commit()
-    return {"m-draft": draft.id, "m-active": active.id, "m-done": done.id}
+    # 미국 종목 위임장 서명 대기(LEADER-1354 7번, UX-430 4절) — 한도가 달러, 미국 장 안내 한 줄
+    us = md.draft(user_id, "ALFA", "sell", "3", "185.5", None, "2", "1000", "2026-12-31", "알파 185달러 넘으면 3주 나눠 팔아줘")
+    return {"m-draft": draft.id, "m-active": active.id, "m-done": done.id, "m-us": us.id}

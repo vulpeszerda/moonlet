@@ -126,6 +126,21 @@ def _kst_date(now: datetime) -> date:
     return now.astimezone(KST).date()
 
 
+def usd_rate(stock: StockService, user_id: int) -> Decimal:
+    """1억원 검사에 쓸 지금 환율(새로 묻는다). 못 받으면 막는다."""
+    out = stock.exchange_rate(user_id, fresh=True)
+    rate = _positive(out.get("rate"))
+    if rate is None or (out.get("baseCurrency"), out.get("quoteCurrency")) != ("USD", "KRW"):
+        raise StockError("no_amount", errors.MSG_NO_AMOUNT)
+    return rate
+
+
+# 가격 정정 초안(orders.draft_modify, LEADER-1354)이 같은 검산을 쓴다
+PRICE = _PRICE
+price_fits = _price_fits
+price_limits = _limits
+
+
 def _power(stock: StockService, user_id: int, currency: str) -> Decimal:
     out = stock.buying_power(user_id, currency)
     power = dec(out.get("cashBuyingPower"))
@@ -171,11 +186,7 @@ def check(stock: StockService, user_id: int, asked: Asked, now_ms: int) -> Check
             raise StockError("no_amount", errors.MSG_NO_AMOUNT)
         krw = upper * asked.quantity
     elif currency == "USD":
-        out = stock.exchange_rate(user_id, fresh=True)
-        rate = _positive(out.get("rate"))
-        if rate is None or (out.get("baseCurrency"), out.get("quoteCurrency")) != ("USD", "KRW"):
-            raise StockError("no_amount", errors.MSG_NO_AMOUNT)
-        krw = amount * rate
+        krw = amount * usd_rate(stock, user_id)
 
     if asked.kind == "buy":
         room = _power(stock, user_id, currency)

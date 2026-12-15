@@ -1,4 +1,4 @@
-"""토스증권 공식 Open API에 보내는 자리 — 토큰 발급, GET 조회, 주문·취소 발송(_order_post 한 곳)뿐이다.
+"""토스증권 공식 Open API에 보내는 자리 — 토큰 발급, GET 조회, 주문·취소·가격 정정 발송(_order_post 한 곳)뿐이다.
 
 `toss-invest`의 toss.py에서 조회만 옮겼다. 바꾼 것: 토큰을 밖(tokens.py)에서 받는다, 실행 환경의 프록시·netrc를 읽지 않는다,
 리다이렉트를 따라가지 않는다, 자동으로 다시 보내지 않는다, 오류는 코드만 담은 StockError로 바꾼다.
@@ -75,6 +75,10 @@ class TossApi:
 
     def cancel(self, token: str, account_seq: int, body: str, order_id: str) -> Sent:
         return self._order_post(f"/api/v1/orders/{order_id}/cancel", token, account_seq, body, None)
+
+    def modify(self, token: str, account_seq: int, body: str, order_id: str) -> Sent:
+        """가격 정정(LEADER-1354 6번 — 집주인이 승인해 AR-56의 매수·매도·취소에 더함). 접수되면 새 주문 번호가 온다."""
+        return self._order_post(f"/api/v1/orders/{order_id}/modify", token, account_seq, body, None)
 
     def _order_post(self, path: str, token: str, account_seq: int, body: str, client_order_id: str | None) -> Sent:
         try:

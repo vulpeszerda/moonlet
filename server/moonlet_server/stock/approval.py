@@ -106,7 +106,7 @@ _CURRENCY = {"KRW": "원화", "USD": "달러"}
 
 def approval_title(order: StockOrder) -> str:
     """지문 창의 제목. 서명에는 들어가지 않는다."""
-    return {"buy": "매수 주문 확인", "sell": "매도 주문 확인"}.get(order.kind, "주문 취소 확인")
+    return {"buy": "매수 주문 확인", "sell": "매도 주문 확인", "modify": "가격 정정 확인"}.get(order.kind, "주문 취소 확인")
 
 
 def approval_text(order: StockOrder) -> str:
@@ -115,6 +115,12 @@ def approval_text(order: StockOrder) -> str:
     방향·수량·가격은 보일 값(view)이 아니라 실제로 보낼 본문에서 꺼낸다. 취소는 본문이 비어 원주문의 얼린 값을 쓴다.
     """
     view = json.loads(order.view)
+    if order.kind == "modify":  # 가격 정정(LEADER-1354): 새 가격은 보낼 본문에서, 방향·수량은 원주문의 얼린 값에서
+        body = json.loads(order.body)
+        currency = view["currency"]
+        count = f"{dec(view['unfilled']) or 0:,f}주"
+        return (f"{view['name']} {_SIDE.get(view['side'], view['side'])} 가격 정정\n"
+                f"{_money(view.get('price'), currency)} → {_money(body.get('price'), currency)} · {count}")
     cancel = order.kind == "cancel"
     what = view if cancel else json.loads(order.body)
     currency, side = view["currency"], _SIDE.get(what["side"], what["side"])

@@ -40,6 +40,7 @@ from anyio import from_thread
 from ...stock import ApprovalError, Order, Origin, StockError
 from ...stock import errors as stock_errors
 from ...stock import checks
+from ...stock import pnl as gains
 from ...stock.approvers import KEY_LOST, Once, app_error
 from ...stock.calc import dec, previous_close, profit_rate
 from ...stock.toss import as_dict
@@ -63,6 +64,9 @@ PERIODS = (("1d", "1일"), ("1mo", "1개월"), ("3mo", "3개월"), ("1y", "1년"
 DAILY_COUNT = {"1mo": 22, "3mo": 66, "1y": 200}
 CHART_POINTS = 60  # figure.MAX_POINTS["line"]
 _MAX_SLICES = 6  # 앱 Figures.MAX_SLICES — 도넛이 이보다 많으면 큰 다섯 + '기타'
+# 요약 카드 환차손익 줄 — 360dp 카드 안쪽(약 296dp)에 body_small 한 줄로 드는 너비(한글 1칸, 숫자·기호·빈칸 반 칸, UX-430 1-2 "약 28자").
+# 명세 예시 "환차손익 ▲ +412,000 · 매입 환율 평균 1,382원"은 33글자·23칸이라 든다. 넘으면 "· 매입 환율 평균 …"을 뺀다
+FX_LINE_MAX = 25
 VIA = "input"  # stock/confirm의 params via — 입력·주문 화면에서 왔다(← 가 그리로 간다)
 
 # 지문 창의 제목과 글. 글은 해시로 서명에 들어간다 — 등록 글은 앱과 함께 쓰는 고정 예시(stock-approval-v1.json)와 같다
@@ -475,9 +479,11 @@ def _unknown_card(orders: list[Order]) -> Node | None:
         return None
     lines = []
     for o in orders:
-        head = f"{o.view.get('name')} {t.side(o.side)}{' 취소' if o.kind == 'cancel' else ''} {_order_count(o)} · {t.clock(t.at_ms(o.sent_ms or o.created_ms))}."
+        tail = {"cancel": " 취소", "modify": " 가격 정정"}.get(o.kind, "")
+        head = f"{o.view.get('name')} {t.side(o.side)}{tail} {_order_count(o)} · {t.clock(t.at_ms(o.sent_ms or o.created_ms))}."
         rest = {"buy": " 풀 때까지 이 종목 매수를 새로 낼 수 없어요(매도는 될 수 있어요).",
-                "sell": " 풀 때까지 이 종목 매도를 새로 낼 수 없어요(매수는 될 수 있어요)."}.get(o.kind, " 풀 때까지 이 주문을 다시 취소할 수 없어요.")
+                "sell": " 풀 때까지 이 종목 매도를 새로 낼 수 없어요(매수는 될 수 있어요).",
+                "modify": " 풀 때까지 이 종목 가격 정정을 새로 낼 수 없어요."}.get(o.kind, " 풀 때까지 이 주문을 다시 취소할 수 없어요.")
         lines.append(head + rest)
     to = navigate(UNKNOWN, id=orders[0].id) if len(orders) == 1 else navigate(ORDERS)
     return _human(f"확인 필요 {len(orders)}건 ›", *lines, click=to)
@@ -485,7 +491,9 @@ def _unknown_card(orders: list[Order]) -> Node | None:
 
 def _waiting_row(o: Order) -> Node:
     amount = None
-    if o.kind != "cancel":
+    if o.kind == "modify":
+        amount = _modify_line(o)
+    elif o.kind != "cancel":
         money = t.money(o.view.get("amount"), str(o.view.get("currency") or ""))
         amount = f"예상 약 {money}" if o.order_type == "MARKET" else money
     second = " · ".join(x for x in (amount, t.made_on(o.view.get("made_on"))) if x)
@@ -565,7 +573,7 @@ def home(ctx: UiContext) -> dict:
     show_usd = isinstance(h, StockError) or bool(_amount(h, "marketValue.amount", "USD")) or usd_room is None or usd_room > 0
     # 순서(UX-335 1절): 확인 필요 · 기다리는 주문 · 노바 위임(UX-334 2단계, 진행 중이 있을 때만) · 요약 · 지수 · 보유 · 비중 · 진행 중 주문 · 기준 시각
     from .stock_mandate import active_block
-    body: list[Node | None] = [unknown, *waiting, *active_block(ctx), _summary_card(h, got["krw"], got["usd"], rate, show_usd),
+    body: list[Node | None] = [unknown, *waiting, *active_block(ctx), _summary_card(h, got["krw"], got["usd"], rate, show_usd, _fx_gain(stock, me, h, items, rate)),
                                _index_card(got["idx"], rate, _fx(got["fx_ago"]), _ok(got["kr"]), _ok(got["us"]))]
     shares = _shares(items, rate)
     if isinstance(h, StockError):
@@ -650,26 +658,49 @@ def _shares(items: list[dict[str, Any]], rate: Decimal | None) -> dict[str, str]
     return {s: _percent_text(v, p) for (s, v), p in zip(order, got)}
 
 
-def _summary_card(h: Any, krw_power: Any, usd_power: Any, rate: Decimal | None, show_usd: bool) -> Node:
-    """요약 카드(UX-335 1-4): 총자산(원화 + 달러×환율) · 오늘 · 총 손익 · 원화·달러 줄. 환율이 없으면 원화만."""
+def krw_total(h: Any, path: str, rate: Decimal | None) -> Decimal:
+    """보유 요약의 원화 + 달러×환율(환율이 없으면 원화만) — 요약 카드 총자산과 노바 holdings의 total_krw가 같은 함수로 센다."""
+    won, dollar = _amount(h, path, "KRW") or Decimal(0), _amount(h, path, "USD") or Decimal(0)
+    return won + dollar * rate if rate is not None and dollar else won
+
+
+def _fx_gain(stock: Any, me: int, h: Any, items: list[dict[str, Any]], rate: Decimal | None) -> gains.FxGain | None:
+    """요약 카드 환차손익 줄의 값(LEADER-1354 4번, UX-430 1-2). 달러 평가액이 있고 환율이 있을 때만 센다(거래내역을 받으니 그때만)."""
+    if isinstance(h, StockError) or rate is None or not _amount(h, "marketValue.amount", "USD"):
+        return None
+    try:
+        return gains.fx_gain(stock, me, items, rate)
+    except StockError:
+        return None
+
+
+def _fx_line(fx: gains.FxGain | None) -> Node | None:
+    """"환차손익 ▲ +412,000 · 매입 환율 평균 1,382원" — 360dp 한 줄(약 28자)을 넘으면 값만. 못 셌으면 줄 없음."""
+    if fx is None or fx.amount is None or fx.avg_rate is None:
+        return None
+    value = t.signed(fx.amount, "KRW")
+    full = f"환차손익 {value} · 매입 환율 평균 {t.money(fx.avg_rate, 'KRW')}"
+    width = sum(1 if "가" <= c <= "힣" else 0.5 for c in full)
+    return text(full if width <= FX_LINE_MAX else f"환차손익 {value}", style="body_small", color=t.tint(fx.amount))
+
+
+def _summary_card(h: Any, krw_power: Any, usd_power: Any, rate: Decimal | None, show_usd: bool, fx: gains.FxGain | None = None) -> Node:
+    """요약 카드(UX-335 1-4): 총자산(원화 + 달러×환율) · 오늘 · 총 손익 · (달러가 있으면) 환차손익 · 원화·달러 줄. 환율이 없으면 원화만."""
     lines: list[Node | None] = []
     if isinstance(h, StockError):
         lines += [_muted("총자산", "label_medium"), text(t.NOT_GOT, style="headline_small", font_weight="bold")]
     else:
         usd = _amount(h, "marketValue.amount", "USD")
         both = bool(usd) and rate is not None
-
-        def total(path: str) -> Decimal:
-            won, dollar = _amount(h, path, "KRW") or Decimal(0), _amount(h, path, "USD") or Decimal(0)
-            return won + dollar * rate if both else won
-
-        value, today, pnl, cost = total("marketValue.amount"), total("dailyProfitLoss.amount"), total("profitLoss.amount"), total("totalPurchaseAmount")
+        value, today, pnl, cost = (krw_total(h, p, rate if both else None)
+                                   for p in ("marketValue.amount", "dailyProfitLoss.amount", "profitLoss.amount", "totalPurchaseAmount"))
         before = value - today
         day_pct = t.percent(today / before, 2) if before and today else ""
         lines += [_muted("총자산 · 원화로 환산" if both else "원화" if usd else "총자산", "label_medium"),
                   text(t.money(value, "KRW"), style="headline_small", font_weight="bold"),
                   text(f"{t.signed(today, 'KRW')} 오늘" + (f" ({day_pct})" if day_pct else ""), style="body_medium", color=t.tint(today)),
-                  text(f"총 손익 {t.with_percent(pnl, pnl / cost if cost else None, 'KRW')}", style="body_small", color=t.tint(pnl))]
+                  text(f"총 손익 {t.with_percent(pnl, pnl / cost if cost else None, 'KRW')}", style="body_small", color=t.tint(pnl)),
+                  _fx_line(fx) if both else None]
     lines.append(divider())
     lines.append(_money_line(h, krw_power, "KRW"))
     if show_usd:
@@ -1165,15 +1196,23 @@ def draft(ctx: UiContext):
 
 
 def _order_count(o: Order) -> str:
-    return t.count(o.view.get("unfilled") if o.kind == "cancel" else o.quantity)
+    return t.count(o.view.get("unfilled") if o.kind in ("cancel", "modify") else o.quantity)
 
 
 def _word(o: Order) -> str:
-    return {"buy": "매수", "sell": "매도"}.get(o.kind, "취소")
+    return {"buy": "매수", "sell": "매도", "modify": "정정"}.get(o.kind, "취소")
+
+
+def _modify_line(o: Order) -> str:
+    """가격 정정 한 줄 "77,000원 → 76,500원 · 2주"(UX-430 3절)."""
+    cur = str(o.view.get("currency") or "")
+    return f"{t.money(o.view.get('price'), cur)} → {t.money(o.price, cur)} · {_order_count(o)}"
 
 
 def _order_title(o: Order, full: bool) -> str:
     name = o.view.get("name") or o.symbol
+    if o.kind == "modify":  # "<종목> <매수/매도> 가격 정정"(UX-430 3절)
+        return f"{name} {t.side(o.side)} 가격 정정"
     if o.kind == "cancel":
         return f"{name} {t.side(o.side)} {_order_count(o)}{' 취소' if full else ''}"
     return f"{name} {_word(o) + ' ' if full else ''}{_order_count(o)}"
@@ -1189,7 +1228,9 @@ def _order_card(o: Order, badge: str, tone: str, full: bool, sent: bool, made: s
     cur = str(o.view.get("currency") or "")
     cells: list[tuple[str, str]] = []
     base = None
-    if o.order_type == "MARKET":
+    if o.kind == "modify":
+        price = _modify_line(o)
+    elif o.order_type == "MARKET":
         price = "시장가 — 체결 가격이 정해지지 않아요"
     else:
         price = f"지정가 {t.money(o.price, cur)}"
@@ -1226,7 +1267,7 @@ def _order_rows(o: Order, now: datetime) -> Node:
 
 def _repeat(ctx: UiContext, o: Order) -> str | None:
     """10분 안에 같은 종목·같은 방향을 보낸 적이 있으면 알린다."""
-    if o.kind == "cancel":
+    if o.kind not in ("buy", "sell"):
         return None
     since = _stock(ctx).now_ms() - AGAIN_MS
     prev = next((x for x in _stock(ctx).orders_desk.recent(ctx.user.id, 100) if x.id != o.id and x.kind == o.kind and x.symbol == o.symbol
@@ -1269,7 +1310,7 @@ def _retry(ctx: UiContext, o: Order) -> Command:
     """다시 입력하러 가는 길. 입력 화면에서 온 것이 아니면(홈의 기다리는 줄) 입력 화면을 연다."""
     if ctx.route == UNKNOWN or ctx.params.get("via") == VIA:
         return back()
-    return navigate(ONE, id=o.orig_order_id or "") if o.kind == "cancel" else navigate(ORDER, symbol=o.symbol, side=o.kind)
+    return navigate(ONE, id=o.orig_order_id or "") if o.kind in ("cancel", "modify") else navigate(ORDER, symbol=o.symbol, side=o.kind)
 
 
 def _made_here(ctx: UiContext, o: Order) -> bool:
@@ -1283,7 +1324,7 @@ def _making(ctx: UiContext, o: Order) -> bool:
 
 def _waiting_body(ctx: UiContext, o: Order, why: str | None, note: tuple[str, str] | None) -> list[Node | None]:
     """확인을 기다리는 주문. 보내는 단추는 Android 휴대폰에만 있다."""
-    state, away, here, cancel_kind = device_state(ctx), _away(ctx), _made_here(ctx, o), o.kind == "cancel"
+    state, away, here, cancel_kind = device_state(ctx), _away(ctx), _made_here(ctx, o), o.kind in ("cancel", "modify")
     until = t.clock(t.at_ms(o.expires_ms))
     top = None
     if state == "not_enrolled":
@@ -1302,7 +1343,7 @@ def _waiting_body(ctx: UiContext, o: Order, why: str | None, note: tuple[str, st
         *_notice_card(note, enroll=top is None)]
     if not away:
         body += [_muted(f"{until}까지 보낼 수 있어요. 지문을 대면 1건만 나가요."),
-                 _muted("취소하면 토스에 새 주문으로 남아요.") if cancel_kind else None,
+                 _muted({"cancel": "취소하면 토스에 새 주문으로 남아요.", "modify": "정정하면 토스에 새 주문 번호로 남아요."}[o.kind]) if cancel_kind else None,
                  None if here else _muted("노바가 적은 초안이에요. 맞지 않으면 버려 주세요." if o.view.get("made_on") == "nova"
                                           else "내가 적은 주문이 아니면 버려 주세요."),
                  _send_button(o, state == "ready" and not (note and note[0] in BLOCKING))]
@@ -1414,7 +1455,7 @@ def discard(ctx: UiContext) -> list[Command]:
     if o.code != "discarded":  # 그 사이 보냈거나 끝났다 — 지금 상태를 보인다
         return [reload()]
     from_input = ctx.params.get("via") == VIA
-    if o.kind != "cancel" and _made_here(ctx, o):
+    if o.kind in ("buy", "sell") and _made_here(ctx, o):
         _FORMS.put((ctx.user.id, o.symbol, o.kind), {"type": o.order_type, "qty": o.quantity, "price": o.price or "", "high_for": None})
         return [back()] if from_input else [back(), navigate(ORDER, symbol=o.symbol, side=o.kind)]
     _forget(ctx, o)
@@ -1431,6 +1472,8 @@ def again(ctx: UiContext) -> list[Command]:
         return [reload()]
     if o.kind == "cancel":
         new = desk.draft_cancel(me, o.orig_order_id, made_on=ctx.device_platform)
+    elif o.kind == "modify":
+        new = desk.draft_modify(me, o.orig_order_id, o.price, made_on=ctx.device_platform, high_value_ok=o.view.get("high") is True)
     else:
         new = desk.draft(me, o.kind, o.symbol, o.quantity, o.order_type, o.price, high_value_ok=o.view.get("high") is True,
                          made_on=ctx.device_platform)
@@ -1532,13 +1575,13 @@ def unknown_screen(ctx: UiContext) -> dict:
     body: list[Node | None] = [_order_card(o, "확인 필요", "human", True, True)]
     found = _grab(c=lambda: stock.orders_desk.candidates(me, o.id))["c"]
     picked = _PICKS.get((me, o.id))
-    cancel_kind = o.kind == "cancel"
+    cancel_kind = o.kind in ("cancel", "modify")
     sure = "이 기록을 '확인함'으로 바꿀까요? 주문이 다시 나가지는 않아요."
     if isinstance(found, StockError):
         body.append(_stop(found.message))
         found = []
     elif cancel_kind:
-        body += [section("취소하려던 주문의 지금 모습"), card(*[list_item(f"{t.side(x.get('side'))} {t.count(x.get('quantity'))} · {_price_short(x)}",
+        body += [section("정정하려던 주문의 지금 모습" if o.kind == "modify" else "취소하려던 주문의 지금 모습"), card(*[list_item(f"{t.side(x.get('side'))} {t.count(x.get('quantity'))} · {_price_short(x)}",
                                                        supporting=f"{t.when(t.at_text(x.get('orderedAt')), now)} · {t.order_state(x)}") for x in found],
                                               padding="none", spacing="none")]
     elif found:
@@ -1552,7 +1595,7 @@ def unknown_screen(ctx: UiContext) -> dict:
         body += [button("고른 주문이 맞아요", call("match", confirm="고른 주문이 이 주문이 맞나요? 주문이 다시 나가지는 않아요.", id=o.id, pick=picked or ""),
                         enabled=None if chosen else False, width="fill"),
                  button("없어요 · 토스 앱에서 확인했어요", call("close", confirm=sure, id=o.id), variant="outlined", width="fill")]
-    what = {"buy": "막아 둔 매수가", "sell": "막아 둔 매도가"}.get(o.kind, "막아 둔 취소가")
+    what = {"buy": "막아 둔 매수가", "sell": "막아 둔 매도가", "modify": "막아 둔 정정이"}.get(o.kind, "막아 둔 취소가")
     body.append(_muted(f"누르면 확인 창이 한 번 더 떠요. 이 기록이 '확인함'이 되고 {what} 풀려요. 여기서 주문이 다시 나가지는 않아요."))
     return screen("확인 필요", *body, bg=BG, max_width=FORM_WIDTH)
 

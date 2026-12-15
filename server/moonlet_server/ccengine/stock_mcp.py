@@ -4,7 +4,8 @@
 부동산 계산기(`calc_mcp.py`)와 같은 꼴의 얇은 중계다: 엔진 `/v1/hook/stock`(stockdesk.py)이 세션 대상을 보고
 Moonlet 서버 로컬 창구(`rc_local.py`의 `/stock/*`)에 묻는다. 조회는 서버가 주식 화면과 같은 함수(stock/service.py)로 한다.
 엔진은 이 도구를 노바 주식 대상(`stock`·`stock:<종목 코드>`)에만 허락한다(profile.stock_allowed).
-주문을 보내는 도구는 없다 — draft_order는 '확인을 기다리는 주문' 초안만 만들고, 나가는 것은 집주인이 앱 확인 화면에서 지문을 댈 때뿐이다.
+주문을 보내는 도구는 없다 — draft_order·draft_cancel·draft_modify(LEADER-1354)는 '확인을 기다리는 주문' 초안만 만들고,
+나가는 것은 집주인이 앱 확인 화면에서 지문을 댈 때뿐이다.
 """
 
 import json
@@ -14,8 +15,8 @@ import sys
 from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_stock"
-OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "orders", "news", "filings", "earnings", "price_history",
-       "draft_order", "draft_mandate")
+OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "realized_pnl", "orders", "news", "filings", "earnings", "price_history",
+       "draft_order", "draft_cancel", "draft_modify", "draft_mandate")
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 
 _SYMBOL = {"type": "string", "description": "종목 코드(국내 6자리 예 005930, 미국 티커 예 AAPL). 모르면 find_stock"}
@@ -29,8 +30,16 @@ _TOOLS = [
      "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL}, "required": ["symbol"]}},
     {"name": "orderbook", "description": "종목 하나의 호가: 매도(asks, 낮은 가격순)·매수(bids, 높은 가격순) 가격과 잔량 각 5단계.",
      "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL}, "required": ["symbol"]}},
-    {"name": "holdings", "description": "내 보유 종목(수량·평균가·평가금·손익)과 살 수 있는 돈(원화·달러). 계좌 번호는 없다.",
+    {"name": "holdings", "description": "내 보유 종목(수량·평균가·평가금·손익)과 살 수 있는 돈(원화·달러). 계좌 번호는 없다. "
+                                       "원화 환산(앱 주식 홈 요약 카드와 같은 값): exchange_rate(오늘 1달러 원화) · 종목마다 market_value_krw · "
+                                       "total_krw(원화 + 달러×환율 = 홈 총자산) · fx_gain_krw(남은 달러 주식의 환차손익 = 달러 매입원가 × (오늘 환율 − "
+                                       "매입 환율 평균 fx_buy_rate_avg), 못 세면 null과 fx_gain_why).",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "realized_pnl", "description": "한 해(결제일 기준)의 실현손익과 해외주식 양도세 추정. 추정이며 신고 기준은 다음 해 5월 국세청 신고 — "
+                                           "토스 양도세 계산과 다를 수 있다. 결과: domestic(국내 — 양도세 대상 아님)·overseas(해외 — 종목별 매도 수량·매도 금액·"
+                                           "취득 금액·실현손익 원화, 합계, deduction_left_krw 남은 기본공제, estimated_tax_krw 추정 세금 22%)·"
+                                           "unknown_cost(거래내역에 산 기록이 없어 합계에서 뺀 종목)·basis(취득가 선입선출 등 계산 근거).",
+     "inputSchema": {"type": "object", "properties": {"year": {"type": "integer", "description": "연도(기본 올해)"}}}},
     {"name": "orders", "description": "내 토스 주문 내역. status OPEN = 진행 중(미체결), CLOSED = 끝난 주문(체결·취소, 주문 1건 1행 · 평균 체결가). "
                                       "+ 확인을 기다리는 초안(waiting).",
      "inputSchema": {"type": "object", "properties": {"status": {"type": "string", "enum": ["OPEN", "CLOSED"]},
@@ -68,18 +77,28 @@ _TOOLS = [
          "order_type": {"type": "string", "enum": ["LIMIT", "MARKET"], "description": "LIMIT 지정가(price 필수) · MARKET 시장가"},
          "price": {"type": "string", "description": "지정가(주당, 원 또는 달러). 시장가면 비운다"},
      }, "required": ["symbol", "side", "quantity", "order_type"]}},
+    {"name": "draft_cancel", "description": "미체결(진행 중) 주문 취소 초안을 만든다(보내지 않는다). order_id는 orders(status OPEN)의 orderId. "
+                                            "집주인 앱 '확인을 기다리는 주문'에 2분 동안 뜨고, 확인 화면에서 지문을 대야 나간다. 결과: id(초안 번호)·요약·만료 시각.",
+     "inputSchema": {"type": "object", "properties": {"order_id": {"type": "string", "description": "토스 주문 번호(orders의 orderId)"}},
+                     "required": ["order_id"]}},
+    {"name": "draft_modify", "description": "미체결 지정가 주문의 가격 정정 초안을 만든다(보내지 않는다). 가격만 바꾼다 — 수량 정정·시장가로 바꾸기는 없다. "
+                                            "안 채워진 수량 그대로 새 가격이 된다. 확인 화면 → 지문으로만 나간다(2분). 결과: id·요약·만료 시각.",
+     "inputSchema": {"type": "object", "properties": {"order_id": {"type": "string", "description": "토스 주문 번호(orders의 orderId)"},
+                                                      "price": {"type": "string", "description": "새 지정가(주당, 원 또는 달러)"}},
+                     "required": ["order_id", "price"]}},
     {"name": "draft_mandate", "description": "전략 위임장 초안을 만든다(서명 대기 — 아직 아무 주문도 나가지 않는다). 집주인이 위임장 화면에서 지문으로 서명해야 "
-                                             "진행 중이 되고, 그 뒤 서버가 장중 30분마다 너를 깨워 이 한도 안에서만 주문한다. 서명된 위임장은 고치거나 넓힐 수 없다 — "
-                                             "바꾸려면 새 초안. 국내 종목만. 24시간 안에 서명하지 않으면 버려진다. 결과: id(위임장 번호 — stock/mandate 링크에 쓴다)·서명할 글.",
+                                             "진행 중이 되고, 그 뒤 서버가 장중(그 종목 시장의 정규장) 30분마다 너를 깨워 이 한도 안에서만 주문한다. 서명된 위임장은 "
+                                             "고치거나 넓힐 수 없다 — 바꾸려면 새 초안. 국내·미국 종목 모두 — 가격·하루 금액은 그 종목 통화(국내 원, 미국 달러). "
+                                             "24시간 안에 서명하지 않으면 버려진다. 결과: id(위임장 번호 — stock/mandate 링크에 쓴다)·서명할 글.",
      "inputSchema": {"type": "object", "properties": {
          "symbol": _SYMBOL,
          "sides": {"type": "string", "enum": ["sell", "both"], "description": "sell 매도만 · both 매수·매도"},
          "max_quantity": {"type": "integer", "minimum": 1, "description": "합계 최대 주 수"},
-         "price_min": {"type": "string", "description": "주당 하한(원, 정수). 매도·매수매도 모두 필수"},
-         "price_max": {"type": "string", "description": "주당 상한(원, 정수). both면 필수, sell이면 선택"},
+         "price_min": {"type": "string", "description": "주당 하한(국내 원 정수, 미국 달러 소수 둘째 자리까지). 매도·매수매도 모두 필수"},
+         "price_max": {"type": "string", "description": "주당 상한(같은 단위). both면 필수, sell이면 선택"},
          "day_count": {"type": "integer", "minimum": 1, "description": "하루 최대 주문 건수"},
-         "day_amount": {"type": "string", "description": "하루 최대 주문 금액(원, 정수)"},
-         "until": {"type": "string", "description": "만료일 YYYY-MM-DD(그날 15:30 KST까지, 1년 안)"},
+         "day_amount": {"type": "string", "description": "하루 최대 주문 금액(국내 원 정수, 미국 달러)"},
+         "until": {"type": "string", "description": "만료일 YYYY-MM-DD(국내는 그날 15:30 KST까지, 미국은 그날 밤 미국 장이 끝나는 다음 날 07:00 KST까지, 1년 안)"},
          "owner_said": {"type": "string", "description": "집주인이 맡긴 말 원문 그대로"},
      }, "required": ["symbol", "sides", "max_quantity", "price_min", "day_count", "day_amount", "until", "owner_said"]}},
 ]

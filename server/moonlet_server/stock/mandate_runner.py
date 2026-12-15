@@ -1,6 +1,7 @@
 """위임장 실행기(집주인 결정 UP-352 안 1) — 장중 30분마다 진행 중 위임장마다 노바를 한 턴 깨운다.
 
-- 장중 = KRX 정규장(checks.session_now가 regularMarket, 휴장일이면 열리지 않는다). 칸은 KST 09:00·09:30 … 15:00(하루 13칸).
+- 장중 = 위임장 종목 시장의 정규장(checks.session_now가 regularMarket, 휴장일이면 열리지 않는다). 국내는 KST 09:00·09:30 … 15:00(하루 13칸),
+  미국(LEADER-1354)은 한국 시각 밤 23:30~06:00(서머타임 22:30~05:00) — 하룻밤 약 13칸.
   한 칸에 위임장마다 한 번(Mandates.claim — 바뀐 행이 1일 때만).
 - 노바 턴은 도구 없는 헤드리스 호출 하나다(news/ai.ClaudeCli — `--tools ""`, 세션 기록 없음). 서버가 위임장·남은 한도·시세·호가를
   글로 넣고, 노바는 JSON 하나로 "주문 제안"(order) 또는 "이번엔 쉼"(skip)만 낸다. 노바는 주문·취소 API에 닿지 않는다.
@@ -39,7 +40,7 @@ PROMPT = """너는 노바다. Moonlet 앱 주식 메뉴의 AI 도우미이고, �
 '집주인이 한 말'이 이 위임장을 만든 원래 뜻이다 — 시점·나눠 팔기(사기)는 그 뜻에 맞게 네가 정한다.
 
 이번 30분에 낼 것은 둘 중 하나뿐이다. JSON 하나만 답한다(다른 말 없이):
-- 주문 제안: {"action": "order", "side": "sell" 또는 "buy", "quantity": 정수(주), "price": "정수 원(지정가)", "reason": "한국어 한 줄"}
+- 주문 제안: {"action": "order", "side": "sell" 또는 "buy", "quantity": 정수(주), "price": "지정가(국내 = 정수 원, 미국 = 달러 소수 둘째 자리까지 — '남은 한도'의 통화)", "reason": "한국어 한 줄"}
 - 이번엔 쉼: {"action": "skip", "reason": "한국어 한 줄"}
 
 지킬 것:
@@ -127,23 +128,26 @@ class MandateRunner:
                 m = desk.get(user_id, mid)
                 out.tells.append((user_id, "노바 위임이 끝났어요", f"{m.name} · 기간이 끝났어요 · {self._result(m)}", mid))
         now = datetime.fromtimestamp(self.stock.now_ms() / 1000, UTC)
-        slots: dict[int, str | None] = {}
+        slots: dict[tuple[int, str], str | None] = {}
         for user_id, mid in desk.watching():
             try:
                 self._watch(user_id, mid, out)
             except StockError as e:
                 log.info("stock mandate %s: 체결을 보지 못함 code=%s", mid, e.code)
         for user_id, mid in desk.active():
-            if user_id not in slots:
-                slots[user_id] = self.slot(user_id, now)
-            if slots[user_id] and desk.claim(user_id, mid, slots[user_id]):
+            key = (user_id, desk.currency(mid))
+            if key not in slots:
+                slots[key] = self.slot(user_id, now, key[1])
+            if slots[key] and desk.claim(user_id, mid, slots[key]):
                 out.users.add(user_id)
                 self.turn(user_id, mid, now)
         return out
 
-    def slot(self, user_id: int, now: datetime) -> str | None:
-        """지금이 KRX 정규장이면 30분 칸 이름, 아니면 None(장 밖·휴장일·장 정보를 못 받음)."""
-        session = checks.session_now(self.stock, user_id, "KRW", now)
+    def slot(self, user_id: int, now: datetime, currency: str = "KRW") -> str | None:
+        """지금이 그 시장의 정규장이면 30분 칸 이름, 아니면 None(장 밖·휴장일·장 정보를 못 받음).
+        국내 = KRX 정규장(09:00~15:30 KST), 미국 = 미국 정규장(market_calendar US — 한국 시각 23:30~06:00, 서머타임 22:30~05:00, LEADER-1354).
+        미국 장은 밤새 30분마다 노바를 깨워 하룻밤 약 13번 돈다."""
+        session = checks.session_now(self.stock, user_id, currency, now)
         return slot_of(now) if isinstance(session, list) and session[0] == "regularMarket" else None
 
     @staticmethod
@@ -162,7 +166,7 @@ class MandateRunner:
             if got > was:
                 m = desk.get(user_id, mid)
                 side = {"BUY": "매수", "SELL": "매도"}.get(str(o.get("side")), "")
-                price = f" · 평균 {avg:,f}원" if avg is not None else ""
+                price = f" · 평균 {_money(avg, m.currency)}" if avg is not None else ""
                 out.tells.append((user_id, "노바 위임 체결", f"{m.name} {side} {format((got - was).normalize(), ',f')}주 체결{price} · {self._result(m)}", mid))
                 out.users.add(user_id)
             elif closed:
@@ -200,10 +204,11 @@ class MandateRunner:
         side, qty, price = a.get("side"), a.get("quantity"), dec(a.get("price"))
         if isinstance(qty, str) and qty.isascii() and qty.isdigit():  # "2"처럼 글자로 온 정수
             qty = int(qty)
+        cents = Decimal(1) if m.currency == "KRW" else Decimal("0.01")  # 국내 원 정수, 미국 달러 소수 둘째 자리
         if side not in ("sell", "buy") or isinstance(qty, bool) or not isinstance(qty, int) or qty < 1 \
-                or price is None or price <= 0 or price != price.to_integral():
+                or price is None or price <= 0 or price != price.quantize(cents):
             return "노바 답의 꼴이 틀려 쉼"
-        return self.place(user_id, m, side, qty, str(int(price)), reason)
+        return self.place(user_id, m, side, qty, str(int(price)) if m.currency == "KRW" else format(price.quantize(cents), "f"), reason)
 
     def cancel_open(self, user_id: int, mid: int, toss_ids: list[str]) -> list[str]:
         """철회한 위임장의 미체결 주문을 취소한다(같은 검사기 — 그 위임장의 주문만). 돌려주는 것: 취소하지 못한 까닭들."""
@@ -229,7 +234,7 @@ class MandateRunner:
         orders, desk = self.stock.orders_desk, self.stock.mandates
         o = orders.draft(user_id, side, m.symbol, qty, "LIMIT", price, made_on="nova")
         desk.link(o.id, m.id, side, qty, price, reason)
-        what = f"{'매도' if side == 'sell' else '매수'} {qty}주 · {Decimal(price):,f}원"
+        what = f"{'매도' if side == 'sell' else '매수'} {qty}주 · {_money(Decimal(price), m.currency)}"
         try:
             with self.stock._db.open() as s:
                 sent = orders.confirm(s, user_id, o.id, o.digest, {"mandate": m.id}, Origin(user_id, PLATFORM, f"{PLATFORM}:{m.id}", self.hub),
@@ -243,8 +248,9 @@ class MandateRunner:
         """노바에게 넣는 글: 위임장(서명한 글) · 사람 말 · 남은 한도 · 지금 · 시세·호가(노바 대화 도구와 같은 함수) · 이 위임장 주문."""
         from ..ui.screens import stock_nova
         left_today = max(0, m.day_count - m.today_count)
+        unit = "원" if m.currency == "KRW" else "달러"
         room = {"남은 합계 수량(주)": max(0, m.max_quantity - m.used), "오늘 남은 건수": left_today,
-                "오늘 남은 금액(원)": str(max(Decimal(0), Decimal(m.day_amount) - m.today_amount)),
+                f"오늘 남은 금액({unit})": str(max(Decimal(0), Decimal(m.day_amount) - m.today_amount)), "통화": m.currency,
                 "방향": SIDES[m.sides], "가격 하한": m.price_min, "가격 상한": m.price_max}
         parts = {"위임장(집주인이 서명한 글)": m.text, "집주인이 한 말": m.said, "남은 한도": room,
                  "지금(KST)": now.astimezone(checks.KST).isoformat(timespec="minutes"),
@@ -257,6 +263,10 @@ class MandateRunner:
         parts["이 위임장으로 낸 주문"] = [{"side": o.side, "quantity": o.quantity, "price": o.price, "status": o.status, "filled": o.filled,
                                      "closed": o.closed, "reason": o.reason} for o in m.orders]
         return json.dumps(parts, ensure_ascii=False, default=str, indent=1)
+
+
+def _money(d: Decimal, currency: str) -> str:
+    return f"{d:,f}원" if currency == "KRW" else f"${d:,.2f}"
 
 
 _STATUS = {"accepted": "접수됨", "rejected": "토스가 거절", "unknown": "확인 필요", "not_sent": "못 보냄", "waiting": "기다림"}

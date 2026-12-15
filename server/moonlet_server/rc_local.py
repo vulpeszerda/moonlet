@@ -130,7 +130,7 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
             return JSONResponse({"error": "no_owner", "detail": "집주인 계정이 없어요"}, status_code=409)
         args = body.model_dump(exclude_none=True)
         data = await asyncio.to_thread(stock_nova.run, public_app.state.stock, owner, op, args)
-        if op == "draft_order" and isinstance(data.get("id"), int):
+        if op in ("draft_order", "draft_cancel", "draft_modify") and isinstance(data.get("id"), int):
             await stock_nova.announce(public_app, owner, data["id"])
         if op == "draft_mandate" and isinstance(data.get("id"), int):
             await stock_nova.tell_home(public_app, owner)
@@ -194,6 +194,9 @@ class StockRequest(BaseModel):
     count: str | None = Field(default=None, max_length=3)
     # 과거 주가(price_history) 달력 일수
     days: str | None = Field(default=None, max_length=4)
+    # 실현손익(realized_pnl) 연도 · 취소·정정 초안(draft_cancel·draft_modify)의 토스 주문 번호(LEADER-1354)
+    year: str | None = Field(default=None, max_length=4)
+    order_id: str | None = Field(default=None, max_length=200)
 
 
 class CalcRequest(BaseModel):

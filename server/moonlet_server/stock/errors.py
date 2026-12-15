@@ -35,6 +35,11 @@ MSG_NO_AMOUNT = "주문 금액을 계산하지 못해 보낼 수 없어요. 잠�
 MSG_PENDING = "같은 종목의 앞선 주문 결과를 먼저 확인해 주세요"
 MSG_NOT_OPEN = "취소할 수 없는 주문이에요"
 MSG_CANCEL_PENDING = "이 주문의 앞선 취소가 아직 끝나지 않았어요"
+# 가격 정정(LEADER-1354 6번 — 가격만)
+MSG_MODIFY_NOT_OPEN = "정정할 수 없는 주문이에요(이미 끝났어요)"
+MSG_MODIFY_LIMIT_ONLY ="지정가 주문만 가격을 정정할 수 있어요"
+MSG_MODIFY_SAME = "지금 주문 가격과 같아요. 다른 가격을 적어 주세요"
+MSG_MODIFY_HIGH = "1억원 이상이 되는 정정은 노바가 만들 수 없어요. 토스 앱에서 정정해 주세요"
 MSG_SENDING = "보내는 중인 주문이 있어요. 잠시 뒤 다시 해 주세요"
 MSG_UNKNOWN_LEFT = "결과를 확인하지 못한 주문이 남아 있어요. 키를 바꾸면 대조할 수 없게 돼요"
 MSG_NOT_UNKNOWN = "확인이 필요한 주문이 아니에요"
@@ -84,11 +89,11 @@ APPROVAL_MESSAGES = {
 MSG_NO_MANDATE = "없는 위임장이에요"
 MSG_MANDATE_NOT_DRAFT = "서명을 기다리는 위임장이 아니에요"
 MSG_MANDATE_SIDES = "방향은 sell(매도만) 또는 both(매수·매도)예요"
-MSG_MANDATE_DAY = "하루 최대 건수·금액을 확인해 주세요(1 이상, 금액은 원)"
-MSG_MANDATE_PRICE = "가격 범위를 확인해 주세요 — 매도엔 하한, 매수·매도엔 하한과 상한이 있어야 해요(원, 하한 ≤ 상한)"
+MSG_MANDATE_DAY = "하루 최대 건수·금액을 확인해 주세요(1 이상, 금액은 그 종목 통화 — 국내 원 정수, 미국 달러)"
+MSG_MANDATE_PRICE = "가격 범위를 확인해 주세요 — 매도엔 하한, 매수·매도엔 하한과 상한이 있어야 해요(국내 원 정수, 미국 달러 소수 둘째 자리까지, 하한 ≤ 상한)"
 MSG_MANDATE_SAID = "집주인이 한 말 원문(owner_said)을 넣어 주세요"
 MSG_MANDATE_UNTIL = "만료일을 확인해 주세요(YYYY-MM-DD, 오늘부터 1년 안)"
-MSG_MANDATE_KRW = "위임장은 국내 종목만 돼요(KRX 정규장에만 실행해요)"
+MSG_MANDATE_CURRENCY = "위임장은 국내(원)·미국(달러) 종목만 돼요"
 
 # 토스가 주문을 거절한 이유(스펙 v1.2.28의 코드). 없는 코드는 MSG_ORDER_REFUSED
 ORDER_MESSAGES = {
