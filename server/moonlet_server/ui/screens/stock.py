@@ -757,7 +757,7 @@ def _find_screen(ctx: UiContext, q: str) -> dict:
         elif not stock.has_listings():
             body.append(_muted("종목 목록을 받는 중이에요. 잠시 뒤 다시 찾아 주세요"))
         else:
-            body.append(empty_state("search", "찾은 종목이 없어요. 영문 이름은 찾을 수 없어요. 한글 이름이나 코드(예: 000001, ALFA)로 찾아 주세요."))
+            body.append(empty_state("search", "찾은 종목이 없어요. 한글·영문 이름이나 코드(예: 000001, ALFA)로 찾아 주세요."))
     if held := _HELD.get((me,)):
         body += [section("가진 종목"), card(*[list_item(name, supporting=f"{symbol} · {_country(country)}", trailing=_chevron(),
                                                   action=navigate(ITEM, symbol=symbol)) for symbol, name, country in held], padding="none", spacing="none")]

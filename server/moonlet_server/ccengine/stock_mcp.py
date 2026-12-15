@@ -20,7 +20,8 @@ TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 
 _SYMBOL = {"type": "string", "description": "종목 코드(국내 6자리 예 005930, 미국 티커 예 AAPL). 모르면 find_stock"}
 _TOOLS = [
-    {"name": "find_stock", "description": "종목 이름·코드 일부로 찾는다(받아 둔 목록에서). 결과: symbol·name·market. 영문 이름은 못 찾는다.",
+    {"name": "find_stock", "description": "종목 이름·코드 일부로 찾는다(받아 둔 목록에서). 한글 이름·미국 종목 영문 회사 이름(예 Apple)·"
+                                         "티커(예 AAPL) 모두 된다. 결과: symbol·name·market.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}},
     {"name": "market_status", "description": "국내·미국 장이 지금 열렸는지, 오늘 장 운영 구간(휴장이면 휴장), 다음 장. 장 상황을 말하기 전에 본다.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -34,18 +35,22 @@ _TOOLS = [
                                       "+ 확인을 기다리는 초안(waiting).",
      "inputSchema": {"type": "object", "properties": {"status": {"type": "string", "enum": ["OPEN", "CLOSED"]},
                                                       "symbol": {"type": "string", "description": "이 종목만(선택)"}}, "required": ["status"]}},
-    {"name": "news", "description": "종목 하나의 최근 7일 뉴스(종목 화면 뉴스 칸과 같은 자료 — 종목 이름으로 찾은 구글 뉴스, 새 것부터). "
-                                    "결과: articles[title·press(매체)·url·published(UTC)]. 비어 있으면 찾은 뉴스가 없는 것이다.",
+    {"name": "news", "description": "종목 하나의 최근 7일 구글 뉴스, 새 것부터. 한글 이름으로 찾고, 미국 종목은 영문 이름·티커로도 찾아 "
+                                    "겹친 기사를 빼고 합친다. 결과: articles[title·press(매체)·url·published(UTC)]. "
+                                    "비면 why가 까닭이다: none = 정말 0건, failed = 검색이 막힘(0건 아님 — 다시 부르거나 웹에서 찾는다).",
      "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL,
                                                       "count": {"type": "integer", "minimum": 1, "maximum": 10, "description": "기사 수(기본 5)"}},
                      "required": ["symbol"]}},
     {"name": "filings", "description": "공시 목록, 새 것부터. 국내 종목 = DART 최근 90일, 미국 종목 = SEC EDGAR 최근 1년의 10-K(연간)·10-Q(분기)·"
-                                       "8-K(수시)·20-F·6-K·40-F. 결과: filings[title(국내)·form(미국)·day·url]. 본문은 url을 WebFetch로 읽는다.",
+                                       "8-K(수시)·20-F·6-K·40-F. 결과: filings[title(국내)·form(미국)·day·url]. 본문은 url을 WebFetch로 읽는다. "
+                                       "국내가 비면 why·note가 까닭이다: no_key = DART 키가 아직 없음(UP-351, 0건 아님), bad_key = 키 오류, "
+                                       "failed = 호출 실패(0건 아님), unknown = DART에 없는 종목(ETF 등), none = 정말 0건.",
      "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL,
                                                       "count": {"type": "integer", "minimum": 1, "maximum": 20, "description": "공시 수(기본 5)"}},
                      "required": ["symbol"]}},
-    {"name": "earnings", "description": "분기 실적(매출·영업이익·순이익). 미국 = SEC XBRL 달력 분기 최근 8개(달러), 국내 = DART 가장 최근 정기보고서 한 줄과 "
-                                        "1년 전 같은 때(원). 결과: currency·quarters[label·revenue·operating·net] (국내는 *_year_ago 칸도). "
+    {"name": "earnings", "description": "분기 실적(매출·영업이익·순이익) 최근 8분기, 새 것부터. 미국 = SEC XBRL 달력 분기(달러), 국내 = DART 정기보고서(원, "
+                                        "4분기 = 사업보고서 1년 − 1~3분기). 결과: currency·quarters[label·revenue·operating·net] (국내는 1년 전 같은 분기 "
+                                        "*_year_ago 칸도). 국내가 비면 why·note가 까닭이다(filings와 같다). "
                                         "가이던스·PER·애널리스트 의견은 여기 없다 — 웹에서 찾는다.",
      "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL}, "required": ["symbol"]}},
     {"name": "price_history", "description": "과거 주가(토스 일봉). days = 오늘부터 거슬러 볼 달력 일수(7~1825, 기본 365). 결과: 요약(처음·끝 종가·"

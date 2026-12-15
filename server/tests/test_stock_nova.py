@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from stock_fixtures import add_listings, add_phone, holding, overview
 from test_ccengine import cfg  # noqa: F401  (fixture 재사용)
@@ -222,13 +223,13 @@ def test_news_and_filings_use_screen_info_functions(client, svc, book, desk, me,
     """뉴스·공시 도구(LEADER-1175)는 종목 화면과 같은 stock/info 함수(news(이름, 개수) · filings(코드))를 부른다. 국내만 공시."""
     from datetime import date, datetime
 
-    from moonlet_server.stock.info import Article, Filing
+    from moonlet_server.stock.info import Article, Filing, Got
     info, asked = client.app.state.stock.info, []
-    monkeypatch.setattr(info, "news", lambda name, count=3: asked.append(("news", name, count)) or [
+    monkeypatch.setattr(info, "news_got", lambda name, count=3, english="", ticker="": asked.append(("news", name, count)) or Got(tuple([
         Article("가나전자, 새 공장 짓는다", "한국경제", "https://news.example/1", datetime(2026, 11, 25, 3, 0)),
-        Article("가나전자 3분기 실적", "연합뉴스", "https://news.example/2", None)][:count])
-    monkeypatch.setattr(info, "filings", lambda symbol, count=3: asked.append(("filings", symbol)) or [
-        Filing("주요사항보고서(유상증자결정)", date(2026, 11, 20), "https://dart.example/1")])
+        Article("가나전자 3분기 실적", "연합뉴스", "https://news.example/2", None)][:count])))
+    monkeypatch.setattr(info, "filings_got", lambda symbol, count=3: asked.append(("filings", symbol)) or Got((
+        Filing("주요사항보고서(유상증자결정)", date(2026, 11, 20), "https://dart.example/1"),)))
     n = _local(client, "news", symbol="000001")
     assert asked == [("news", "가나전자", 5)]
     assert n["name"] == "가나전자" and n["articles"][0] == {"title": "가나전자, 새 공장 짓는다", "press": "한국경제", "url": "https://news.example/1",
@@ -239,13 +240,64 @@ def test_news_and_filings_use_screen_info_functions(client, svc, book, desk, me,
     f = _local(client, "filings", symbol="000001")
     assert f["filings"] == [{"title": "주요사항보고서(유상증자결정)", "day": "2026-11-20", "url": "https://dart.example/1"}] and asked[-1] == ("filings", "000001")
     assert _local(client, "news", symbol="NOPE") == {"ok": False, "error": "없는 종목이다. find_stock으로 코드를 찾아라"}
-    # 비면 '없다'를 글로 돌려준다(노바가 지어내지 않게)
-    monkeypatch.setattr(info, "news", lambda name, count=3: [])
-    monkeypatch.setattr(info, "filings", lambda symbol, count=3: [])
-    assert _local(client, "news", symbol="000001")["note"] == "찾은 뉴스가 없다(최근 7일)"
-    assert _local(client, "filings", symbol="000001")["note"] == "찾은 공시가 없다(최근 90일)"
+    # 비면 까닭을 글로 돌려준다 — 정말 0건과 못 부른 것을 가른다(노바가 지어내지 않게, LEADER-1354 1·3번)
+    monkeypatch.setattr(info, "news_got", lambda name, count=3, english="", ticker="": Got((), "none"))
+    monkeypatch.setattr(info, "filings_got", lambda symbol, count=3: Got((), "none"))
+    assert _local(client, "news", symbol="000001")["note"] == "찾은 뉴스가 없다(최근 7일, 검색은 성공)"
+    assert _local(client, "filings", symbol="000001")["note"] == "찾은 공시가 없다(DART 최근 90일, 호출은 성공)"
+    monkeypatch.setattr(info, "news_got", lambda name, count=3, english="", ticker="": Got((), "failed"))
+    e = _local(client, "news", symbol="000001")
+    assert e["why"] == "failed" and "구글 뉴스 호출이 실패했다" in e["note"] and "0건이라는 뜻이 아니다" in e["note"]
+    for why, word in (("no_key", "UP-351"), ("bad_key", "키 오류"), ("failed", "DART 호출이 실패했다"), ("unknown", "DART 회사 목록에 없는 종목")):
+        monkeypatch.setattr(info, "filings_got", lambda symbol, count=3, why=why: Got((), why))
+        got = _local(client, "filings", symbol="000001")
+        assert got["why"] == why and word in got["note"], got
     for out in (n, f):
         _no_secret(out)
+
+
+def test_news_adds_english_name_and_ticker_for_us_stocks(client, svc, toss, desk, me):  # noqa: F811
+    """해외 종목 뉴스(LEADER-1354 3번): 한글 이름(한국판) + 영문 이름(SEC 회사 이름, 법인 꼬리 뗌)·티커(미국판)로 찾아 겹친 기사를 빼고 합친다."""
+    toss.override["/files/company_tickers.json"] = lambda r: httpx.Response(200, json={"0": {"cik_str": 1111, "ticker": "ALFA", "title": "Alfa Robotics, Inc."}})
+
+    def rss(r):
+        q, lang = r.url.params["q"], r.url.params["hl"]
+        rows = [("Mon, 24 Nov 2026 01:00:00 GMT", "알파 새 공장 - 가나일보", "https://k.example/1"),
+                ("Mon, 24 Nov 2026 00:00:00 GMT", "Alfa Robotics beats estimates - Reuters", "https://e.example/same")] if lang == "ko" else [
+               ("Tue, 25 Nov 2026 01:00:00 GMT", "Alfa Robotics beats estimates - Reuters", "https://e.example/same"),
+               ("Tue, 25 Nov 2026 02:00:00 GMT", "ALFA stock jumps - CNBC", "https://e.example/2")]
+        asked.append((q, lang))
+        body = "".join(f"<item><title>{t}</title><link>{u}</link><pubDate>{d}</pubDate></item>" for d, t, u in rows)
+        return httpx.Response(200, content=f'<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>{body}</channel></rss>'.encode())
+
+    asked = []
+    toss.override["/rss/search"] = rss
+    n = _local(client, "news", symbol="ALFA", count="10")
+    assert sorted(asked) == [('"Alfa Robotics" OR "ALFA stock" when:7d', "en-US"), ('"알파" when:7d', "ko")]
+    assert n["english_name"] == "Alfa Robotics"
+    assert [a["url"] for a in n["articles"]] == ["https://e.example/2", "https://e.example/same", "https://k.example/1"]  # 새 것부터, 같은 기사 하나
+    asked.clear()
+    assert len(_local(client, "news", symbol="000001")["articles"]) == 2 and asked == [('"가나전자" when:7d', "ko")]  # 국내는 한글만
+    # 한쪽 검색이 막혀도 다른 쪽 기사는 나온다, 둘 다 막히면 why = failed
+    client.app.state.stock.info._memo.clear()
+    toss.override["/rss/search"] = lambda r: httpx.Response(429) if r.url.params["hl"] == "ko" else rss(r)
+    assert len(_local(client, "news", symbol="ALFA")["articles"]) == 2
+    client.app.state.stock.info._memo.clear()
+    toss.override["/rss/search"] = lambda r: httpx.Response(429)
+    assert _local(client, "news", symbol="ALFA")["why"] == "failed"
+
+
+def test_find_stock_takes_english_names_and_tickers(client, svc, toss, desk, me):  # noqa: F811
+    """find_stock(LEADER-1354 2번): 영문 회사 이름(SEC 목록)·티커로도 찾는다. 한글 찾기는 그대로."""
+    add_listings(client.app, (("000001", "가나전자"), ("AAPL", "애플"), ("APLE", "애플 호스피탈리티"), ("BRK.B", "버크셔 해서웨이 B")))
+    toss.override["/files/company_tickers.json"] = lambda r: httpx.Response(200, json={
+        "0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."}, "1": {"cik_str": 1418121, "ticker": "APLE", "title": "Apple Hospitality REIT, Inc."},
+        "2": {"cik_str": 1067983, "ticker": "BRK-B", "title": "BERKSHIRE HATHAWAY INC"}, "3": {"cik_str": 9, "ticker": "PINE", "title": "Pineapple Corp"}})
+    assert [x["symbol"] for x in _local(client, "find_stock", text="Apple")["found"]] == ["AAPL", "APLE"]  # 회사 이름 앞이 맞고 짧은 것 먼저
+    assert [x["symbol"] for x in _local(client, "find_stock", text="aapl")["found"]] == ["AAPL"]
+    assert [x["symbol"] for x in _local(client, "find_stock", text="berkshire")["found"]] == ["BRK.B"]  # SEC BRK-B = 토스 BRK.B
+    assert [x["symbol"] for x in _local(client, "find_stock", text="가나")["found"]] == ["000001"]
+    assert "영문 이름은 못 찾는다" not in json.dumps(stock_mcp._TOOLS, ensure_ascii=False)
 
 
 def test_us_filings_come_from_sec_edgar(client, svc, toss, desk, me, monkeypatch):  # noqa: F811
@@ -264,19 +316,62 @@ def test_us_filings_come_from_sec_edgar(client, svc, toss, desk, me, monkeypatch
 
 
 def test_earnings_tool_uses_dart_and_sec_quarters(client, svc, toss, desk, me, monkeypatch):  # noqa: F811
-    """실적 도구(LEADER-1284)는 종목 화면 실적과 같은 자료 — 국내 DART 최근 보고서와 1년 전, 미국 SEC XBRL 분기(새 것부터)."""
+    """실적 도구(LEADER-1284)는 종목 화면 실적과 같은 자료원 — 국내 DART 최근 8분기(LEADER-1354 9번), 미국 SEC XBRL 분기(새 것부터)."""
+    from datetime import UTC, datetime
     info = client.app.state.stock.info
     monkeypatch.setattr(info, "dart_key", lambda: "FAKE-dart")
+    monkeypatch.setattr(info, "_now", lambda: datetime(2026, 12, 15, 1, 0, tzinfo=UTC))
+    # (해, 보고서) → (매출, 영업이익, 순이익) 이번 · 1년 전 같은 때. 2026 사업보고서는 아직 없다(013)
+    reports = {(2026, "11013"): ((100, 10, 8), (90, 9, 7)), (2026, "11012"): ((110, 11, 9), (95, 9, 7)), (2026, "11014"): ((120, 12, 10), (100, 10, 8)),
+               (2025, "11013"): ((90, 9, 7), (80, 8, 6)), (2025, "11012"): ((95, 9, 7), (85, 8, 6)), (2025, "11014"): ((100, 10, 8), (88, 8, 6)),
+               (2025, "11011"): ((400, 40, 30), (350, 33, 25))}
+    calls = []
+
+    def acnt(r):
+        key = (int(r.url.params["bsns_year"]), r.url.params["reprt_code"])
+        calls.append(key)
+        if key not in reports:
+            return httpx.Response(200, json={"status": "013"})
+        now_, ago_ = reports[key]
+        return httpx.Response(200, json={"status": "000", "list": [
+            {"fs_div": "CFS", "sj_div": "IS", "account_nm": n, "thstrm_amount": f"{a:,}", "frmtrm_amount": f"{b:,}"}
+            for n, a, b in zip(("매출액", "영업이익", "당기순이익"), now_, ago_)]})
+
+    toss.override["/api/fnlttSinglAcnt.json"] = acnt
     k = _local(client, "earnings", symbol="000001")
-    assert k["currency"] == "KRW" and k["source"] == "DART"
-    assert k["quarters"] == [{"label": "2026년 3분기", "revenue": "312400000000", "revenue_year_ago": "287100000000",
-                              "operating": "28700000000", "operating_year_ago": "31200000000", "net": "21300000000", "net_year_ago": "19800000000"}]
+    assert k["currency"] == "KRW" and k["source"].startswith("DART") and "why" not in k
+    assert [q["label"] for q in k["quarters"]] == ["2026년 3분기", "2026년 2분기", "2026년 1분기", "2025년 4분기", "2025년 3분기", "2025년 2분기",
+                                                    "2025년 1분기", "2024년 4분기"]
+    assert k["quarters"][0] == {"label": "2026년 3분기", "revenue": "120", "revenue_year_ago": "100", "operating": "12", "operating_year_ago": "10",
+                                "net": "10", "net_year_ago": "8"}
+    # 4분기 = 사업보고서 1년 − 1~3분기: 2025 = 400−90−95−100, 그 1년 전 2024 = 350−80−85−88
+    assert k["quarters"][3] == {"label": "2025년 4분기", "revenue": "115", "revenue_year_ago": "97", "operating": "12", "operating_year_ago": "9",
+                                "net": "8", "net_year_ago": "7"}
+    assert k["quarters"][7]["revenue"] == "97" and k["quarters"][7]["revenue_year_ago"] is None
+    assert len(calls) == 8  # 올해·작년 보고서로 8분기가 차서 재작년은 안 부른다
+    _local(client, "earnings", symbol="000001")
+    assert len(calls) == 8  # 하루 든다
+    assert info.kr_earnings("000001").label == "2026년 3분기"  # 종목 화면 실적 한 줄은 전과 같다
     u = _local(client, "earnings", symbol="ALFA")
     assert u["currency"] == "USD" and [q["label"] for q in u["quarters"]] == ["2026년 3분기", "2025년 3분기"]
     assert u["quarters"][0] == {"label": "2026년 3분기", "revenue": "9420000000", "operating": "2210000000", "net": "1830000000"}
     assert info.us_earnings("ALFA").revenue == (9420000000, 8800000000)  # 종목 화면 한 줄은 전과 같다
+    # 비면 까닭(LEADER-1354 1번): 키 없음 · 키 거절 · 호출 실패 · DART에 없는 종목 · 정말 0건
     monkeypatch.setattr(info, "dart_key", lambda: "")
-    assert _local(client, "earnings", symbol="000001")["note"] == "실적 자료를 못 찾았다 — 웹에서 찾아라"
+    no_key = _local(client, "earnings", symbol="000001")
+    assert no_key["why"] == "no_key" and "UP-351" in no_key["note"] and no_key["quarters"] == []
+    monkeypatch.setattr(info, "dart_key", lambda: "FAKE-dart")
+    for why, answer in (("bad_key", {"status": "010", "message": "등록되지 않은 키"}), ("failed", None), ("none", {"status": "013"})):
+        info._memo.clear()
+        toss.override["/api/fnlttSinglAcnt.json"] = lambda r, answer=answer: httpx.Response(200, json=answer) if answer else httpx.Response(500)
+        got = _local(client, "earnings", symbol="000001")
+        assert got["why"] == why, (why, got)
+    assert "호출은 성공" in got["note"]
+    assert _local(client, "earnings", symbol="000002")["why"] == "none"  # 다라바이오는 DART 목록에 있다
+    assert _local(client, "earnings", symbol="000004")["why"] == "unknown"  # DART 회사 목록에 없다
+    info._memo.clear()
+    toss.override["/api/corpCode.xml"] = lambda r: httpx.Response(200, content=b'<?xml version="1.0"?><result><status>011</status></result>')
+    assert _local(client, "filings", symbol="000001")["why"] == "bad_key"
     for out in (k, u):
         _no_secret(out)
 
