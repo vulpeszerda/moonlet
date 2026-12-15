@@ -18,6 +18,7 @@ import com.stellaforge.moonlet.core.messaging.FileDedupStore
 import com.stellaforge.moonlet.core.messaging.NoticeLedger
 import com.stellaforge.moonlet.android.files.AndroidFileAccess
 import com.stellaforge.moonlet.android.files.AndroidFilesHost
+import com.stellaforge.moonlet.android.files.androidBackup
 import com.stellaforge.moonlet.android.update.InstallResultReceiver
 import com.stellaforge.moonlet.android.update.PackageInstallerUpdater
 import com.stellaforge.moonlet.android.vpn.VpnForegroundService
@@ -57,6 +58,8 @@ class MoonletApplication : Application() {
                 // '파일'·뷰어의 "이 휴대폰"(UX-304): 서버를 거치지 않고 내장 저장소를 읽는다. 처음 열 때 "모든 파일 접근" 안내
                 localFiles = AndroidFilesHost(),
                 localAccess = AndroidFileAccess(this) { currentActivity.get() },
+                // 사진·다운로드 자동 백업(LEADER-1361 8번): 하루 한 번, 충전 중 + 와이파이
+                backup = androidBackup(this),
                 // 주식 주문 본인 확인: 지문 뒤의 Keystore 열쇠로 서명(AR-57)
                 approvals = AndroidApprovalKey({ currentActivity.get() }, googleSignIn?.let { g -> { nonce -> g.requestIdToken(nonce) } }),
                 // 브리핑 기사 웹뷰의 쿠키·저장소(LEADER-1101)
@@ -106,6 +109,8 @@ class MoonletApplication : Application() {
             previous?.uncaughtException(thread, error)
         }
         notifier.ensureChannel()
+        // 자동 백업이 켜져 있으면 하루 한 번 작업이 등록돼 있는지 본다(있으면 그대로)
+        core.backup?.ensureScheduled()
         VpnForegroundService.ensureChannel(this)
         // 시스템 설정의 '항상 켜기 VPN'으로 서비스가 깨워지면 마지막 위치로 다시 붙는다.
         GoBackend.setAlwaysOnCallback { core.scope.launch { vpnTunnel.reconnectLast() } }

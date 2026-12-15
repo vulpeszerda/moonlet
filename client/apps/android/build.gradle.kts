@@ -89,6 +89,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // JVM 단위 시험(자동 백업 작업 조건 등): android.jar 흉내 메서드는 기본값을 돌려준다
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 // Google Services는 패키지가 일치하는 설정만 받는다. 알파 설정이 없으면 푸시 없이 빌드한다.
@@ -111,4 +116,7 @@ dependencies {
     // 해외 경유 VPN: wireguard-go 기반 사용자 공간 WireGuard(GoBackend)
     implementation(libs.wireguard.tunnel)
     implementation(libs.sentry.android)
+    // 휴대폰 자동 백업(LEADER-1361 8번): 하루 한 번, 충전 중 + 와이파이일 때 사진·다운로드를 맥미니로
+    implementation(libs.androidx.work.runtime)
+    testImplementation(kotlin("test-junit"))
 }

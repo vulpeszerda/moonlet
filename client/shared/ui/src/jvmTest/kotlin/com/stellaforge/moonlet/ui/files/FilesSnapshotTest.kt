@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.russhwolf.settings.PropertiesSettings
+import com.stellaforge.moonlet.core.files.BackupProgress
+import com.stellaforge.moonlet.core.files.BackupResult
 import com.stellaforge.moonlet.core.files.DupGroup
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileFavorite
@@ -258,6 +260,11 @@ class FilesSnapshotTest {
             "files-storage-partial" to { Storage(storage(KIND_DUP, partial = true)) },
             "files-storage-empty" to { Storage(storage(KIND_DUP, empty = true)) },
             "files-storage-folder" to { Storage(storage(path = "/Users/stella/Documents/가족")) },
+            // 자동 백업(LEADER-1361 8번, UX-434 #8): 이 휴대폰 기기 시트 — 꺼짐(처음, 마지막 줄 없음) · 켜짐 + 마지막 백업 · 실패(danger) · 도는 중
+            "files-backup-off" to { BackupSheet(false, null, null) },
+            "files-backup-on" to { BackupSheet(true, BackupResult("2026-11-20T18:12:00Z", 24), null) },
+            "files-backup-failed" to { BackupSheet(true, BackupResult("2026-11-20T18:12:00Z", 0, "맥미니에 닿지 않아요"), null) },
+            "files-backup-running" to { BackupSheet(true, BackupResult("2026-11-20T18:12:00Z", 24), BackupProgress(12, 40)) },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -377,6 +384,19 @@ class FilesSnapshotTest {
     private fun Storage(s: StorageState) {
         ScreenScaffold("저장 공간 · ${s.targetName}", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
             StorageList(s, rememberLazyListState(), now)
+        }
+    }
+
+    /** Android 이 휴대폰 기기 시트 + 자동 백업 묶음(이름 바꾸기 없음 — 서버 기기 목록에 없다). */
+    @Composable
+    private fun BackupSheet(on: Boolean, last: BackupResult?, progress: BackupProgress?) {
+        val phone = FileTarget(com.stellaforge.moonlet.core.files.LOCAL_TARGET, "이 휴대폰", "local", "android", online = true, ready = true)
+        Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bgGrouped)) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MoonletTheme.colors.surface)) {
+                com.stellaforge.moonlet.ui.sdui.SheetFrame(phone.name, {}) {
+                    DeviceSheetBody(phone, onRename = null, nowMillis = now, backup = { BackupSection(on, last, progress, {}, {}, nowMillis = now) })
+                }
+            }
         }
     }
 

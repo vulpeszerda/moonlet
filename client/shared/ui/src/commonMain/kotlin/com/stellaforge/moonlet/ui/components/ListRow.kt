@@ -67,6 +67,8 @@ fun ListRow(
     onClick: (() -> Unit)? = null,
     /** 제목을 칠한 글로(찾기에서 맞은 글자 — UX-434 4번). 있으면 [headline] 대신 그린다. */
     headlineStyled: AnnotatedString? = null,
+    /** 아래 줄 글꼴(기본 bodyMedium). 설정 줄의 작은 설명(labelSmall — 자동 백업, UX-434 #8)에 쓴다. */
+    supportingStyle: androidx.compose.ui.text.TextStyle? = null,
 ) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
@@ -100,7 +102,7 @@ fun ListRow(
                 headline.keepWords(), color = if (headlineColor == Color.Unspecified) c.text else headlineColor, style = type.bodyLarge,
                 textDecoration = headlineDecoration, maxLines = LIST_HEADLINE_LINES, overflow = TextOverflow.Ellipsis,
             )
-            supporting?.let { Text(it.keepWords(), color = c.textMuted, style = type.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            supporting?.let { Text(it.keepWords(), color = c.textMuted, style = supportingStyle ?: type.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             excerpt?.let {
                 Text(it, color = c.text, style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }

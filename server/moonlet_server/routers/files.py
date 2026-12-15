@@ -198,6 +198,28 @@ def tidy(user: CurrentUser, request: Request) -> dict:
     return {"tidy": open_brief(request.app.state.db, user.id)}
 
 
+class BackupLogBody(BaseModel):
+    """휴대폰 자동 백업 한 번(LEADER-1361 8번)의 결과 — 파일은 올리기 API로 이미 갔고, 이것은 files_log 한 줄만."""
+    device: str = Field(min_length=1, max_length=200)  # 백업 폴더 이름(~/Moonlet 백업/<device>)
+    trigger: Literal["auto", "now"] = "auto"
+    count: int = Field(ge=0)  # 새로 보낸 파일 수
+    skipped: int = Field(default=0, ge=0)  # 이미 있어 건너뛴 수
+    failed: int = Field(default=0, ge=0)
+    error: str | None = Field(default=None, max_length=300)  # 멈춘 이유 한 줄(끝까지 돌았으면 null)
+    ms: int = Field(default=0, ge=0)
+
+
+@router.post("/backup-log")
+def backup_log(body: BackupLogBody, user: CurrentUser, request: Request) -> dict:
+    """휴대폰 자동 백업이 한 번 돌 때마다 files_log에 op=backup 한 줄(개수 포함). 집주인만."""
+    _owner(user)
+    _transfers(request).record({"op": "backup", "target": SERVER, "host": SERVER_NAME, "device": body.device,
+                                "trigger": body.trigger, "count": body.count, "skipped": body.skipped,
+                                "failed": body.failed or None, "ok": body.error is None and body.failed == 0,
+                                "error": body.error, "ms": body.ms}, user_id=user.id)
+    return {"ok": True}
+
+
 class TargetNameBody(BaseModel):
     name: str = Field(max_length=200)  # 앞뒤 공백을 뗀 뒤 40자까지(아래에서 확인)
 

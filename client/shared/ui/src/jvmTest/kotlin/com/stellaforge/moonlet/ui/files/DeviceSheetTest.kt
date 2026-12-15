@@ -156,6 +156,66 @@ class DeviceSheetTest {
     }
 
     @Test
+    fun androidPhoneHeadOpensBackupSheetOnly() {
+        // 자동 백업(LEADER-1361 8번): Android 이 휴대폰만 머리를 누르면 시트. 데스크톱 이 PC·백업 없는 앱은 지금처럼 안 연다
+        assertTrue(hasBackupSheet(local, backupAvailable = true))
+        assertEquals(false, hasBackupSheet(local.copy(name = "이 PC", os = "windows"), backupAvailable = true))
+        assertEquals(false, hasBackupSheet(local, backupAvailable = false))
+        assertEquals(false, hasBackupSheet(pc.copy(os = "android"), backupAvailable = true))
+        assertTrue(pressHead(local) >= 1, "이 휴대폰 머리를 눌러도 시트가 안 열린다")
+    }
+
+    /** 이 휴대폰 시트(자동 백업 묶음)를 촘촘히 눌러 (스위치가 부른 값들, 지금 백업 부른 수, 이름 바꾸기 부른 수). */
+    private fun pressBackupSheet(running: Boolean): Triple<List<Boolean>, Int, Int> {
+        val toggled = mutableListOf<Boolean>()
+        var now = 0
+        var renamed = 0
+        val scene = ImageComposeScene(360, 320, Density(1f)) {
+            MoonletTheme {
+                Column {
+                    DeviceSheetBody(local, onRename = null, backup = {
+                        BackupSection(false, null, if (running) com.stellaforge.moonlet.core.files.BackupProgress(12, 40) else null,
+                            { toggled += it }, { now++ })
+                    })
+                }
+            }
+        }
+        try {
+            var t = 0L
+            scene.render(0)
+            for (y in 4..316 step 8) for (x in 8..352 step 24) {
+                t += 1_000
+                val at = Offset(x.toFloat(), y.toFloat())
+                scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = t)
+                scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t + 10)
+                scene.render((t + 16) * 1_000_000L)
+                scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = t + 60)
+                scene.render((t + 80) * 1_000_000L)
+            }
+        } finally {
+            scene.close()
+        }
+        return Triple(toggled, now, renamed)
+    }
+
+    @Test
+    fun backupSwitchAndRunNow() {
+        val (toggled, now, renamed) = pressBackupSheet(running = false)
+        assertTrue(toggled.isNotEmpty() && toggled.all { it }, "꺼진 스위치를 눌러도 켜기를 안 부른다: $toggled")
+        assertTrue(now >= 1, "[지금 백업]을 눌러도 안 부른다")
+        assertEquals(0, renamed)
+        // 글: 처음이면 마지막 줄 없음 · 오늘/어제 시각(KST) · 실패 이유 · 도는 중 "백업 중… 12/40"
+        val at = 1_795_200_000_000L  // 11월 21일 03:40 KST
+        assertEquals(null, backupLastLine(null, at))
+        assertEquals("마지막 백업 · 오늘 03:12 · 24개", backupLastLine(com.stellaforge.moonlet.core.files.BackupResult("2026-11-20T18:12:00Z", 24), at))
+        assertEquals("마지막 백업 · 어제 23:05 · 3개", backupLastLine(com.stellaforge.moonlet.core.files.BackupResult("2026-11-20T14:05:00Z", 3), at))
+        assertEquals("마지막 백업 실패 · 맥미니에 닿지 않아요",
+            backupLastLine(com.stellaforge.moonlet.core.files.BackupResult("2026-11-20T18:12:00Z", 0, "맥미니에 닿지 않아요"), at))
+        assertEquals("지금 백업", backupButtonLabel(null))
+        assertEquals("백업 중… 12/40", backupButtonLabel(com.stellaforge.moonlet.core.files.BackupProgress(12, 40)))
+    }
+
+    @Test
     fun blankNameResetsOnlyForDeviceDialog() {
         val reset = okValues("", allowBlank = true)
         assertTrue(reset.isNotEmpty(), "\"확인\"을 못 눌렀다")

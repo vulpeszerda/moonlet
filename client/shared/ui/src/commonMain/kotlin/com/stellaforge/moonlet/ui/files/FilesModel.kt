@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.russhwolf.settings.Settings
+import com.stellaforge.moonlet.core.files.BackupProgress
+import com.stellaforge.moonlet.core.files.BackupResult
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.ui.components.SORT_MTIME
@@ -185,6 +187,28 @@ internal fun deviceInfoLines(t: FileTarget, nowMillis: Long = Clock.System.now()
     if (t.online) null else lastSeenLabel(t.lastSeen, nowMillis)?.let { "마지막 연결: $it" },
     if (t.alias.isNullOrEmpty()) null else "원래 이름: ${t.host ?: "기기 ${t.id.take(8)}"}",
 )
+
+/** 자동 백업 스위치 줄 둘째 줄(UX-434 #8). */
+internal const val BACKUP_HINT = "하루 한 번, 충전 중이고 와이파이일 때 사진·다운로드를 맥미니로"
+internal const val BACKUP_DENIED = "사진 권한이 있어야 백업할 수 있어요"
+
+/** "마지막 백업 · 오늘 03:12 · 24개" / "마지막 백업 실패 · <이유>" / 한 번도 안 돌았으면 null(줄 없음). 시각은 KST. */
+@OptIn(ExperimentalTime::class)
+internal fun backupLastLine(last: BackupResult?, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String? {
+    last ?: return null
+    if (last.error != null) return "마지막 백업 실패 · ${last.error}"
+    val day = MessageTime.day(last.at) ?: return "마지막 백업 · ${last.count}개"
+    val today = MessageTime.day(Instant.fromEpochMilliseconds(nowMillis).toString()) ?: day
+    val clock = MessageTime.monthDayClock(last.at)?.substringAfterLast(' ').orEmpty()
+    return "마지막 백업 · ${MessageTime.dayLabel(day, today)} $clock · ${last.count}개"
+}
+
+/** [지금 백업] 버튼 글: 도는 중이면 "백업 중… 12/40"(세기 전이면 "백업 중…"). */
+internal fun backupButtonLabel(progress: BackupProgress?): String = when {
+    progress == null -> "지금 백업"
+    progress.total == 0 -> "백업 중…"
+    else -> "백업 중… ${progress.done}/${progress.total}"
+}
 
 /** 꺼진 기기 폴더 화면 맨 위 안내(LEADER-1361 2번): "꺼져 있어요 · 12월 14일 23:10에 본 목록". */
 internal fun staleNotice(seenAt: String?): String =

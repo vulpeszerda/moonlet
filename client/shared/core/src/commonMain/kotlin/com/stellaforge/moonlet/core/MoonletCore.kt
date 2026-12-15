@@ -101,6 +101,8 @@ class PlatformServices(
     val localFiles: RemoteFilesHost? = null,
     /** [localFiles]를 읽기 전에 받아야 하는 허용(Android). 필요 없으면 null. */
     val localAccess: com.stellaforge.moonlet.core.files.LocalFileAccess? = null,
+    /** 휴대폰 사진·다운로드 자동 백업(LEADER-1361 8번). Android만 넘긴다. */
+    val backup: com.stellaforge.moonlet.core.files.BackupPlatform? = null,
     /** 지문 뒤의 열쇠로 주식 주문에 서명(AR-57). Android만 넘긴다. */
     val approvals: ApprovalKey? = null,
     /** 로그아웃할 때 앱 안 웹뷰(브리핑 기사, LEADER-1101)의 쿠키·저장소를 지운다. 메인 스레드에서 부른다. */
@@ -197,6 +199,11 @@ class MoonletCore(private val platform: PlatformServices) {
 
     /** 이 기기 파일 허용(Android). null이면 허용이 필요 없다. */
     val localAccess get() = platform.localAccess
+    /** 휴대폰 자동 백업(LEADER-1361 8번) — Android만. 이 휴대폰 기기 시트의 "자동 백업"과 WorkManager 작업이 같이 쓴다. */
+    val backup: com.stellaforge.moonlet.core.files.PhoneBackup? = platform.backup?.let { b ->
+        com.stellaforge.moonlet.core.files.PhoneBackup(b.source,
+            com.stellaforge.moonlet.core.files.ApiBackupServer(files) { api.fileBackupLog(it) }, b.ledger, b.scheduler)
+    }
     /** 파일 올리기·받기(앱 전체 하나 — 파일 화면을 떠나도 이어진다). */
     val fileTransfers = FileTransfers(files, scope)
     val remote: RemoteControlAgent? = if (platform.remoteControl == null && platform.remoteFiles == null) null else

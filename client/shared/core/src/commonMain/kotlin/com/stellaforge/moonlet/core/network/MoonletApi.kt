@@ -359,6 +359,10 @@ class MoonletApi(
     internal suspend fun removeFileRecent(target: String, path: String): FilesHome =
         call(HttpMethod.Delete, "api/files/recent?target=${target.encodeURLParameter()}&path=${path.encodeURLParameter()}")
 
+    /** 휴대폰 자동 백업 한 번의 결과를 files_log에 한 줄(LEADER-1361 8번). */
+    internal suspend fun fileBackupLog(body: com.stellaforge.moonlet.core.files.BackupLogBody): JsonObject =
+        call(HttpMethod.Post, "api/files/backup-log") { setBody(body) }
+
     internal suspend fun fileRoots(target: String): FileRoots = call(HttpMethod.Get, "${filesPath(target)}/list?path=")
 
     internal suspend fun fileList(target: String, path: String): FileList =
