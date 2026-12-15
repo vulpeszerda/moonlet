@@ -136,9 +136,11 @@ def test_context_layers(cfg, tmp_path):  # noqa: F811
     """맥락 층: 공통 → 프로필 → 사용자. 그리핀(모든 백엔드)은 셋 다, 하네스 소속은 공통 + 하네스 프롬프트(사용자 층 없음)."""
     from moonlet_server.ccengine import profile
     e = _bare_engine(cfg)
-    common = profile.COMMON.read_text().strip()
+    common = profile.common(profile.PROFILES["griffin"])  # 그리핀: 답 꾸미기는 스킬 안내 한 줄(LEADER-1364)
+    harness = profile.common(profile.PROFILES["nova"])  # 스킬 없는 소속: 답 꾸미기 규격 전문
     package = (worker.PACKAGE_DIR / "context.md").read_text().strip()
     assert common and "Moonlet" in common and "마크다운" in common
+    assert harness == profile.common(profile.PROFILES["tf_module"]) == f"{profile.COMMON.read_text().strip()}\n\n{profile.ui_spec()}"
     (cfg.worker).mkdir(parents=True, exist_ok=True)
     (cfg.worker / "context.md").write_text("사용자 규칙 하나\n")
     griffin = f"{common}\n\n{package}\n\n사용자 규칙 하나"
@@ -150,7 +152,7 @@ def test_context_layers(cfg, tmp_path):  # noqa: F811
     home.mkdir()
     for scope, tools in (("tf_module", ("Read",)), ("nova", ("Read", *runner.NOVA_TOOLS))):
         h = e._check_harness(_harness(home, tools, prompt="DV 플레이북\n"), scope)
-        assert _ctx_of(e._read_argv({"claude_name": "m", "scope": scope}, h, False)) == f"{common}\n\nDV 플레이북", scope
+        assert _ctx_of(e._read_argv({"claude_name": "m", "scope": scope}, h, False)) == f"{harness}\n\nDV 플레이북", scope
     # 그리핀 안내는 공통 층과 겹치지 않는다(옮긴 문장이 두 번 들어가지 않게)
     assert "마크다운" not in package and "그리핀" in package
 
@@ -160,7 +162,11 @@ def test_owner_common_layer(cfg, tmp_path):  # noqa: F811
     없거나 비면 건너뛰고, 고치면 다음 턴부터 바뀐다(매 턴 새로 읽음)."""
     from moonlet_server.ccengine import profile
     e = _bare_engine(cfg)
-    common = profile.COMMON.read_text().strip()
+    gcommon = profile.common(profile.PROFILES["griffin"])
+    hcommon = profile.common(profile.PROFILES["nova"])
+
+    def common_of(k: str) -> str:  # 그리핀(다섯 백엔드)은 스킬 안내, 하네스 소속은 규격 전문(LEADER-1364)
+        return gcommon if k.startswith("griffin") else hcommon
     package = (worker.PACKAGE_DIR / "context.md").read_text().strip()
     cfg.worker.mkdir(parents=True, exist_ok=True)
     (cfg.worker / "context.md").write_text("사용자 규칙 하나\n")
@@ -183,17 +189,18 @@ def test_owner_common_layer(cfg, tmp_path):  # noqa: F811
         return out
 
     without = contexts()  # 파일 없음 → 층 없음
-    assert without["griffin"] == f"{common}\n\n{package}\n\n사용자 규칙 하나"
-    assert without["tf_module"] == without["nova"] == f"{common}\n\nDV 플레이북"
+    assert without["griffin"] == f"{gcommon}\n\n{package}\n\n사용자 규칙 하나"
+    assert without["tf_module"] == without["nova"] == f"{hcommon}\n\nDV 플레이북"
     owner.write_text("  \n")  # 비어 있음 → 층 없음
     assert contexts() == without
     owner.write_text("존댓말로 답한다.\n")
     with_owner = contexts()
     for k, ctx in with_owner.items():  # 모든 프로필·백엔드: 패키지 공통 층 바로 뒤
-        assert ctx.startswith(f"{common}\n\n존댓말로 답한다.\n\n"), k
-        assert ctx == without[k].replace(f"{common}\n\n", f"{common}\n\n존댓말로 답한다.\n\n", 1), k
+        c = common_of(k)
+        assert ctx.startswith(f"{c}\n\n존댓말로 답한다.\n\n"), k
+        assert ctx == without[k].replace(f"{c}\n\n", f"{c}\n\n존댓말로 답한다.\n\n", 1), k
     owner.write_text("반말로 답한다.\n")  # 고치면 다음 턴부터
-    assert all(c.startswith(f"{common}\n\n반말로 답한다.\n\n") and "존댓말" not in c for c in contexts().values())
+    assert all(c.startswith(f"{common_of(k)}\n\n반말로 답한다.\n\n") and "존댓말" not in c for k, c in contexts().items())
     owner.unlink()
     assert contexts() == without
 

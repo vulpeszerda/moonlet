@@ -38,8 +38,8 @@ def test_guide_command_shapes_pass():
 
 
 def test_guide_figure_examples_pass():
-    """common.md의 차트·그림 예시가 오류 없이 통과한다(LEADER-1092)."""
-    lines = [ln.strip().strip("`") for ln in profile.COMMON.read_text().splitlines() if ln.strip().startswith('`{"template":')]
+    """답 꾸미기 규격(스킬 moonlet-ui)의 차트·그림 예시가 오류 없이 통과한다(LEADER-1092, LEADER-1364)."""
+    lines = [ln.strip().strip("`") for ln in profile.ui_spec().splitlines() if ln.strip().startswith('`{"template":')]
     assert [json.loads(ln)["template"] for ln in lines] == ["chart", "canvas"]
     for ln in lines:
         r = _call(ln)
@@ -48,7 +48,7 @@ def test_guide_figure_examples_pass():
 
 def test_guide_figure_text_colors_match_checker():
     """common.md가 글 색으로 알려 주는 이름 = 검사기가 받는 글 색(LEADER-1092). 채우기 줄과 글 줄이 섞이면 paper 글이 안 보인다."""
-    line = next(ln for ln in profile.COMMON.read_text().splitlines() if ln.strip().startswith("- 그림 글 `color`"))
+    line = next(ln for ln in profile.ui_spec().splitlines() if ln.strip().startswith("- 그림 글 `color`"))
     assert set(re.findall(r"`(\w+)`", line)) - {"color", "fill"} == figure.DRAW_TEXT_COLORS
 
 
