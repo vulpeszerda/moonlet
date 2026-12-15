@@ -40,7 +40,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "43"}
+UI = {"X-Moonlet-UI": "44"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 LONG_MODEL = "nousresearch/hermes-4-llama-3.1-405b-instruct-extended-preview"
