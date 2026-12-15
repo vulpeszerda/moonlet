@@ -49,7 +49,10 @@ import com.stellaforge.moonlet.core.usage.UsageEvent
 import com.stellaforge.moonlet.core.vpn.VpnPeerRequest
 import com.stellaforge.moonlet.core.vpn.VpnProfile
 import com.stellaforge.moonlet.core.files.CopyBody
+import com.stellaforge.moonlet.core.files.FavoriteBody
 import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.FilesHome
+import com.stellaforge.moonlet.core.files.RecentBody
 import com.stellaforge.moonlet.core.files.FileList
 import com.stellaforge.moonlet.core.files.FileSearch
 import com.stellaforge.moonlet.core.files.FileRoots
@@ -340,6 +343,21 @@ class MoonletApi(
     /** 꺼진 PC 깨우기(Wake-on-LAN, LEADER-1361 2번) — 서버가 신호만 보낸다. 켜졌는지는 targets로 본다. */
     internal suspend fun fileWake(target: String): JsonObject =
         call(HttpMethod.Post, "api/files/targets/${target.encodeURLParameter()}/wake")
+
+    /** '파일' 첫 화면 즐겨찾기·최근 연 파일(LEADER-1361 5번). 넣기·빼기도 바뀐 전체를 돌려준다. */
+    internal suspend fun filesHome(): FilesHome = call(HttpMethod.Get, "api/files/home")
+
+    internal suspend fun addFileFavorite(target: String, path: String): FilesHome =
+        call(HttpMethod.Post, "api/files/favorites") { setBody(FavoriteBody(target, path)) }
+
+    internal suspend fun removeFileFavorite(target: String, path: String): FilesHome =
+        call(HttpMethod.Delete, "api/files/favorites?target=${target.encodeURLParameter()}&path=${path.encodeURLParameter()}")
+
+    internal suspend fun addFileRecent(target: String, path: String, name: String): FilesHome =
+        call(HttpMethod.Post, "api/files/recent") { setBody(RecentBody(target, path, name)) }
+
+    internal suspend fun removeFileRecent(target: String, path: String): FilesHome =
+        call(HttpMethod.Delete, "api/files/recent?target=${target.encodeURLParameter()}&path=${path.encodeURLParameter()}")
 
     internal suspend fun fileRoots(target: String): FileRoots = call(HttpMethod.Get, "${filesPath(target)}/list?path=")
 

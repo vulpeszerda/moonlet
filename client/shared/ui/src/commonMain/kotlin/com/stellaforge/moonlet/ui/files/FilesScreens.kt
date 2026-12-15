@@ -78,7 +78,9 @@ import com.stellaforge.moonlet.core.files.Conflict
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
+import com.stellaforge.moonlet.core.files.FileFavorite
 import com.stellaforge.moonlet.core.files.FileText
+import com.stellaforge.moonlet.core.files.FilesHome
 import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.files.SERVER_TARGET
 import com.stellaforge.moonlet.core.files.TidyBrief
@@ -292,6 +294,73 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     var reading by mutableStateOf<ReadRequest?>(null)
     /** 열린 주간 정리안(LEADER-1362 3번) — 있으면 맨 위 한 줄. 첫 받기·다시 보기 때마다 다시 묻는다(노바가 끝내면 사라지게). */
     var tidy by mutableStateOf<TidyBrief?>(null)
+    /** 맨 위 즐겨찾기·최근 연 파일(LEADER-1361 5번). 서버 기기 목록 전체(자기 PC 포함 — 줄의 기기 이름·꺼짐을 알려고). */
+    var home by mutableStateOf<FilesHome?>(null)
+    var serverTargets by mutableStateOf<List<FileTarget>>(emptyList())
+    var recentOpen by mutableStateOf(false)
+    /** 길게 누른 줄(true = 즐겨찾기 줄). */
+    var rowMenu by mutableStateOf<Pair<HomeRow, Boolean>?>(null)
+
+    fun loadHome() {
+        host.scope.launch {
+            try { home = host.core.files.home() } catch (e: ApiException) { /* 첫 화면은 기기 카드만으로도 쓸 수 있다 — 다음에 다시 */ }
+        }
+    }
+
+    /** 줄의 대상(서버 목록에 없으면 null — 지운 기기). */
+    private fun targetOf(id: String) = serverTargets.firstOrNull { it.id == id }
+
+    /**
+     * 꺼진 기기 줄: 그 폴더(최근 줄은 들어 있는 폴더)를 마지막으로 본 목록이 있으면 그 목록(LEADER-1361 2번),
+     * 기억한 목록이 없으면 지금의 꺼짐 안내(기기 시트).
+     */
+    private fun offlineNotice(row: HomeRow, folder: String = row.path) {
+        val t = targetOf(row.target) ?: return host.toast("그 기기를 찾을 수 없어요")
+        host.scope.launch {
+            val seen = try { host.core.files.list(t.id, folder); true } catch (x: ApiException) { false }
+            if (seen) host.open(FILES_DIR, dirOf(t, folder)) else sheet = t
+        }
+    }
+
+    private fun dirOf(t: FileTarget, path: String): Map<String, String> {
+        val sep = sepOf(path)
+        val roots = cards?.firstOrNull { it.target.id == t.id }?.roots
+        return mapOf("t" to t.id, "tn" to t.name, "p" to path, "s" to (roots?.sep ?: sep), "r" to (roots?.roots?.firstOrNull()?.path ?: sep))
+    }
+
+    fun openFavorite(row: HomeRow) {
+        val t = targetOf(row.target)
+        if (t == null || row.offline) return offlineNotice(row)
+        host.open(FILES_DIR, dirOf(t, row.path))
+    }
+
+    /** 최근 줄 누르기: 지금 파일 열기와 같게(뷰어로 여는 파일은 뷰어, 그 밖은 미리보기). 지워졌으면 그 이유를 토스트로. */
+    fun openRecent(row: HomeRow) {
+        val t = targetOf(row.target)
+        if (t == null || row.offline) return offlineNotice(row, parentOf(row.path, sepOf(row.path)))
+        host.scope.launch {
+            val e = try { host.core.files.stat(t.id, row.path) } catch (x: ApiException) { host.toast(x.message); return@launch }
+            val sep = sepOf(row.path)
+            val req = readRequest(t.id, t.name, parentOf(row.path, sep), sep, e)
+            recordRecent(host, t.id, row.path, e.name)
+            if (req != null) reading = req else host.open(FILES_VIEW, mapOf("t" to t.id, "tn" to t.name, "p" to row.path, "s" to sep))
+        }
+    }
+
+    fun openRecentFolder(row: HomeRow) {
+        val t = targetOf(row.target)
+        if (t == null || row.offline) return offlineNotice(row, parentOf(row.path, sepOf(row.path)))
+        host.open(FILES_DIR, dirOf(t, parentOf(row.path, sepOf(row.path))))
+    }
+
+    fun removeRow(row: HomeRow, favorite: Boolean) {
+        host.scope.launch {
+            try {
+                home = if (favorite) host.core.files.removeFavorite(row.target, row.path) else host.core.files.removeRecent(row.target, row.path)
+                host.toast(if (favorite) "즐겨찾기에서 뺐어요" else "목록에서 지웠어요")
+            } catch (x: ApiException) { host.toast(x.message) }
+        }
+    }
 
     private fun dirLink(d: DeviceHits, path: String) =
         mapOf("t" to d.target.id, "tn" to d.target.name, "p" to path, "s" to d.sep, "r" to (d.root ?: d.sep))
@@ -300,6 +369,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     fun openHit(d: DeviceHits, e: FileEntry) {
         val t = d.target
         val req = if (e.isDir) null else readRequest(t.id, t.name, parentOf(e.path, d.sep), d.sep, e)
+        if (!e.isDir) recordRecent(host, t.id, e.path, e.name)
         when {
             e.isDir -> host.open(FILES_DIR, dirLink(d, e.path))
             req != null -> reading = req
@@ -310,7 +380,14 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     /** 길게 누르기: 들어 있는 폴더 열기. */
     fun openHitFolder(d: DeviceHits, e: FileEntry) = host.open(FILES_DIR, dirLink(d, parentOf(e.path, d.sep)))
 
-    private suspend fun fetchTargets(): List<FileTarget> = filesTargets(host)
+    /** 카드 목록은 [filesTargets]와 같게. 즐겨찾기·최근 줄은 서버 기기 전체(자기 PC 포함)에서 찾는다. */
+    private suspend fun fetchTargets(): List<FileTarget> {
+        val files = host.core.files
+        val local = localTarget(files.localOs)
+        val all = files.targets()
+        serverTargets = all
+        return listOfNotNull(local) + all.filter { local == null || it.id != host.core.device.deviceId }
+    }
 
     private suspend fun build(targets: List<FileTarget>) {
         cards = targetCards(host, targets)
@@ -381,6 +458,8 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             if (cards == null) load() else recheck()
             while (true) { delay(TARGETS_RECHECK_MS); recheck() }
         }
+        // 즐겨찾기·최근은 화면에 올 때마다, 그리고 옆 칸(넓은 창 폴더)에서 넣고 빼거나 파일을 열 때마다 다시 읽는다
+        LaunchedEffect(FilesHomeSignal.version) { loadHome() }
         // 2자 이상 + 0.5초 멈춤이면 기기마다 찾는다. 글을 바꾸면 앞 찾기는 취소, 비우거나 닫으면 기기 카드로
         LaunchedEffect(search.open, search.query, cards != null) {
             val q = search.query.trim()
@@ -414,12 +493,22 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                         // 찾는 중이면 기기 카드 대신 결과(UX-434 4번)
                         if (found.active) searchResults(found, thumb = { t, p -> runCatching { host.core.files.thumb(t, p) }.getOrNull() },
                             onOpen = ::openHit, onOpenFolder = ::openHitFolder)
-                        // 맨 위 = 열린 주간 정리안 한 줄(LEADER-1362 3번, UX-435) → 기기 카드. 이어 읽기는 '서재' 첫 화면에만 둔다(LEADER-1076)
                         else if (list != null) {
+                            // 맨 위 = 열린 주간 정리안 한 줄(LEADER-1362 3번, UX-435) → 즐겨찾기 → 최근 연 파일(LEADER-1361 5번, UP-411 = A, 있을 때만) → 기기 카드.
+                            // 찾는 중에는 결과가 이 자리까지 대신한다.
+                            // 책 이어 읽기 카드는 '서재' 첫 화면에만 둔다(집주인 지시 LEADER-1076) — 즐겨찾기·최근은 그 결정과 다른 것(파일 메뉴의 폴더·파일)
                             tidy?.let { t ->
                                 item(key = "tidy") {
                                     TidyRow(t) { FilesNova.open(host::open)(com.stellaforge.moonlet.ui.components.NOVA_NEW_ROUTE, tidyNovaParams(t.id)) }
                                 }
+                            }
+                            val h = home
+                            if (h != null && h.favorites.isNotEmpty()) item(key = "#favorites") {
+                                FavoritesCard(favoriteRows(h.favorites, serverTargets), ::openFavorite) { rowMenu = it to true }
+                            }
+                            if (h != null && h.recent.isNotEmpty()) item(key = "#recent") {
+                                RecentCard(recentRows(h.recent, serverTargets), recentOpen, { recentOpen = true }, ::openRecent, { rowMenu = it to false },
+                                    thumb = { t, p -> runCatching { host.core.files.thumb(t, p) }.getOrNull() })
                             }
                             items(list, key = { it.target.id }) { card ->
                                 DeviceCard(card, opened, onPlace = { place ->
@@ -462,6 +551,14 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             }
         }
         if (askAccess) AccessSheet(onAllow = { askAccess = false; host.core.localAccess?.request() }, onClose = { askAccess = false })
+        rowMenu?.let { (row, favorite) ->
+            val close = { rowMenu = null }
+            BottomSheet(close) {
+                SheetFrame(row.title, close) {
+                    HomeRowSheetBody(favorite, onRemove = { close(); removeRow(row, favorite) }, onOpenFolder = { close(); openRecentFolder(row) })
+                }
+            }
+        }
     }
 }
 
@@ -724,10 +821,33 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         fun open(e: FileEntry) {
             // txt → 텍스트 뷰어 · zip·cbz → 만화 뷰어 · 그림 → 그 폴더 그림 전부를 그 장부터 · 그 밖 → 지금처럼 미리보기(UX-304 4절)
             val req = readRequest(target, targetName, path, sep, e)
+            // 파일 메뉴에서 연 파일만 최근 목록에(LEADER-1361 5번) — 서재(ro)에서 연 책·만화는 넣지 않는다
+            if (!e.isDir && !readingOnly) recordRecent(host, target, e.path, e.name)
             when {
                 e.isDir -> host.push(FILES_DIR, nextDirParams(host.link, e.path))
                 req != null -> reading = req
-                else -> host.push(FILES_VIEW, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep))
+                else -> host.push(FILES_VIEW, mapOf("t" to target, "tn" to targetName, "p" to e.path, "s" to sep) +
+                    if (readingOnly) mapOf(READING_ONLY to "1") else emptyMap())
+            }
+        }
+        fun download(e: FileEntry) {
+            transfers.download(target, targetName, e)
+            recordRecent(host, target, e.path, e.name)
+        }
+        // 폴더 ⋮(보기) 시트의 "즐겨찾기에 넣기/빼기" 한 줄 — 파일 메뉴의 서버 기기 폴더만(이 기기·서재 아님)
+        val canFavorite = !local && !readingOnly
+        var favorites by remember { mutableStateOf<List<FileFavorite>?>(null) }
+        LaunchedEffect(viewSheet) {
+            if (viewSheet && canFavorite) favorites = try { host.core.files.home().favorites } catch (x: ApiException) { null }
+        }
+        val isFavorite = favorites?.any { it.target == target && it.path == path }
+        fun toggleFavorite(on: Boolean) {
+            host.scope.launch {
+                try {
+                    favorites = (if (on) host.core.files.addFavorite(target, path) else host.core.files.removeFavorite(target, path)).favorites
+                    FilesHomeSignal.bump()
+                    host.toast(if (on) "즐겨찾기에 넣었어요" else "즐겨찾기에서 뺐어요")
+                } catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
             }
         }
         fun tap(e: FileEntry, toggle: Boolean = false, range: Boolean = false) {
@@ -764,13 +884,13 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 onAdd = null, copyPath = { copyPaths(listOf(it.path)) }, supporting = { readingSupporting(target, it) })
             else FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = { e -> if (e.path !in selected) selected += e.path; anchor = e.path },
                 onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null },
-                download = if (local) null else { e -> transfers.download(target, targetName, e) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
+                download = if (local) null else { e -> download(e) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
                 onPath = { p -> host.push(FILES_DIR, nextDirParams(host.link, p)) },
                 onAdd = { addSheet = true }, copyPath = { copyPaths(listOf(it.path)) }, send = { sending = listOf(it) })
         }
         FilesFrame(host) {
             if (selected.isNotEmpty()) SelectionScaffold(selected.size, onClear = { selected.clear() }, actions = {
-                if (!local) IconButton(onClick = { chosen.filter { !it.isDir }.forEach { transfers.download(target, targetName, it) }; selected.clear() },
+                if (!local) IconButton(onClick = { chosen.filter { !it.isDir }.forEach { download(it) }; selected.clear() },
                     modifier = Modifier.testTag("sel-download")) { Icon(MoonletIcons.ArrowDown, contentDescription = "받기") }
                 Box {
                     IconButton(onClick = { selMenu = true }, modifier = Modifier.testTag("sel-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
@@ -807,7 +927,8 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 content = body,
             )
         }
-        if (viewSheet) ViewSheet(prefs) { viewSheet = false }
+        if (viewSheet) ViewSheet(prefs, favorite = if (canFavorite) isFavorite else null,
+            onFavorite = { on -> viewSheet = false; toggleFavorite(on) }) { viewSheet = false }
         if (addSheet) {
             val close = { addSheet = false }
             BottomSheet(close) {
@@ -1078,24 +1199,39 @@ private fun TruncatedNote(total: Int) =
 private val SEARCH_SPEC = JsonObject(mapOf("placeholder" to JsonPrimitive("이 폴더에서 이름 거르기")))
 
 @Composable
-private fun ViewSheet(prefs: FileViewPrefs, close: () -> Unit) {
-    val c = MoonletTheme.colors
+private fun ViewSheet(prefs: FileViewPrefs, favorite: Boolean? = null, onFavorite: (Boolean) -> Unit = {}, close: () -> Unit) {
     BottomSheet(close) {
-        SheetFrame("보기", close) {
-            Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-                Segmented(listOf("list" to "목록", "grid" to "격자"), if (prefs.grid) "grid" else "list", onSelect = { prefs.grid(it == "grid") },
-                    modifier = Modifier.fillMaxWidth().testTag("view-mode"))
-                Text("정렬", color = c.textMuted, style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
-                    listOf(SORT_NAME to "이름", SORT_SIZE to "크기", SORT_MTIME to "수정일").forEach { (k, label) ->
-                        val on = prefs.sort == k
-                        MoonletChip(on, { prefs.sortBy(k) }, if (on) "$label ${if (prefs.desc) "▼" else "▲"}" else label, Modifier.testTag("sort-$k"))
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("숨김 파일 보이기", color = c.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    MoonletSwitch(prefs.hidden, { prefs.hidden(it) }, Modifier.testTag("show-hidden"))
-                }
+        SheetFrame("보기", close) { ViewSheetBody(prefs, favorite, onFavorite) }
+    }
+}
+
+/**
+ * 보기 시트 본문: 목록/격자 · 정렬 · 숨김 파일 · (파일 메뉴 폴더면) "즐겨찾기에 넣기"/"즐겨찾기에서 빼기" 한 줄(LEADER-1361 5번).
+ * [favorite]이 null이면 그 줄 없음(이 기기·서재 폴더, 또는 아직 목록을 못 읽음).
+ */
+@Composable
+internal fun ViewSheetBody(prefs: FileViewPrefs, favorite: Boolean?, onFavorite: (Boolean) -> Unit) {
+    val c = MoonletTheme.colors
+    Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        Segmented(listOf("list" to "목록", "grid" to "격자"), if (prefs.grid) "grid" else "list", onSelect = { prefs.grid(it == "grid") },
+            modifier = Modifier.fillMaxWidth().testTag("view-mode"))
+        Text("정렬", color = c.textMuted, style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+            listOf(SORT_NAME to "이름", SORT_SIZE to "크기", SORT_MTIME to "수정일").forEach { (k, label) ->
+                val on = prefs.sort == k
+                MoonletChip(on, { prefs.sortBy(k) }, if (on) "$label ${if (prefs.desc) "▼" else "▲"}" else label, Modifier.testTag("sort-$k"))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("숨김 파일 보이기", color = c.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            MoonletSwitch(prefs.hidden, { prefs.hidden(it) }, Modifier.testTag("show-hidden"))
+        }
+        favorite?.let { on ->
+            Row(Modifier.fillMaxWidth().combinedClickable(onClick = { onFavorite(!on) }).testTag("dir-favorite"),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (on) MoonletIcons.Close else MoonletIcons.Folder, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(24.dp))
+                Text(if (on) "즐겨찾기에서 빼기" else "즐겨찾기에 넣기", color = c.text, style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(start = Space.MD))
             }
         }
     }
@@ -1210,7 +1346,11 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                             Info("경로", "$targetName · ${e.path}")
                         }
                         // 이 기기 파일은 이미 여기 있다 — 받기 없음
-                        if (target != LOCAL_TARGET) MoonletButton("받기", { host.core.fileTransfers.download(target, targetName, e) },
+                        if (target != LOCAL_TARGET) MoonletButton("받기", {
+                            host.core.fileTransfers.download(target, targetName, e)
+                            // 파일 메뉴에서 받은 파일은 최근 목록에(LEADER-1361 5번) — 서재 폴더에서 연 미리보기(ro)는 빼고
+                            if (!isReadingOnly(host.link)) recordRecent(host, target, e.path, e.name)
+                        },
                             Modifier.fillMaxWidth().testTag("preview-download"), icon = MoonletIcons.ArrowDown)
                     }
                 }

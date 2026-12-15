@@ -53,6 +53,24 @@ data class FileTarget(
 @Serializable
 internal data class TargetNameBody(val name: String)
 
+/** 즐겨찾기 폴더 하나(LEADER-1361 5번). 집주인 계정 하나 기준 — 휴대폰·PC 어디서 열어도 같다. */
+@Serializable
+data class FileFavorite(val target: String, val path: String, @SerialName("added_at") val addedAt: String? = null)
+
+/** 파일 메뉴에서 최근 연(미리보기·뷰어·받기) 파일 하나. [openedAt]은 ISO 시각. */
+@Serializable
+data class FileRecent(val target: String, val path: String, val name: String, @SerialName("opened_at") val openedAt: String? = null)
+
+/** `GET /api/files/home` — 즐겨찾기(넣은 순서)와 최근 연 파일(최근 것부터 20개). */
+@Serializable
+data class FilesHome(val favorites: List<FileFavorite> = emptyList(), val recent: List<FileRecent> = emptyList())
+
+@Serializable
+internal data class FavoriteBody(val target: String, val path: String)
+
+@Serializable
+internal data class RecentBody(val target: String, val path: String, val name: String)
+
 @Serializable
 data class FileLink(val target: String = "", val kind: String = "other")
 

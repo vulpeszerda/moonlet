@@ -32,7 +32,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.russhwolf.settings.PropertiesSettings
 import com.stellaforge.moonlet.core.files.FileEntry
+import com.stellaforge.moonlet.core.files.FileFavorite
 import com.stellaforge.moonlet.core.files.FileLink
+import com.stellaforge.moonlet.core.files.FileRecent
 import com.stellaforge.moonlet.core.files.FileRoot
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
@@ -233,6 +235,10 @@ class FilesSnapshotTest {
             "files-reader-error-ask" to {
                 com.stellaforge.moonlet.ui.reader.Loading("가족여행 사진.zip", null, "묶음을 열 수 없어요 — zip 끝부분이 없어요", {}, {}, onAsk = {})
             },
+            // 즐겨찾기·최근 연 파일(LEADER-1361 5번, UP-411 = A): 즐겨찾기 3 → 최근 5 + "더 보기" → 기기 카드. 둘 다 비면 지금 그대로(files-home)
+            "files-home-lists" to { Home(lists = true) },
+            // 꺼진 기기 줄: 흐리게 + "· 꺼져 있음"
+            "files-home-lists-off" to { Home(listOf(cards[2], cards[0]), lists = true, offline = true) },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -271,12 +277,31 @@ class FilesSnapshotTest {
     }
 
     @Composable
-    private fun Home(shown: List<TargetCard> = cards, nova: Boolean = false, waking: Set<String> = emptySet(), tidy: TidyBrief? = null) {
+    private fun Home(
+        shown: List<TargetCard> = cards, nova: Boolean = false, waking: Set<String> = emptySet(), tidy: TidyBrief? = null,
+        lists: Boolean = false, offline: Boolean = false,
+    ) {
         val opened = FILES_DIR to mapOf("t" to "server", "p" to "/Users/stella/Downloads")
+        val all = cards.map { it.target }
+        val favs = if (offline) listOf(FileFavorite("server", "/Users/stella/Documents/세금"), FileFavorite("lap-1", "C:\\Users\\stella\\Pictures\\2026 가족여행"))
+            else listOf(FileFavorite("server", "/Users/stella/Documents/세금"), FileFavorite("server", "/Volumes/T7/사진/2026"),
+                FileFavorite("pc-1", "C:\\Users\\stella\\Desktop\\학교"))
+        val recent = listOf(
+            FileRecent("server", "/Users/stella/Downloads/report.pdf", "report-2026-가족여행-일정표-최종본-진짜최종.pdf", "2026-11-20T18:39:30Z"),
+            FileRecent(if (offline) "lap-1" else "pc-1", "C:\\Users\\stella\\Downloads\\IMG_2041.jpg", "IMG_2041.jpg", "2026-11-20T18:10:00Z"),
+            FileRecent("server", "/Users/stella/Documents/메모.txt", "메모.txt", "2026-11-20T15:40:00Z"),
+            FileRecent("pc-1", "C:\\Users\\stella\\Videos\\졸업식.mp4", "졸업식.mp4", "2026-11-19T11:00:00Z"),
+            FileRecent("server", "/Users/stella/Documents/세금/2026 연말정산.xlsx", "2026 연말정산.xlsx", "2026-11-14T14:10:00Z"),
+            FileRecent("server", "/Users/stella/Downloads/moonlet.dmg", "moonlet-0.1.90.dmg", "2026-11-10T01:00:00Z"),
+        ).let { if (offline) it.take(2) else it }
         ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped,
             actions = { if (nova) NovaButton(FILES_NOVA, { _, _ -> }) }) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
                 tidy?.let { t -> item { TidyRow(t) {} } }
+                if (lists) {
+                    item { FavoritesCard(favoriteRows(favs, all), {}, {}) }
+                    item { RecentCard(recentRows(recent, all, now), false, {}, {}, {}) }
+                }
                 items(shown) { DeviceCard(it, opened, {}, {}, nowMillis = now, waking = it.target.id in waking, onWake = {}) }
             }
         }

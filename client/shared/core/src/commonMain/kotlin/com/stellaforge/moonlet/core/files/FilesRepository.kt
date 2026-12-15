@@ -27,6 +27,14 @@ class FilesRepository internal constructor(private val api: MoonletApi, private 
     suspend fun renameTarget(target: String, name: String): FileTarget = api.fileTargetName(target, name.trim())
     /** 꺼진 PC에 깨우기 신호(Wake-on-LAN). 켜졌는지는 [targets]로 다시 본다. */
     suspend fun wake(target: String) { api.fileWake(target) }
+    /** 첫 화면 즐겨찾기·최근 연 파일(LEADER-1361 5번). "이 기기"(LOCAL_TARGET)는 기기마다 다른 곳이라 넣지 않는다. */
+    suspend fun home(): FilesHome = api.filesHome()
+    suspend fun addFavorite(target: String, path: String): FilesHome = api.addFileFavorite(target, path)
+    suspend fun removeFavorite(target: String, path: String): FilesHome = api.removeFileFavorite(target, path)
+    /** 파일 메뉴에서 열거나 받은 파일을 최근 목록 맨 위에. 이 기기 파일은 쌓지 않는다(null). */
+    suspend fun addRecent(target: String, path: String, name: String): FilesHome? =
+        if (target == LOCAL_TARGET) null else api.addFileRecent(target, path, name)
+    suspend fun removeRecent(target: String, path: String): FilesHome = api.removeFileRecent(target, path)
     suspend fun roots(target: String): FileRoots =
         if (target == LOCAL_TARGET) onLocal {r -> r.roots().let { FileRoots(it.home, it.roots.map { (n, p) -> FileRoot(n, p) }, it.sep, it.os) } }
         else api.fileRoots(target)
