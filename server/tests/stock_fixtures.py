@@ -14,7 +14,7 @@ from moonlet_server.stock import StockService
 from moonlet_server.stock.errors import APPROVAL_MESSAGES
 from moonlet_server.stock.models import StockApprover, StockListing, StockMandate, StockOrder
 from moonlet_server.ui.screens import stock as stock_ui
-from moonlet_server.ui.screens import stock_market
+from moonlet_server.ui.screens import stock_market, stock_pnl
 
 from test_stock import ID, KEK, SECRET
 from test_stock_orders import FakeBroker, error, result, session
@@ -292,7 +292,7 @@ class ScreenBroker(FakeBroker):
 
 def clear_memory():
     for memo in (stock_ui._FORMS, stock_ui._FINDS, stock_ui._HELD, stock_ui._PICKS, stock_ui._NOTICES, stock_ui._NEXT, stock_ui._PERIODS,
-                 stock_market._PICKS, stock_market._PAGES):
+                 stock_market._PICKS, stock_market._PAGES, stock_pnl._PICKS):
         memo.clear()
 
 
@@ -328,6 +328,21 @@ def set_order(app, order_id, **kw):
 
 
 # 스냅샷 장면: 이름 → (누르기 전에 바꿀 것, route, params). 주문 확인은 status 표의 줄마다 하나
+def trade(kind, symbol, qty, net, day, rate=None, currency="USD"):
+    return {"transactionType": kind, "symbol": symbol, "assetClass": "STOCK", "quantity": qty, "currency": currency, "netAmount": net,
+            "exchangeRate": rate, "settled": True, "settlementDate": day, "transactionTime": f"{day}T06:30:00+09:00"}
+
+
+# '올해 손익' 화면(LEADER-1354 5번)에 더하는 매매 — 해외 이익(공제 넘음)·해외 손실·국내·원가 모름(산 기록 없는 매도)·작년 매도. 지어낸 값
+PNL_TRADES = [
+    trade("BUY", "ALFA", "10", "1000", "2026-02-02", "1300"), trade("SELL", "ALFA", "10", "4000", "2026-09-01", "1450"),  # +4,500,000
+    trade("BUY", "BETA", "5", "2000", "2026-03-03", "1350"), trade("SELL", "BETA", "5", "1200", "2026-07-01", "1400"),  # −1,020,000
+    trade("BUY", "000001", "10", "700000", "2026-05-06", currency="KRW"), trade("SELL", "000001", "5", "400000", "2026-08-06", currency="KRW"),  # +50,000
+    trade("SELL", "000002", "1", "112383", "2026-11-24", currency="KRW"),  # 원가 모름
+    trade("BUY", "000004", "2", "80000", "2025-03-03", currency="KRW"), trade("SELL", "000004", "2", "90000", "2025-12-30", currency="KRW"),  # 작년 +10,000
+]
+
+
 PHONE_HEADERS = {"X-Moonlet-Client": f"android/117/{PHONE}"}
 CONFIRM_SCENES = ("waiting", "warned", "stopped", "market", "cancel", "modify", "expired", "sending", "accepted", "rejected", "notsent", "unknown", "closed", "moved",
                   "discarded")

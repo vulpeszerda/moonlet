@@ -165,6 +165,17 @@ def book(stock: StockService, user_id: int) -> tuple[Book, bool]:
     return replay(rows, _Rates(stock, user_id).of), complete
 
 
+def sale_years(stock: StockService, user_id: int) -> set[int]:
+    """매도가 있는 해(결제일 기준, 취소 뺌) — '올해 손익' 화면의 연도 칩."""
+    rows, _ = stock.trade_history(user_id)
+    out = set()
+    for x in rows:
+        day = str(x.get("settlementDate") or "")
+        if x.get("transactionType") == "SELL" and x.get("isCancellation") is not True and day[:4].isdigit():
+            out.add(int(day[:4]))
+    return out
+
+
 def _won(d: Decimal) -> str:
     return str(d.quantize(Decimal(1), ROUND_DOWN))
 
