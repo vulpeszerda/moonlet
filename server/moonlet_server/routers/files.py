@@ -7,6 +7,7 @@
 
 import asyncio
 import hmac
+import logging
 import re
 import time
 from collections.abc import AsyncIterator
@@ -16,12 +17,16 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
 
+from .. import wake
 from ..deps import CurrentUser, SessionDep
 from ..files import CHUNK, ERRORS, FilesError, Transfers, Xfer, check_link
-from ..models import FileDeviceName, User, UserStatus
+from ..models import FileDeviceName, FileDeviceWake, FileDirCache, User, UserStatus
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/files", tags=["files"])
+DIR_CACHE_MAX = 50  # 기기마다 기억할 최근 폴더 수(LEADER-1361 2번)
 
 SERVER = "server"
 SERVER_NAME = "맥미니"
@@ -128,18 +133,49 @@ def targets(user: CurrentUser, request: Request, session: SessionDep) -> list[di
     server_alias = server_row.alias if server_row else None
     out = [{"id": SERVER, "name": server_alias or SERVER_NAME, "alias": server_alias, "host": SERVER_NAME,
             "kind": "server", "os": "macos", "online": True, "ready": True, "reason": None, "detail": None,
-            "last_seen": None}]
+            "last_seen": None, "wakeable": False}]
+    nets = {w.device_id: w for w in session.scalars(select(FileDeviceWake))}
+    here = wake.server_ip() if nets else None
     for d in request.app.state.rc.devices():
         if d["reason"] == "not_owner":
             continue
         reason = None if d["reason"] == "files_only" else d["reason"]
         if reason is None and "fs_list" not in (d.get("ops") or ()):
             reason = "needs_update"
+        net = nets.get(d["id"])
         out.append({"id": d["id"], "name": d.get("alias") or d["host"] or f"기기 {d['id'][:8]}",
                     "alias": d.get("alias"), "host": d["host"] or None, "kind": "desktop", "os": d.get("os"),
                     "online": d["online"], "ready": reason is None, "reason": reason,
-                    "detail": ERRORS[reason][1] if reason else None, "last_seen": d.get("last_seen")})
+                    "detail": ERRORS[reason][1] if reason else None, "last_seen": d.get("last_seen"),
+                    # 깨울 수 있나(LEADER-1361 2번): 꺼져 있고, MAC을 알고, 마지막 사설 IP가 맥미니와 같은 서브넷
+                    "wakeable": not d["online"] and net is not None and wake.wakeable(net.mac, net.ip, here)})
     return out
+
+
+@router.post("/targets/{target}/wake")
+def wake_target(target: str, user: CurrentUser, request: Request, session: SessionDep) -> dict:
+    """꺼진 PC 깨우기(Wake-on-LAN) — 맥미니가 매직 패킷을 브로드캐스트로 보낸다. 집주인만. 결과와 상관없이 files_log에 한 줄.
+    켜졌는지는 앱이 targets를 다시 보며 안다(보낸 것이 곧 켜짐은 아니다)."""
+    _owner(user)
+    started = time.monotonic()
+    error = None
+    try:
+        _device(request, target)
+        net = session.get(FileDeviceWake, target)
+        if net is None or not wake.wakeable(net.mac, net.ip, wake.server_ip()):
+            raise FilesError("unsupported", "이 기기는 네트워크로 깨울 수 없어요")
+        try:
+            wake.send(net.mac, net.ip)
+        except OSError as e:
+            raise FilesError("failed", f"깨우기 신호를 못 보냈어요({e.strerror or e})") from None
+        return {"ok": True}
+    except FilesError as e:
+        error = e.code
+        raise
+    finally:
+        _transfers(request).record({"op": "wake", "target": target, "host": request.app.state.rc.host(target),
+                                    "ok": error is None, "error": error,
+                                    "ms": int((time.monotonic() - started) * 1000)}, user_id=user.id)
 
 
 class TargetNameBody(BaseModel):
@@ -292,10 +328,49 @@ def download_link(x: str, u: int, exp: int, sig: str, request: Request, session:
 
 @router.get("/{target}/list")
 async def list_dir(target: str, user: CurrentUser, request: Request, path: str = "") -> dict:
-    if not path:
-        return await _do(request, user, target, "roots", {}, lambda f: f.roots(), lambda f, d: f.roots(d))
-    return await _do(request, user, target, "list", {"path": path},
-                     lambda f: f.list(path), lambda f, d: f.list(d, path))
+    """폴더 목록(빈 path = 시작 정보). 기기 결과는 "마지막으로 본 목록"으로 기억하고, 기기가 꺼져 있으면
+    기억한 것을 `stale: true`·`seen_at`과 함께 돌려준다(LEADER-1361 2번). 기억이 없으면 꺼짐 오류 그대로."""
+    try:
+        if not path:
+            result = await _do(request, user, target, "roots", {}, lambda f: f.roots(), lambda f, d: f.roots(d))
+        else:
+            result = await _do(request, user, target, "list", {"path": path},
+                               lambda f: f.list(path), lambda f, d: f.list(d, path))
+    except FilesError as e:
+        if e.code == "offline" and (seen := _cached(request.app.state.db, target, path)):
+            return seen
+        raise
+    if target != SERVER and isinstance(result, dict):
+        _remember(request.app.state.db, target, path, result)
+    return result
+
+
+def _remember(db, device_id: str, path: str, result: dict) -> None:
+    """기기 폴더 하나를 기억한다 — 기기마다 최근 DIR_CACHE_MAX개, 넘으면 오래된 것부터 지운다. 실패해도 목록은 그대로 보인다."""
+    try:
+        with db.open() as session:
+            row = session.scalar(select(FileDirCache).where(FileDirCache.device_id == device_id, FileDirCache.path == path))
+            row = row or FileDirCache(device_id=device_id, path=path)
+            row.entries, row.seen_at = result, datetime.now(UTC)
+            session.add(row)
+            session.flush()
+            old = session.scalars(select(FileDirCache.id).where(FileDirCache.device_id == device_id)
+                                  .order_by(FileDirCache.seen_at.desc(), FileDirCache.id.desc()).offset(DIR_CACHE_MAX)).all()
+            if old:
+                session.execute(delete(FileDirCache).where(FileDirCache.id.in_(old)))
+            session.commit()
+    except Exception:
+        log.exception("폴더 기억 실패 device=%s", device_id)
+
+
+def _cached(db, device_id: str, path: str) -> dict | None:
+    if device_id == SERVER:
+        return None
+    with db.open() as session:
+        row = session.scalar(select(FileDirCache).where(FileDirCache.device_id == device_id, FileDirCache.path == path))
+        if row is None:
+            return None
+        return {**row.entries, "stale": True, "seen_at": row.seen_at.replace(tzinfo=UTC).isoformat()}
 
 
 @router.get("/{target}/search")

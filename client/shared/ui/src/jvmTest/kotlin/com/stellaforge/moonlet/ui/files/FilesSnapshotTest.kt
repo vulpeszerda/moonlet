@@ -116,6 +116,36 @@ class FilesSnapshotTest {
         assertEquals(true, "- 거실 PC · Windows · 꺼져 있음 · 마지막 연결 3시간 전" in nova, nova)
     }
 
+    // 꺼진 기기(LEADER-1361 2번): 깨울 수 있는 PC(켜기 + 기억한 위치 줄) · 깨울 수 없는 PC(알약 + 기억한 위치 줄)
+    private val staleRoots = pcRoots.copy(stale = true, seenAt = "2026-12-14T14:10:00+00:00")
+    private val wakePc = offPc.copy(wakeable = true)
+    private val staleCards = listOf(
+        TargetCard(namedMini, miniRoots, places(miniRoots, listOf("다운로드")), null),
+        TargetCard(wakePc, staleRoots, desktopPlaces(staleRoots, setOf("Documents", "Downloads"), few = true), null),
+        TargetCard(oldLaptop, staleRoots, desktopPlaces(staleRoots, setOf("Downloads"), few = true), null),
+    )
+
+    private fun staleDir() = DirState("280458f4-aaaa", "거실 PC", "C:\\Users\\stella\\Documents", "\\", "C:\\").also { s ->
+        s.entries = listOf(
+            FileEntry("가계부", "C:\\Users\\stella\\Documents\\가계부", "dir", mtime = now - 86_400_000),
+            FileEntry("보고서.hwp", "C:\\Users\\stella\\Documents\\보고서.hwp", "file", size = 52_000, mtime = now),
+            FileEntry("사진.zip", "C:\\Users\\stella\\Documents\\사진.zip", "file", size = 3_400_000, mtime = now - 7_200_000),
+        )
+        s.total = 3
+        s.stale = true
+        s.seenAt = "2026-12-14T14:10:00+00:00"
+    }
+
+    @Test
+    fun offlineDeviceStaleListAndWake() {
+        assertEquals("꺼져 있어요 · 12월 14일 23:10에 본 목록", staleNotice("2026-12-14T14:10:00+00:00"))
+        assertEquals("꺼져 있어요 · 전에 본 목록", staleNotice(null))
+        assertEquals(listOf("홈", "다운로드", "문서", "C:\\", "D:\\"), staleCards[1].places.map { it.name })
+        assertEquals(true, canWake(wakePc))
+        assertEquals(false, canWake(offPc))
+        assertEquals(false, canWake(pc.copy(wakeable = true)))
+    }
+
     private val entries = listOf(
         FileEntry("사진", "/Users/stella/Downloads/사진", "dir", mtime = now - 86_400_000),
         FileEntry("프로젝트", "/Users/stella/Downloads/프로젝트", "dir", mtime = now - 3_600_000),
@@ -185,6 +215,11 @@ class FilesSnapshotTest {
             // 기기 시트: 꺼진 기기(이유 두 줄 → 정보 줄 → [이름 바꾸기]) · 켜진 맥미니(정보 줄 → [이름 바꾸기])
             "files-device-sheet" to { DeviceSheet(offPc) },
             "files-device-sheet-on" to { DeviceSheet(namedMini) },
+            // 꺼진 기기(LEADER-1361 2번): 켜기 있는 카드·없는 카드(둘 다 기억한 위치 줄) · 켜는 중 · 시트의 [켜기] · 마지막으로 본 목록(안내 줄)
+            "files-home-offline" to { Home(staleCards) },
+            "files-home-waking" to { Home(staleCards, waking = setOf(wakePc.id)) },
+            "files-device-sheet-wake" to { DeviceSheet(wakePc) },
+            "files-dir-stale" to { Folder(staleDir(), prefs(), stale = true) },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -223,12 +258,12 @@ class FilesSnapshotTest {
     }
 
     @Composable
-    private fun Home(shown: List<TargetCard> = cards, nova: Boolean = false) {
+    private fun Home(shown: List<TargetCard> = cards, nova: Boolean = false, waking: Set<String> = emptySet()) {
         val opened = FILES_DIR to mapOf("t" to "server", "p" to "/Users/stella/Downloads")
         ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped,
             actions = { if (nova) NovaButton(FILES_NOVA, { _, _ -> }) }) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-                items(shown) { DeviceCard(it, opened, {}, {}, nowMillis = now) }
+                items(shown) { DeviceCard(it, opened, {}, {}, nowMillis = now, waking = it.target.id in waking, onWake = {}) }
             }
         }
     }
@@ -238,7 +273,7 @@ class FilesSnapshotTest {
     private fun DeviceSheet(t: FileTarget) {
         Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bgGrouped)) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MoonletTheme.colors.surface)) {
-                com.stellaforge.moonlet.ui.sdui.SheetFrame(t.name, {}) { DeviceSheetBody(t, onRename = {}, nowMillis = now) }
+                com.stellaforge.moonlet.ui.sdui.SheetFrame(t.name, {}) { DeviceSheetBody(t, onRename = {}, nowMillis = now, onWake = {}) }
             }
         }
     }
@@ -364,11 +399,15 @@ class FilesSnapshotTest {
     }
 
     @Composable
-    private fun Folder(s: DirState, p: FileViewPrefs, selecting: Boolean = false, end: Boolean = false, menu: FileEntry? = null, nova: Boolean = false) {
+    private fun Folder(s: DirState, p: FileViewPrefs, selecting: Boolean = false, end: Boolean = false, menu: FileEntry? = null, nova: Boolean = false,
+                       stale: Boolean = false) {
         val wide = LocalTopBar.current == null
         val first = if (end) 10_000 else 0
         val body = @Composable {
-            FolderBody(s, rememberLazyListState(first), p.arrange(s.entries.orEmpty(), ""), wide, p, { _, _, _ -> }, {}, {}, menu, {}, {}, {}, {}, {}, {},
+            // 꺼진 기기의 기억한 목록은 DirScreen처럼 받기·이름 바꾸기·휴지통·[+] 없이 + 안내 줄
+            if (stale) FolderBody(s, rememberLazyListState(first), p.arrange(s.entries.orEmpty(), ""), wide, p, { _, _, _ -> }, {}, {}, menu, {},
+                null, null, null, {}, null, gridState = rememberLazyGridState(first), notice = staleNotice(s.seenAt))
+            else FolderBody(s, rememberLazyListState(first), p.arrange(s.entries.orEmpty(), ""), wide, p, { _, _, _ -> }, {}, {}, menu, {}, {}, {}, {}, {}, {},
                 gridState = rememberLazyGridState(first))
         }
         if (selecting) SelectionScaffold(s.selected.size, onClear = {}, actions = {

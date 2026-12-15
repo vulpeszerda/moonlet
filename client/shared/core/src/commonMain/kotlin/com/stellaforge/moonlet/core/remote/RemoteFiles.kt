@@ -49,10 +49,27 @@ interface RemoteFileWriter {
  * 플랫폼이 구현하는 파일 일. 실패는 [RemoteError] — code는 서버 표(not_found·permission·exists·no_trash·not_dir·is_dir·not_image·bad_name)로.
  * 지우기는 휴지통만 — 휴지통이 없는 곳(Windows 이동식·네트워크 드라이브 등)은 `no_trash`로 거절한다(영구 삭제 없음).
  */
+/** 네트워크 카드 하나(이름·표시 이름·MAC "aa:bb:…"·사설 IPv4) — [pickNetwork]이 고른다. */
+data class NetCard(val name: String, val display: String, val mac: String, val ip: String)
+
+private val VIRTUAL_NET = listOf("virtual", "vmware", "hyper-v", "vbox", "virtualbox", "vpn", "tap", "tun", "bluetooth", "docker",
+    "wsl", "loopback", "utun", "bridge", "awdl", "llw", "zerotier", "tailscale")
+private val WIFI_NET = listOf("wi-fi", "wifi", "wireless", "wlan", "802.11", "무선")
+
+/** 깨우기에 쓸 카드: 가상 카드는 빼고 유선 우선(Wi-Fi는 꺼진 뒤 신호를 못 받는 경우가 많다). 없으면 null. */
+fun pickNetwork(cards: List<NetCard>): Pair<String, String>? {
+    fun has(c: NetCard, words: List<String>) = words.any { it in c.name.lowercase() || it in c.display.lowercase() }
+    return cards.filter { !has(it, VIRTUAL_NET) }
+        .sortedBy { if (has(it, WIFI_NET)) 1 else 0 }
+        .firstOrNull()?.let { it.mac to it.ip }
+}
+
 interface RemoteFilesHost {
     val hostName: String
     /** "macos" | "windows". 서버 targets가 기기 OS를 보인다. */
     val os: String
+    /** 이 기기의 (MAC 주소, 사설 IPv4) — 유선 우선. 꺼진 뒤 맥미니가 Wake-on-LAN으로 깨울 때 쓴다(LEADER-1361 2번). 모르면 null. */
+    fun network(): Pair<String, String>? = null
     suspend fun roots(): RemoteFileRoots
     suspend fun list(path: String, max: Int): RemoteFileList
     suspend fun stat(path: String): RemoteFileEntry

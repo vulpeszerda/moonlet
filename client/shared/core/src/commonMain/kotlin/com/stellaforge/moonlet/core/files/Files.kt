@@ -39,6 +39,8 @@ data class FileTarget(
     val alias: String? = null,
     val host: String? = null,
     @SerialName("last_seen") val lastSeen: String? = null,
+    /** 꺼져 있고 맥미니가 네트워크로 깨울 수 있는 데스크톱(LEADER-1361 2번) — 카드·시트에 [켜기]. */
+    val wakeable: Boolean = false,
 )
 
 @Serializable
@@ -79,9 +81,18 @@ data class FileSearch(
 data class FileRoot(val name: String, val path: String)
 
 /** `list?path=`(빈 값) — 시작 정보. [sep]로 경로를 자른다(맥 `/`, Windows `\`). */
+/** [stale]이면 기기가 꺼져 있어 서버가 기억한 것([seenAt] ISO 시각에 본 것, LEADER-1361 2번). */
 @Serializable
-data class FileRoots(val home: String, val roots: List<FileRoot> = emptyList(), val sep: String = "/", val os: String? = null)
+data class FileRoots(
+    val home: String,
+    val roots: List<FileRoot> = emptyList(),
+    val sep: String = "/",
+    val os: String? = null,
+    val stale: Boolean = false,
+    @SerialName("seen_at") val seenAt: String? = null,
+)
 
+/** [stale]이면 기기가 꺼져 있어 서버가 기억한 "마지막으로 본 목록"([seenAt] ISO 시각, LEADER-1361 2번). */
 @Serializable
 data class FileList(
     val path: String,
@@ -89,6 +100,8 @@ data class FileList(
     val entries: List<FileEntry> = emptyList(),
     val total: Int = 0,
     val truncated: Boolean = false,
+    val stale: Boolean = false,
+    @SerialName("seen_at") val seenAt: String? = null,
 )
 
 @Serializable

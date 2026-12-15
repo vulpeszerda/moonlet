@@ -186,6 +186,17 @@ internal fun deviceInfoLines(t: FileTarget, nowMillis: Long = Clock.System.now()
     if (t.alias.isNullOrEmpty()) null else "원래 이름: ${t.host ?: "기기 ${t.id.take(8)}"}",
 )
 
+/** 꺼진 기기 폴더 화면 맨 위 안내(LEADER-1361 2번): "꺼져 있어요 · 12월 14일 23:10에 본 목록". */
+internal fun staleNotice(seenAt: String?): String =
+    "꺼져 있어요 · " + (seenAt?.let { runCatching { MessageTime.monthDayClock(it) }.getOrNull() }?.let { "${it}에 본 목록" } ?: "전에 본 목록")
+
+internal const val STALE_UNSEEN = "꺼져 있을 때 본 적 없는 폴더예요"
+
+/** [켜기] 뒤 기기가 연결되기를 기다리는 시간과 다시 보는 간격(LEADER-1361 2번). */
+internal const val WAKE_WAIT_MS = 90_000L
+internal const val WAKE_POLL_MS = 3_000L
+internal const val WAKE_FAILED = "켜지지 않았어요. 그 PC의 '네트워크로 깨우기' 설정을 확인해 주세요"
+
 /** 준비 안 된 기기의 알약 글과 할 일 한 줄(UX 2-2). */
 internal fun reasonPill(reason: String?): String = when (reason) {
     "offline" -> "꺼져 있음"
