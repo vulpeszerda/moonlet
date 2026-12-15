@@ -24,7 +24,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from . import files_read, files_scope
+from . import files_bundle, files_read, files_scope
 from .files import ERRORS, FilesError, check_name, check_path, check_query, is_within
 from .files_local import entry as local_entry
 from .rc import FS_PATHS_MAX
@@ -133,7 +133,9 @@ async def _find(app: FastAPI, user_id: int, args: dict[str, Any]) -> dict[str, A
             results.append({"device": name, "target": target, "name": e.get("name"), "path": path, "kind": e.get("kind"),
                             "size": e.get("size"), "modified": day.isoformat() if day else None,
                             "content_match": e.get("match") == "content"})
-    out: dict[str, Any] = {"ok": True, "query": q, "count": len(results), "results": results, "skipped": skipped}
+    # today: 오늘(한국) — 서류 묶음 계획의 '만들 곳' 날짜와 "작년" 같은 때를 노바가 짐작하지 않게
+    out: dict[str, Any] = {"ok": True, "query": q, "today": files_bundle.today().isoformat(), "count": len(results), "results": results,
+                           "skipped": skipped}
     if notes:
         out["notes"] = notes
     return out
@@ -146,7 +148,8 @@ WRITE_OPS = ("rename", "move", "trash", "mkdir")
 TIDY_OPS = ("tidy_plan", "tidy_close", "tidy_schedule")
 # 읽을 폴더 목록(LEADER-1362 1번 2단계, files_scope.py — 집주인 결정 UP-417 D) · 두 버전 비교(2번)
 SCOPE_OPS = ("read_scope", "allow_folder", "disallow_folder")
-OPS = READ_OPS + WRITE_OPS + TIDY_OPS + SCOPE_OPS + ("compare",)
+BUNDLE = "bundle"  # 서류 묶음(LEADER-1362 4번 — files_bundle.py): 맥미니에 폴더·PDF로 복사
+OPS = READ_OPS + WRITE_OPS + TIDY_OPS + SCOPE_OPS + ("compare", BUNDLE)
 LOCAL = "local"
 SERVER_BUDGET = 512 * 1024 * 1024  # 맥미니는 디스크라 한 호출에 많이 읽어도 싸다(zip 진단 CRC). 기기는 files_read.Source 기본(64MB)
 TOPIC = "files"  # 쓰기 뒤 집주인 앱에 보내는 ui 알림 주제(앱 FilesNova.TOPIC — 열린 폴더 화면이 다시 읽는다)
@@ -385,6 +388,8 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session
             return await _compare(app, user_id, args, session)
         except FilesError as e:
             return {"ok": False, "error": _message(e), "code": e.code}
+    if op == BUNDLE:
+        return await files_bundle.run(app, user_id, args)
     target = str(args.get("target") or "")
     if target == LOCAL and op in WRITE_OPS:
         return {"ok": False, "error": LOCAL_ERROR}

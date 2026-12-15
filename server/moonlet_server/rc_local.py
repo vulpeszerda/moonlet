@@ -206,7 +206,7 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
         if owner is None:
             return {"ok": True, "data": {"ok": False, "error": "집주인 계정이 없어요"}}
         data = await files_nova.run(public_app, owner, op, body.args, body.session)
-        if (op in files_nova.WRITE_OPS or op == "tidy_close") and data.get("ok"):  # 정리안을 끝내면 첫 화면 줄도 사라지게
+        if (op in files_nova.WRITE_OPS or op in ("tidy_close", files_nova.BUNDLE)) and data.get("ok"):  # 정리안을 끝내면 첫 화면 줄도 사라지게
             # 넓은 창에서 옆 칸에 남은 폴더 화면이 다시 읽게(앱 FilesNova.TOPIC). 휴대폰은 폴더로 돌아올 때 다시 읽는다
             try:
                 await public_app.state.hub.broadcast({"type": "ui", "topics": [files_nova.TOPIC]}, user_ids={owner})

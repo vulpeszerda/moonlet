@@ -12,7 +12,7 @@ import asyncio
 from . import profile
 from . import screen as link
 from .errors import EngineError
-from .files_mcp import COMPARE, FILE_OPS, FIND_PER_TURN, OPS, PATHS_MAX, READ_TEXT_MAX, SAID_OPS
+from .files_mcp import BUNDLE, BUNDLE_WAIT, COMPARE, FILE_OPS, FIND_PER_TURN, OPS, PATHS_MAX, READ_TEXT_MAX, SAID_OPS
 from .newsconf import _norm, said_recently
 
 ARGS_MAX = 600_000  # 도구 인자 글자 수 한도(경로 4096자 × 100개 + 여유)
@@ -84,6 +84,8 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
         return {"ok": False, "error": "인자가 너무 길거나 꼴이 틀렸다"}
     if isinstance(args.get("paths"), list) and len(args["paths"]) > PATHS_MAX:
         return {"ok": False, "error": f"한 번에 {PATHS_MAX}건까지다 — 계획을 나눠 보이고 다시 확인받아라"}
+    if isinstance(args.get("items"), list) and len(args["items"]) > PATHS_MAX:
+        return {"ok": False, "error": f"한 번에 {PATHS_MAX}개까지 묶는다 — 계획을 줄여 다시 보이고 확인받아라"}
     if op in SAID_OPS and (bad := _said_error(engine, sid, args)):
         return {"ok": False, "error": bad}
     if op == "find" and _find_spent(sid, turn_id):
@@ -99,7 +101,7 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
                                       "'앞 N쪽만 요약했어요'처럼 어디까지 읽었는지 밝혀라"}
     # session: 이 휴대폰 파일(local) 읽기는 이 대화를 열어 둔 앱이 읽어 넘긴다 — 서버가 그 기기를 찾는다(LEADER-1360)
     body = {"target": s["scope_target"], "args": args, "session": sid}
-    wait = READ_WAIT if op in FILE_OPS or op == COMPARE else link.TIMEOUT
+    wait = BUNDLE_WAIT if op == BUNDLE else READ_WAIT if op in FILE_OPS or op == COMPARE else link.TIMEOUT
     try:
         out = await asyncio.to_thread(link.request, engine.cfg.rc_url, engine.cfg.rc_token_file, "POST", f"/files/{op}", body, wait)
     except EngineError as e:

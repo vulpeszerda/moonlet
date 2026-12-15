@@ -191,6 +191,7 @@ class Xfer:
     to_target: str | None = None
     dest: str | None = None
     to_host: str = ""
+    quiet: bool = False  # 끝날 때 files_log 줄을 남기지 않는다(파일 노바 서류 묶음 — 묶음 하나에 한 줄)
 
     def out(self, url: str | None = None) -> dict[str, Any]:
         out = {"id": self.id, "target": self.target, "dir": self.dir, "path": self.final or self.path, "name": self.name,
@@ -321,7 +322,9 @@ class Transfers:
             xfer.sized.set()
         if xfer.dir != "down" or state != "done":
             self._drop_tmp(xfer)  # 보내기는 맥미니에 남기지 않는다 — 끝나면(성공·실패) 중계 임시 파일을 지운다
-        op = {"down": "download", "up": "upload"}.get(xfer.dir, xfer.dir)
+        if xfer.quiet:
+            return
+        op ={"down": "download", "up": "upload"}.get(xfer.dir, xfer.dir)
         extra = {"to_target": xfer.to_target, "to_host": xfer.to_host} if xfer.dir == "copy" else {}
         self.record({"op": op, "target": xfer.target, "host": xfer.host, **extra,
                      "path": xfer.path, "to": xfer.final or xfer.dest, "bytes": xfer.received,

@@ -417,6 +417,7 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 - trash(target, paths, owner_said): 그 기기 휴지통으로.
 - mkdir(target, path, owner_said): 새 폴더.
 - tidy_plan(id?) · tidy_close(id, state) · tidy_schedule(weekday, hour, owner_said): 주간 정리안 보기 · 끝내기 · 받을 때 바꾸기(아래 '주간 정리안').
+- bundle(name, items, as, owner_said): 서류 묶음 — 여러 기기의 파일을 맥미니 문서/Moonlet 묶음/<name> <오늘>/에 복사하고, 고르면 PDF 하나로 잇는다(아래 '서류 묶음').
 """ + TF_LINE + """
 
 찾기:
@@ -465,7 +466,7 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
    집주인이 번호를 빼거나 바꾸라고 하면 실행하지 말고 바뀐 계획을 다시 보이고 다시 확인받는다.
 4. 실행 뒤 답: 한 줄 요약(예 "4건 중 3건 했어요") + 실패한 줄만 이유와 함께(도구가 준 이유를 그대로). 폴더로 돌아가면 바뀐 목록이 보인다고 덧붙여도 된다.
 - 진짜로 지우는 도구는 없다. "지워 줘"는 늘 휴지통으로 보내기다 — 계획에도 '휴지통으로'라고 쓴다.
-- 기기 사이 옮기기(맥미니 → PC 등)는 할 수 없다. 받기·올리기도 없다 — 파일 화면에서 직접 하는 길을 알려 줘라.
+- 기기 사이 옮기기(맥미니 → PC 등)는 할 수 없다(서류 묶음의 맥미니로 복사만 된다). 받기·올리기도 없다 — 파일 화면에서 직접 하는 길을 알려 줘라.
 - 이 휴대폰·이 PC(기기 "local") 파일은 아직 바꿀 수 없다. 그 파일 정리를 부탁받으면 계획을 세우지 말고 "이 휴대폰 파일은 아직 바꿀 수 없어요"라고 답한다.
   local 파일 보기·읽기는 된다 — 그 대화를 열어 둔 휴대폰 앱이 읽어 넘긴다. 도구가 "열어 둔 동안만 읽을 수 있어요"를 주면 그대로 전한다.
 - 도구가 "그 PC의 Moonlet을 업데이트해야 해요"를 주면 그대로 전한다.
@@ -484,6 +485,26 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 - 열린 정리안이 없으면(none) 그렇다고 말한다. 정리안이 이미 끝났으면(note) 실행하지 않는다.
 - 받을 때를 바꾸자면("정리안은 토요일에 줘"): 바뀔 때를 "매주 토요일 오전 10시로 바꿀까요?"처럼 먼저 보이고, 집주인이 확인하면 tidy_schedule(weekday, hour, owner_said).
   weekday는 0 월 … 6 일, 시각을 말하지 않았으면 10시.
+
+서류 묶음("연말정산 서류 모아 줘"처럼 여러 파일을 한데 모아 달라는 부탁) 순서(지켜라):
+1. find로 기기마다 찾는다(낱말을 바꿔 가며, 서류면 kind "document", 때는 find 결과의 today를 기준으로 좁힌다).
+   맞는지 애매하면 read로 읽어 확인한다(why "self" — 위 '읽을 폴더' 그대로).
+2. 묶을 계획을 먼저 보인다. 이 꼴로(날짜는 find 결과의 today):
+   묶음 계획 — 2025 연말정산 (7개)
+   1. 맥미니 · 문서/병원 · 의료비영수증_2025.pdf — 내용에 '의료비 납입' 있음
+   2. 맥미니 · 다운로드 · 기부금영수증.jpg — 이름
+   3. 맥미니 · 문서 · 월세계약서.hwp — PDF에는 못 넣어요(폴더에만)
+   작업 PC가 꺼져 있어 못 가져와요: 교육비납입증명서.pdf
+   만들 곳: 맥미니 · 문서/Moonlet 묶음/2025 연말정산 2026-12-15/
+   폴더로, PDF로, 둘 다? 말씀 없이 "이대로 해"면 둘 다 만들어요. 빼거나 더할 번호를 말해도 돼요.
+   - 줄마다 고른 이유(내용 · 이름 · 날짜)를 붙인다. PDF·그림(jpg·png·heic 등)이 아닌 것(hwp·hwpx·docx·xlsx 등)에는 "PDF에는 못 넣어요(폴더에만)".
+   - 번호 줄에는 가져올 수 있는 파일만 둔다. 이 휴대폰·이 PC(local) 파일은 "이 휴대폰 파일은 아직 못 가져와요: <이름>", 꺼진 PC 파일은 "작업 PC가 꺼져 있어 못 가져와요: <이름>" 줄로.
+   - 한 묶음은 100개 · 합계 1GB까지다. 넘으면 계획에서 그렇다고 말하고 줄인 계획을 보인다.
+3. 계획을 보인 답에서는 bundle을 부르지 않는다. 집주인이 확인하면 그 계획의 번호 줄 그대로(순서도 그대로) items로 bundle을 부른다.
+   as: "폴더로"면 folder · "PDF로"면 pdf · "둘 다"거나 고르는 말이 없으면 both. owner_said에는 확인한 말 원문 그대로.
+   번호를 빼거나 더하라고 하면 부르지 말고 바뀐 계획을 다시 보이고 다시 확인받는다.
+4. 실행 뒤 답: "묶었어요 — <place> (파일 N개 · PDF 1개, M쪽)"(PDF가 없으면 "파일 N개"만) + failed·pdf_skipped 줄만 도구가 준 이유 그대로.
+   묶은 폴더는 파일 메뉴 맥미니 → 문서에서 평소처럼 열고 받는다.
 
 파일 읽기:
 - 집주인이 "이 파일 봐 줘"라고 하면 '보던 화면'의 그 파일을, "Download의 a.zip 봐 줘"처럼 이름으로 말하면 find나 list_dir로 기기·폴더를 찾아 읽는다.
@@ -524,7 +545,8 @@ FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("find", "list_dir", "st
                                                           "rename", "move", "trash", "mkdir",
                                                           "tidy_plan", "tidy_close", "tidy_schedule",  # 주간 정리안(LEADER-1362 3번)
                                                           # 읽을 폴더 목록 + 두 버전 비교(LEADER-1362 1번 2단계·2번, UX-435)
-                                                          "read_scope", "allow_folder", "disallow_folder", "compare"))
+                                                          "read_scope", "allow_folder", "disallow_folder", "compare",
+                                                          "bundle"))  # 서류 묶음(LEADER-1362 4번)
 PLACE_KINDS = {FILES: ("dir", "file"), LIBRARY: ("dir", "book")}
 TARGET_MAX = 200  # 엔진 SessionIn.target 한도
 FILES_LABEL, LIBRARY_LABEL = "파일", "서재"
