@@ -31,8 +31,9 @@ def test_pack_tools_match_engine_and_library_stays_read_only():
     # 계획 → 확인 말 → 도구, 진짜 지우기 없음, 이 휴대폰 파일은 아직 못 바꿈
     for phrase in ("정리 계획 —", "owner_said", "확인 말 없이 부르지 마라", "진짜로 지우는 도구는 없다", "이 휴대폰 파일은 아직 바꿀 수 없어요"):
         assert phrase in files.prompt, phrase
-    assert nova_packs.greeting(files).split("\n")[0] == \
-        "이름을 몰라도 물어보면 찾아요. 보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요."
+    # 한 문장에 한 줄(UX-438 — 360dp에서 문장이 줄 끝에서 섞여 접히지 않게) + tf 줄
+    assert nova_packs.greeting(files).split("\n") == [
+        "이름을 몰라도 물어보면 찾아요", "보고 있는 폴더·파일을 알고 있어요", "바꾸기 전에 먼저 보여 주고 물어봐요", nova_packs.NOTE]
     # 찾기 규칙(UX-435): find로 찾고, 위치 꼴, 꺼진 기기 알림, 내용은 아직 못 읽음
     for phrase in ("find로 찾는다", "<기기> · <폴더 경로> · <이름> (<날짜>)", "3개까지 번호로", "꺼져 있어 거기는 못 봤어요", "파일을 열어 보세요"):
         assert phrase in files.prompt, phrase

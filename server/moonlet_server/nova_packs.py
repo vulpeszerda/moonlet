@@ -311,7 +311,7 @@ RP_HOME_PROMPT = """너는 노바다. Moonlet 앱 롤플레이 메뉴 전체를 
 # 엔진 MCP `moonlet_rp`의 홈 도구(ccengine/rp_mcp.HOME_TOOLS와 같다 — test_rp_nova가 맞댄다). 세션 팩(`rp:<번호>`)과 도구가 겹치지 않는다
 RP_HOME_TOOLS = tuple(f"mcp__moonlet_rp__{t}" for t in ("read_common", "list_plays", "write_common", "read_any_play", "write_play_file"))
 RP_HOME = NovaPack(RP, RP_LABEL, RP_HOME_PROMPT, RP_HOME_TOOLS,
-                   "롤플레이 전체 규칙과 각 롤플레이의 캐릭터·씬을 말로 바꾸거나, 롤플레이 메뉴 개선을 tf에 맡겨요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요.")
+                   "롤플레이 전체 규칙과 각 롤플레이의 캐릭터·씬을 말로 바꾸거나, 롤플레이 메뉴 개선을 tf에 맡겨요\n고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요")
 
 # 부동산 계산기 노바(LEADER-1047, UX-302): 대상 `calc`(메뉴 전체) · `calc:<slug>`(그 계산기에서 연 대화). 공통 계산 도구 셋 —
 # 엔진 MCP `moonlet_calc`(ccengine/calc_mcp.TOOLS와 같다 — test_nova가 맞댄다). 엔진은 이 대상에만 허락한다
@@ -535,11 +535,11 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(ARTICLE, "브리핑", ARTICLE_PROMPT, (), "이 기사에 대해 무엇이든 물어봐요"),
     NovaPack(CALC, "부동산 계산기", CALC_PROMPT, CALC_TOOLS, "계산기 이름과 값을 말하면 대신 계산해요"),
     NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS + WEB_TOOLS, "장 상황·뉴스를 묻거나 주문 초안을 맡겨요"),
-    NovaPack(RP, RP_LABEL, RP_PROMPT, RP_TOOLS, "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."),
-    NovaPack(FILES, FILES_LABEL, FILES_PROMPT, FILES_TOOLS, "이름을 몰라도 물어보면 찾아요. 보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
+    NovaPack(RP, RP_LABEL, RP_PROMPT, RP_TOOLS, "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요\n고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요"),
+    NovaPack(FILES, FILES_LABEL, FILES_PROMPT, FILES_TOOLS, "이름을 몰라도 물어보면 찾아요\n보고 있는 폴더·파일을 알고 있어요\n바꾸기 전에 먼저 보여 주고 물어봐요"),
     NovaPack(LIBRARY, LIBRARY_LABEL, LIBRARY_PROMPT, (), "읽고 있는 책과 위치를 알고 있어요"),
-    NovaPack(PEOPLE, PEOPLE_LABEL, PEOPLE_PROMPT, PEOPLE_TOOLS, "챙길 사람과 날짜를 말로 알려 주세요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
-    NovaPack(COOKING, COOKING_LABEL, COOKING_PROMPT, COOKING_TOOLS, "레시피를 찾고 장보기를 맡겨요. 넣기 전에 먼저 보여 주고 물어봐요."),
+    NovaPack(PEOPLE, PEOPLE_LABEL, PEOPLE_PROMPT, PEOPLE_TOOLS, "챙길 사람과 날짜를 말로 알려 주세요\n바꾸기 전에 먼저 보여 주고 물어봐요"),
+    NovaPack(COOKING, COOKING_LABEL, COOKING_PROMPT, COOKING_TOOLS, "레시피를 찾고 장보기를 맡겨요\n넣기 전에 먼저 보여 주고 물어봐요"),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 tf 줄(UX-251) — tf 도구를 실은 팩(지금은 모든 팩, UX-352)
 GUEST_NOTE = "tf에 보내기 전엔 먼저 물어봐요"  # 가족 대화의 tf 줄(UX-353) — 답하기가 없어 없는 일을 안내하지 않는다
