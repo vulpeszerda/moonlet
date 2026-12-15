@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -676,7 +677,9 @@ internal fun DeviceCard(
             Icon(MoonletIcons.Computer, contentDescription = null, tint = if (t.ready) c.accent else c.textMuted, modifier = Modifier.size(20.dp))
             Column(Modifier.weight(1f).padding(start = Space.SM)) {
                 Text(t.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (t.ready) c.text else c.textMuted)
-                sub?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted) }
+                // 한 줄 고정 — [켜기]가 "켜는 중…"으로 넓어져도 줄이 꺾여 카드 높이가 바뀌지 않게(DV-14343)
+                sub?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("device-sub-${t.id}")) }
             }
             // 깨울 수 있는 꺼진 PC는 알약 자리에 [켜기](LEADER-1361 2번), 그 밖은 지금처럼 알약
             if (canWake(t) && onWake != null) WakeButton(waking, onWake, Modifier.testTag("wake-${t.id}"), small = true)

@@ -1,6 +1,10 @@
 package com.stellaforge.moonlet.ui.files
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
@@ -92,6 +96,38 @@ class DeviceSheetTest {
         assertTrue(opened >= 1)
         assertEquals(false, canWake(pc.copy(wakeable = true)))  // 켜진 기기는 [켜기] 없음
         assertEquals(true, canWake(off.copy(wakeable = true)))
+    }
+
+    /** 카드 높이(px, 자리 줄 없음 = 머리 + 카드 테두리) — [waking]이면 "켜는 중…". */
+    private fun headHeight(t: FileTarget, width: Int, waking: Boolean): Int {
+        var h = -1
+        val now = 1_795_200_000_000L  // lastSeen 3시간 뒤 — "Windows · 마지막 연결 3시간 전"
+        val scene = ImageComposeScene(width, 600, Density(2.6f)) {
+            MoonletTheme {
+                Column {
+                    Box(Modifier.fillMaxWidth().onGloballyPositioned { h = it.size.height }) {
+                        DeviceCard(TargetCard(t, null, emptyList(), null), null, {}, {}, nowMillis = now, waking = waking, onWake = {})
+                    }
+                }
+            }
+        }
+        try {
+            scene.render(0)
+            scene.render(100_000_000L)
+        } finally {
+            scene.close()
+        }
+        assertTrue(h > 0, "카드 높이를 못 쟀다")
+        return h
+    }
+
+    @Test
+    fun wakingKeepsHeadHeight() {
+        // [켜기] → "켜는 중…"으로 버튼이 넓어져도 설명 줄이 꺾여 카드가 커지지 않는다(DV-14343, 묶음 검증 장부 #32)
+        val t = off.copy(wakeable = true, lastSeen = "2026-11-20T15:40:00+00:00")
+        for (w in 720..1200 step 40) {
+            assertEquals(headHeight(t, w, waking = false), headHeight(t, w, waking = true), "폭 ${w}px에서 머리 높이가 바뀐다")
+        }
     }
 
     /** 이름 창을 띄운 채 화면을 촘촘히 눌러 [확인]이 부른 값들을 모은다. */
