@@ -44,6 +44,11 @@ def test_pack_tools_match_engine_and_library_stays_read_only():
     for phrase in ("'보던 화면'과 도구로 읽은 것만 근거로 쓴다", "압축을 기기에 풀어 쓰는 도구는 없다", "파일 화면에서 직접 하는 길", "zip_check", "후보"):
         assert phrase in files.prompt, phrase
     assert "'보던 화면'·도구 결과에 있는 이름·크기·날짜만 쓴다" not in files.prompt
+    # 요약·비교 답 꼴(issue #1080, UX-435 3절): 첫 줄은 내용 요약(읽은 과정 말 없이), 핵심 5줄까지, N = 번호 줄 수
+    for phrase in ("첫 줄에는 읽은 과정·쪽 수·검사 결과", "핵심은 5줄을 넘기지 않는다",
+                   "N은 아래 번호 줄 수(바뀐 항목 수)다", "도구의 changes(붙어 있는 줄 묶음 수)를 그대로 쓰지 않는다",
+                   "`1. 1쪽 제2조 월세 80만 원 → 85만 원`"):
+        assert phrase in files.prompt, phrase
     # 서재 노바는 그대로(도구 없음, 원문에 없고 "안 읽은 내용을 미리 말하지 않는다"와 부딪힌다)
     assert "zip_check" not in library.prompt and "archive_read" not in library.prompt
 
