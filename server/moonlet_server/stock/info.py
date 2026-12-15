@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import logging
@@ -58,6 +59,25 @@ _RCEPT = re.compile(r"[0-9]{14}")
 _SUFFIXES = frozenset({"INC", "CORP", "CORPORATION", "CO", "COMPANY", "LTD", "LIMITED", "PLC", "PBC", "LLC", "LP", "NV", "SA", "AG", "SE",
                        "HOLDINGS", "GROUP", "/DE/", "/DE", "THE"})
 MEMO_CAP = 1000
+# 국내 일정(kr_schedule_got) — 본문에서 날짜를 찾는 이름표와 날짜 꼴. 한 종목에 본문을 이만큼까지만 받는다
+SCHEDULE_DOCS = 6
+_IR_DAY = re.compile(r"(?:개최\s*)?일\s*시|개최\s*일(?:자)?")
+_DIV_BASE = re.compile(r"배당\s*기준\s*일|기\s*준\s*일")
+_DIV_PAY = re.compile(r"지급\s*예정\s*일(?:자)?")
+# 이름표 뒤에 글자·숫자 없이(칸 구분·쌍점·괄호만) 곧바로 오는 날짜
+_DAY = re.compile(r"[^가-힣0-9]{0,15}?(20[0-9]{2})\s*[-./년]\s*([0-9]{1,2})\s*[-./월]\s*([0-9]{1,2})")
+
+
+def _date_after(text: str, label: re.Pattern) -> date | None:
+    """이름표 바로 뒤의 날짜(이름표가 여럿이면 날짜가 붙은 첫 것) — "배당금지급 예정일자 -"처럼 비어 있으면 None."""
+    for found in label.finditer(text):
+        if day := _DAY.match(text, found.end()):
+            try:
+                return date(*(int(x) for x in day.groups()))
+            except ValueError:
+                continue
+    return None
+
 
 
 @dataclass(frozen=True)
@@ -386,6 +406,70 @@ class StockInfo:
         if rows:
             return Got(tuple(rows))
         return Got((), next((w for w in ("bad_key", "failed") if w in whys), "none"))
+
+    def kr_schedule_got(self, symbol: str) -> Got:
+        """국내 종목이 미리 알린 일정(LEADER-1354 10번, DV-14189) — rows [(날짜, "earnings"|"dividend", 이름)], 날짜순.
+
+        실적 결과 공시는 발표 뒤에 나오지만, 거래소 공시 중 두 가지는 날짜를 미리 알린다:
+          기업설명회(IR)개최(안내공시)   본문 "일시"의 날 — 본문에 "실적"이 든 설명회만("실적 발표"). 다른 설명회는 뺀다.
+          현금ㆍ현물배당결정 · …배당…(기준일)결정   본문 "배당기준일"("기준일")과 "지급 예정일"(정해졌을 때만).
+        회사가 공시를 내지 않으면 빈 칸이다(0건 = 일정이 없다는 뜻이 아니다). 정정 공시는 최종본만(last_reprt_at=Y).
+        최근 90일 거래소 공시 목록 → 맞는 공시 본문(document.xml, 공시마다 한 번 받아 일주일 든다). 목록은 6시간 든다."""
+        corp = self._dart_corp(symbol)
+        if isinstance(corp, str):
+            return Got((), corp)
+        return self._kept(("dart-schedule", symbol), FILING_SECONDS / 4, lambda: self._kr_schedule(*corp))
+
+    def _kr_schedule(self, key: str, corp: str) -> Got:
+        since = (self._now() + timedelta(hours=9) - timedelta(days=90)).strftime("%Y%m%d")
+        rows = self._dart("list", {"crtfc_key": key, "corp_code": corp, "bgn_de": since, "pblntf_ty": "I", "last_reprt_at": "Y",
+                                   "page_count": 100})
+        if isinstance(rows, str):
+            return Got((), rows)
+        picked = []
+        for x in rows:
+            no, title = str(x.get("rcept_no") or ""), "".join(str(x.get("report_nm") or "").split())
+            if _RCEPT.fullmatch(no) and ("기업설명회" in title or ("배당" in title and "결정" in title)):
+                picked.append((no, "ir" if "기업설명회" in title else "div"))
+        picked.sort(reverse=True)  # 접수번호 = 날짜순 — 새 것부터
+        out: dict[tuple[date, str], tuple[date, str, str]] = {}
+        failed = False
+        for no, kind in picked[:SCHEDULE_DOCS]:
+            text = self._kept(("dart-doc", no), FILING_SECONDS * 7, lambda no=no: self._dart_text(key, no))
+            if not text:
+                failed = True
+                continue
+            if kind == "ir":
+                if "실적" in text and (d := _date_after(text, _IR_DAY)):
+                    out.setdefault((d, "ir"), (d, "earnings", "실적 발표 (기업설명회)"))
+            else:
+                for pattern, label in ((_DIV_BASE, "배당 기준일"), (_DIV_PAY, "배당 지급")):
+                    if d := _date_after(text, pattern):
+                        out.setdefault((d, label), (d, "dividend", label))
+        got = tuple(sorted(out.values()))
+        return Got(got, "" if got else "failed" if failed else "none")
+
+    def _dart_text(self, key: str, no: str) -> str:
+        """공시 원문(document.xml — 원문 XML 파일들의 zip)을 태그 없는 한 줄 글로. 못 받으면 빈 글자."""
+        body = self._fetch("dart document", f"{DART}/document.xml", {"crtfc_key": key, "rcept_no": no})
+        if body is None:
+            return ""
+        try:
+            with zipfile.ZipFile(io.BytesIO(body)) as z:
+                raw = b" ".join(z.read(n) for n in z.namelist()[:5])
+        except zipfile.BadZipFile:
+            status = re.search(rb"<status>\s*([0-9]{3})\s*</status>", body)
+            log.info("stock info dart document: zip 아님 status %s", status.group(1).decode() if status else "-")
+            return ""
+        for enc in ("utf-8", "euc-kr"):
+            try:
+                text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            text = raw.decode("utf-8", "replace")
+        return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", text)).split())
 
     # ---- SEC EDGAR ----
 

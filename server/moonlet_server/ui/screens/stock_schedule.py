@@ -92,7 +92,7 @@ def _notes(month: sch.Month) -> list[Node | None]:
     if month.failed:
         out.append(s._muted(f"{', '.join(month.failed[:3])}{' 등' if len(month.failed) > 3 else ''}의 실적·배당 일정을 지금 못 받았어요.", "body_small"))
     out += [s._muted(x, "body_small") for x in month.notes]
-    if month.held_kr:
+    if month.held_kr and not month.kr_dart:  # DART 키가 없을 때만(UP-351) — 받으면 국내 일정이 달력에 실린다(DV-14189)
         out.append(s._muted(sch.KR_NO_EARNINGS, "body_small"))
     return out
 

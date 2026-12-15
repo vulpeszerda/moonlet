@@ -6,9 +6,11 @@
               키가 없거나 부르기에 실패하면 양력 고정 공휴일만(설·추석 같은 음력 공휴일이 빠진다 — Month.notes에 한 줄).
   미국 휴장   NYSE 휴장 규칙을 코드로 센다(새해·마틴 루서 킹 데이·대통령의 날·성금요일·메모리얼 데이·준틴스·독립기념일·노동절·추수감사절·성탄절,
               주말이면 앞뒤 평일로 옮김). 인터넷을 부르지 않는다.
-  실적 발표   미국 보유 종목만 — Nasdaq 공개 API `api.nasdaq.com/api/analyst/<티커>/earnings-date`(키 없음, 다음 발표 예정일 하나 + 장 시작 전/마감 뒤).
-              국내 실적 발표 예정일은 받을 곳이 없다(DART 공시는 발표 뒤에 나온다 — UP-351 키가 들어와도 같다). 화면 맨 아래 한 줄로 알린다.
-  배당        미국 보유 종목만 — Nasdaq `api.nasdaq.com/api/quote/<티커>/dividends`(배당락일·지급일, 회사가 발표한 것만).
+  실적 발표   미국 — Nasdaq 공개 API `api.nasdaq.com/api/analyst/<티커>/earnings-date`(키 없음, 다음 발표 예정일 하나 + 장 시작 전/마감 뒤).
+              국내 — DART 거래소 공시 "기업설명회(IR)개최(안내공시)" 중 실적 설명회의 날(DV-14189, info.kr_schedule_got). 회사가 미리 낸 것만.
+              DART 키(UP-351)가 없거나 거절되면 국내는 비고 화면 맨 아래 한 줄(KR_NO_EARNINGS)로 알린다.
+  배당        미국 — Nasdaq `api.nasdaq.com/api/quote/<티커>/dividends`(배당락일·지급일, 회사가 발표한 것만).
+              국내 — DART "현금ㆍ현물배당결정"·"…배당…(기준일)결정" 공시의 배당기준일·지급 예정일(정해진 것만).
 - 날짜는 그 시장의 날짜다(미국 실적·배당은 뉴욕 날짜). 휴장은 평일만 일정으로 친다(주말은 원래 장이 없다).
 - 바깥 자료는 종목마다 SOURCE_SECONDS 든다. 실패하면 그 종목만 빠지고 Month.failed에 이름이 남는다(화면 한 줄·노바 why).
 - 요청 머리말에 사람에 관한 값은 싣지 않는다(info.py와 같다). Nasdaq은 브라우저가 아닌 요청을 받지 않아 일반 브라우저 User-Agent를 쓴다.
@@ -71,7 +73,8 @@ class Month:
     year: int
     month: int
     events: list[Event] = field(default_factory=list)
-    held_kr: bool = False  # 국내 종목을 갖고 있다(국내 실적 발표일 안내 줄)
+    held_kr: bool = False  # 국내 종목을 갖고 있다
+    kr_dart: bool = False  # 국내 종목 일정을 DART에서 받았다(0건 포함) — 아니면 국내 안내 줄(KR_NO_EARNINGS)을 보인다
     failed: list[str] = field(default_factory=list)  # 바깥 자료를 못 받은 종목 이름
     notes: list[str] = field(default_factory=list)
 
@@ -265,19 +268,22 @@ class Schedule:
                 text = f"미국 휴장 ({us[d]})"
             out.events.append(Event(d, "holiday", text))
         items = held if held is not None else self._stock.holdings(user_id)["items"]
-        us_held = []
+        held_list = []  # (종목, 이름, 국내인가)
         for x in items:
             symbol, name = str(x.get("symbol") or ""), str(x.get("name") or x.get("symbol") or "")
             if x.get("currency") == "USD" and _TICKER.fullmatch(symbol):
-                us_held.append((symbol, name))
+                held_list.append((symbol, name, False))
             elif x.get("currency") == "KRW":
                 out.held_kr = True
-        if us_held:
-            with ThreadPoolExecutor(max_workers=min(6, len(us_held))) as pool:
-                got = list(pool.map(lambda sn: self._one(sn[0], sn[1]), us_held))
-            for (symbol, name), (events, ok) in zip(us_held, got):
+                held_list.append((symbol, name, True))
+        if held_list:
+            with ThreadPoolExecutor(max_workers=min(6, len(held_list))) as pool:
+                got = list(pool.map(lambda sn: self._kr_one(sn[0], sn[1]) if sn[2] else (*self._one(sn[0], sn[1]), "us"), held_list))
+            for (symbol, name, _), (events, ok, why) in zip(held_list, got):
                 if not ok:
                     out.failed.append(name)
+                if why in ("", "none"):
+                    out.kr_dart = True
                 out.events += [e for e in events if first <= e.day <= last]
         out.events.sort(key=lambda e: (e.day, ("holiday", "earnings", "dividend").index(e.kind), e.text))
         return out
@@ -297,6 +303,17 @@ class Schedule:
             ok = False
             log.info("stock schedule: %s 배당을 못 받음 %s", symbol, type(e).__name__)
         return events, ok
+
+    def _kr_one(self, symbol: str, name: str) -> tuple[list[Event], bool, str]:
+        """국내 종목 — DART가 미리 알린 IR(실적)·배당 일정(info.kr_schedule_got). why: DART의 빈 까닭("" = 값 있음).
+        키가 없거나 거절됐거나 DART에 없는 종목(ETF 등)은 실패로 치지 않는다 — 국내 안내 줄이 대신 보인다."""
+        try:
+            got = self._stock.info.kr_schedule_got(symbol)
+        except Exception as e:
+            log.info("stock schedule: %s 국내 일정을 못 받음 %s", symbol, type(e).__name__)
+            return [], False, "failed"
+        events = [Event(d, kind, f"{name} {label}", symbol) for d, kind, label in got.rows]
+        return events, got.why != "failed", got.why
 
 
 def month_of(text: Any, today: date) -> tuple[int, int]:

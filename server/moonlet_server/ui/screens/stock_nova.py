@@ -364,9 +364,12 @@ def schedule(stock, user_id: int, month: Any) -> dict[str, Any]:
                            "note": "미국 실적·배당 날짜는 뉴욕 날짜다. 휴장은 평일만 적었다."}
     if got.failed:
         out["failed"] = got.failed
-        out["why"] = "이 종목들의 실적·배당 일정을 Nasdaq에서 못 받았다 — 일정이 없다는 뜻이 아니다."
-    if got.held_kr:
-        out["kr_note"] = sch.KR_NO_EARNINGS + " — 국내 실적 발표 예정일은 받을 곳이 없다(0건이라는 뜻이 아니다)."
+        out["why"] = "이 종목들의 실적·배당 일정을 Nasdaq(미국)·DART(국내)에서 못 받았다 — 일정이 없다는 뜻이 아니다."
+    if got.held_kr and got.kr_dart:
+        out["kr_note"] = ("국내 실적·배당은 회사가 미리 낸 DART 공시(기업설명회 개최 안내·배당 결정)에서 읽었다 — "
+                          "공시를 안 낸 회사는 비어 있다(일정이 없다는 뜻이 아니다).")
+    elif got.held_kr:
+        out["kr_note"] = sch.KR_NO_EARNINGS + " — DART 키가 없거나(UP-351) DART에 없는 종목(ETF 등)이라 국내 실적·배당 일정을 못 읽었다(0건이라는 뜻이 아니다)."
     if got.notes:
         out["notes"] = got.notes
     return out
