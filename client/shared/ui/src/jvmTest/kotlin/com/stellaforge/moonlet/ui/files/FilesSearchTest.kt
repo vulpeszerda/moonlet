@@ -74,6 +74,43 @@ class FilesSearchTest {
         assertEquals(false, s.active)
     }
 
+    /** issue #1094: 찾아봤는데 0개인 기기도 맨 아래 회색 줄로(0개 줄 먼저, 못 찾은 기기 줄 뒤). */
+    @Test
+    fun zeroDevicesShowAsFootLinesBeforeProblems() = runBlocking {
+        val gates = mapOf("server" to CompletableDeferred<FileSearch>(), "pc-1" to CompletableDeferred(), "pc-3" to CompletableDeferred())
+        val s = AllSearch()
+        val job = launch { runAllSearch(s, "보고서", cards, localBlocked = false) { t, _ -> gates.getValue(t).await() } }
+        yield()
+        // 찾는 중인 기기는 카드(진행 표시)로 — 아직 0개 줄이 아니다
+        assertEquals(listOf("search-problem-pc-2"), searchFootLines(s).map { it.first })
+        assertEquals(listOf("server", "pc-1", "pc-3"), searchCards(s).map { it.target.id })
+        // 맥미니 3개, STELLA-PC 0개, 거실 PC는 업데이트 필요
+        gates.getValue("server").complete(miniHits)
+        gates.getValue("pc-1").complete(FileSearch())
+        gates.getValue("pc-3").completeExceptionally(ApiException(409, "이 기기는 Moonlet 앱 업데이트가 필요해요", "needs_update"))
+        job.join()
+        assertEquals(listOf("server"), searchCards(s).map { it.target.id })
+        assertEquals(false, searchEmpty(s))
+        assertEquals(
+            listOf(
+                "search-zero-pc-1" to "STELLA-PC — 찾은 파일이 없어요",
+                "search-problem-pc-2" to "작업 PC — 꺼져 있어 못 찾았어요",
+                "search-problem-pc-3" to "거실 PC — 업데이트해야 찾을 수 있어요",
+            ),
+            searchFootLines(s),
+        )
+    }
+
+    /** issue #1094: 모든 기기가 0개면 가운데 빈 상태와 아래 줄이 함께 보인다. */
+    @Test
+    fun allZeroShowsEmptyStateAndFootLines() = runBlocking {
+        val s = AllSearch()
+        runAllSearch(s, "없는파일", cards.take(2), localBlocked = false) { _, _ -> FileSearch() }
+        assertEquals(true, searchEmpty(s))
+        assertEquals(setOf("search-zero-server", "search-zero-pc-1"), searchFootLines(s).map { it.first }.toSet())
+        assertEquals(2, searchFootLines(s).size)
+    }
+
     @Test
     fun phoneWithoutAccessIsNotAsked() = runBlocking {
         val s = AllSearch()

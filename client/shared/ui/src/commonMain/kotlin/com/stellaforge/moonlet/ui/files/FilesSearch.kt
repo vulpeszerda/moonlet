@@ -171,9 +171,26 @@ internal fun hitSupporting(e: FileEntry, sep: String): String = buildList {
     add(stampText(e.mtime))
 }.filter { it.isNotEmpty() }.joinToString(" · ").let { if (e.match == "content") "내용 일치 · $it" else it }
 
+/** 카드로 보일 기기: 찾는 중이거나 찾은 것이 있는 기기. */
+internal fun searchCards(s: AllSearch): List<DeviceHits> =
+    s.devices.filter { it.problem == null && (it.searching || it.entries.isNotEmpty()) }
+
+/** 가운데 "찾은 파일이 없어요": 다 끝났는데 카드가 하나도 없을 때. */
+internal fun searchEmpty(s: AllSearch): Boolean = searchCards(s).isEmpty() && s.devices.none { it.searching }
+
+/**
+ * 맨 아래 회색 줄(testTag to 글). 찾아봤는데 0개인 기기가 먼저("찾아봤다"),
+ * 그다음 못 찾은 기기(꺼짐·업데이트 필요 등, "못 찾아봤다") — issue #1094.
+ */
+internal fun searchFootLines(s: AllSearch): List<Pair<String, String>> =
+    s.devices.filter { it.problem == null && !it.searching && it.entries.isEmpty() }
+        .map { "search-zero-${it.target.id}" to "${it.target.name} — 찾은 파일이 없어요" } +
+        s.devices.filter { it.problem != null }
+            .map { "search-problem-${it.target.id}" to "${it.target.name} — ${it.problem}" }
+
 /**
  * 찾은 결과(첫 화면 목록 자리). 기기마다 카드 하나(머리 = 이름 + N개, 찾는 중이면 끝에 작은 진행 표시),
- * 못 찾은 기기는 맨 아래 한 줄씩, 다 끝났는데 하나도 없으면 "찾은 파일이 없어요".
+ * 0개인 기기·못 찾은 기기는 맨 아래 한 줄씩, 다 끝났는데 하나도 없으면 "찾은 파일이 없어요"(아래 줄은 그대로).
  */
 internal fun androidx.compose.foundation.lazy.LazyListScope.searchResults(
     s: AllSearch,
@@ -181,19 +198,18 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.searchResults(
     onOpen: (DeviceHits, FileEntry) -> Unit,
     onOpenFolder: (DeviceHits, FileEntry) -> Unit,
 ) {
-    val shown = s.devices.filter { it.problem == null && (it.searching || it.entries.isNotEmpty()) }
-    val problems = s.devices.filter { it.problem != null }
-    if (shown.isEmpty() && s.devices.none { it.searching }) item(key = "#none") {
+    val lines = searchFootLines(s)
+    if (searchEmpty(s)) item(key = "#none") {
         com.stellaforge.moonlet.ui.components.EmptyState("찾은 파일이 없어요", Modifier.testTag("search-empty"), icon = MoonletIcons.Search)
     }
-    shown.forEach { d ->
+    searchCards(s).forEach { d ->
         item(key = "hits-${d.target.id}") { HitsCard(d, s.query, s, thumb, onOpen, onOpenFolder) }
     }
-    if (problems.isNotEmpty()) item(key = "#problems") {
+    if (lines.isNotEmpty()) item(key = "#problems") {
         Column(Modifier.padding(horizontal = Space.XS), verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-            problems.forEach { d ->
-                Text("${d.target.name} — ${d.problem}", color = MoonletTheme.colors.textMuted, style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.testTag("search-problem-${d.target.id}"))
+            lines.forEach { (tag, text) ->
+                Text(text, color = MoonletTheme.colors.textMuted, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag(tag))
             }
         }
     }
