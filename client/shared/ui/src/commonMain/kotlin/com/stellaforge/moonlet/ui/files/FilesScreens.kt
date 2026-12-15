@@ -1309,7 +1309,8 @@ internal fun FolderBody(
                                 supporting = if (supporting != null) supporting(e) else if (wide) null else e.supporting(),
                                 // 고른 줄은 앞 아이콘 자리에 키 컬러 체크(바탕 accentSoft만으론 3:1이 안 남, 격자 FileTile과 같은 표시)
                                 leading = {
-                                    if (on) Box(Modifier.size(if (e.hasPicture) 40.dp else 24.dp), contentAlignment = Alignment.Center) {
+                                    // 고른 표시 칸은 고르기 전 앞 칸과 같은 폭 — 그림을 실제로 받았을 때만 40dp, 아이콘이면 24dp(PR #1066 뒤 16dp 밀림, DV-14528)
+                                    if (on) Box(Modifier.size(if (e.hasPicture && s.thumbs[e.path] != null) 40.dp else 24.dp), contentAlignment = Alignment.Center) {
                                         Box(Modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(c.accentFill), contentAlignment = Alignment.Center) {
                                             Icon(MoonletIcons.Check, contentDescription = "선택됨", tint = c.onAccent, modifier = Modifier.size(16.dp))
                                         }
