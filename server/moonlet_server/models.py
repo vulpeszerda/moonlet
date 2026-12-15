@@ -190,6 +190,23 @@ class FilesTidy(Base):
     state: Mapped[str] = mapped_column(String(16), default="open", index=True)
 
 
+class FilesReadAllow(Base):
+    """파일 노바가 스스로 읽어도 되는 폴더(LEADER-1362 1번 2단계, 명세 UX-435 · 집주인 결정 UP-417 D — files_scope.py).
+
+    기본 세 폴더(문서·다운로드·데스크톱)는 표 없이 읽는다. 그 밖은 집주인이 허락한 줄(allowed 참)만,
+    기본 폴더를 빼 달라고 하면 allowed 거짓 줄. device는 도구의 target(맥미니 server · 연결된 PC id · local). 새 표(UP-76).
+    """
+
+    __tablename__ = "files_read_allow"
+    __table_args__ = (UniqueConstraint("device", "folder"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device: Mapped[str] = mapped_column(String(128))
+    folder: Mapped[str] = mapped_column(String(4096))
+    allowed: Mapped[bool] = mapped_column(default=True)
+    added_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class Message(Base):
     __tablename__ = "messages"
 

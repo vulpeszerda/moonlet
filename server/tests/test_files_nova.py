@@ -35,7 +35,8 @@ def test_pack_tools_match_engine_and_library_stays_read_only():
     assert nova_packs.greeting(files).split("\n") == [
         "이름을 몰라도 물어보면 찾아요", "보고 있는 폴더·파일을 알고 있어요", "바꾸기 전에 먼저 보여 주고 물어봐요", nova_packs.NOTE]
     # 찾기 규칙(UX-435): find로 찾고, 위치 꼴, 꺼진 기기 알림. 내용은 이제 read로 읽는다(LEADER-1360)
-    for phrase in ("find로 찾는다", "<기기> · <폴더 경로> · <이름> (<날짜>)", "3개까지 번호로", "꺼져 있어 거기는 못 봤어요", "찾은 파일을 read"):
+    for phrase in ("find로 찾는다", "위치 줄은 늘 기기 이름부터: `<기기> · <폴더> · <이름> (<날짜>)`", "3개까지 번호로", "꺼져 있어 거기는 못 봤어요",
+                   "맞을 법한 파일 1~3개만 읽어", "근거 파일 위치를 답 끝에 적는다"):
         assert phrase in files.prompt, phrase
     assert "파일 내용은 아직 못 읽는다" not in files.prompt
     assert "find" not in " ".join(library.own_tools)  # 서재 노바엔 없다

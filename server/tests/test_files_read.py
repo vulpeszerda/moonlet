@@ -254,6 +254,7 @@ def test_pdf_text_and_scanned():
 
 def _post(client, op, path, **args):  # noqa: F811
     local = TestClient(create_rc_local_app(client.app, "t" * 20))
+    args = {"why": "pointed", **args}  # 집주인이 가리킨 파일(엔진이 맞대 본 값) — 폴더 규칙은 test_files_scope.py
     return local.post(f"/files/{op}", json={"target": f"files:file:server:{path}", "args": {"target": "server", "path": str(path), **args}},
                       headers=AUTH).json()["data"]
 
@@ -369,7 +370,7 @@ def test_phone_reads_download_zip_through_open_chat(client):  # noqa: F811
         # 다른 대화(8)는 이 휴대폰이 열지 않았다
         assert "열어 둔 동안만" in run_local("read", 8, path=path).result(5)["error"]
         # 앱이 오류로 답하면 그 글 그대로
-        got = _serve(conn, run_local("read", 7, path="/nope"), lambda f: (False, {"code": "not_found", "message": "파일이 없어요"}))
+        got = _serve(conn, run_local("read", 7, path="/nope", why="pointed"), lambda f: (False, {"code": "not_found", "message": "파일이 없어요"}))
         assert got["error"] == "파일이 없어요"
         # 바꾸기는 여전히 거절(서버가 기기에 보내지 않는다)
         assert "아직 바꿀 수 없어요" in run_local("trash", 7, paths=[path]).result(5)["error"]

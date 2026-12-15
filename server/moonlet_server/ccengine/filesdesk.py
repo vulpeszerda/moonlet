@@ -12,13 +12,42 @@ import asyncio
 from . import profile
 from . import screen as link
 from .errors import EngineError
-from .files_mcp import FILE_OPS, FIND_PER_TURN, OPS, PATHS_MAX, SAID_OPS
-from .newsconf import said_recently
+from .files_mcp import COMPARE, FILE_OPS, FIND_PER_TURN, OPS, PATHS_MAX, READ_TEXT_MAX, SAID_OPS
+from .newsconf import _norm, said_recently
 
 ARGS_MAX = 600_000  # 도구 인자 글자 수 한도(경로 4096자 × 100개 + 여유)
 READ_WAIT = 150.0  # 파일 읽기(zip 진단 등)는 서버가 90초까지 읽는다 — 그보다 넉넉히
 _finds: dict[tuple[int, int], int] = {}  # (세션, 턴) → 이 답에서 부른 find 수(UX-435 — 한 답에 5번까지)
 _FINDS_KEEP = 500
+_reads: dict[tuple, int] = {}  # (세션, 턴, 기기, 경로) → 이 답에서 읽은 글 바이트(UX-435 3절 — 한 파일 1MB까지)
+
+
+def _pointed(engine, sid: int, path: str) -> bool:
+    """why=pointed의 근거: 경로가 이 대화의 '보던 화면'(user 줄 seen — 고른 파일 목록 포함)에 있거나,
+    집주인 메시지에 그 경로·파일 이름(확장자 빼고도)이 있다. 앱이 대신 보낸 말(origin)은 집주인 말로 치지 않는다."""
+    p = str(path or "").strip()
+    name = p.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+    if not name:
+        return False
+    stem = name.rsplit(".", 1)[0] if "." in name[1:] else name
+    events = engine.store.events_of(sid, ("user",))
+    seen = [str(e["data"].get("seen") or "").lower() for e in events]
+    said = [_norm(e["data"].get("text")).lower() for e in events if not e["data"].get("origin")]
+    low_p, low_n, low_s = p.lower(), name.lower(), _norm(stem).lower()
+    if any(low_p in s or low_n in s for s in seen if s):
+        return True
+    return any(low_p in t or low_n in t or (len(low_s) >= 2 and low_s in t) for t in said)
+
+
+def _why(engine, sid: int, args: dict) -> str:
+    return "pointed" if args.get("why") == "pointed" and _pointed(engine, sid, str(args.get("path") or "")) else "self"
+
+
+def _read_key(sid: int, turn_id: int, args: dict) -> tuple:
+    if len(_reads) >= _FINDS_KEEP * 4:
+        for old in list(_reads)[:_FINDS_KEEP * 2]:
+            _reads.pop(old, None)
+    return (sid, turn_id, str(args.get("target") or ""), str(args.get("path") or ""))
 
 
 def _find_spent(sid: int, turn_id: int) -> bool:
@@ -59,12 +88,23 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
         return {"ok": False, "error": bad}
     if op == "find" and _find_spent(sid, turn_id):
         return {"ok": False, "error": f"한 답에서 find는 {FIND_PER_TURN}번까지다 — 지금까지 찾은 것으로 답하고, 못 찾았으면 그렇다고 말해라"}
+    # 읽을 폴더 규칙의 why(UX-435 1절): 노바가 pointed라 해도 근거가 대화에 없으면 self — 서버는 엔진이 정한 값만 본다
+    if op in FILE_OPS:
+        args = {**args, "why": _why(engine, sid, args)}
+    elif op == COMPARE:
+        args = {**args, **{k: {**v, "why": _why(engine, sid, v)} for k in ("a", "b") if isinstance(v := args.get(k), dict)}}
+    key = _read_key(sid, turn_id, args) if op == "read" else None
+    if key and _reads.get(key, 0) >= READ_TEXT_MAX:
+        return {"ok": False, "error": f"이 답에서 이 파일은 글 {READ_TEXT_MAX // 1024 // 1024}MB까지 읽었다 — 더 읽지 말고 읽은 데까지로 답하고, "
+                                      "'앞 N쪽만 요약했어요'처럼 어디까지 읽었는지 밝혀라"}
     # session: 이 휴대폰 파일(local) 읽기는 이 대화를 열어 둔 앱이 읽어 넘긴다 — 서버가 그 기기를 찾는다(LEADER-1360)
     body = {"target": s["scope_target"], "args": args, "session": sid}
-    wait = READ_WAIT if op in FILE_OPS else link.TIMEOUT
+    wait = READ_WAIT if op in FILE_OPS or op == COMPARE else link.TIMEOUT
     try:
         out = await asyncio.to_thread(link.request, engine.cfg.rc_url, engine.cfg.rc_token_file, "POST", f"/files/{op}", body, wait)
     except EngineError as e:
         return {"ok": False, "error": f"Moonlet 서버에 묻지 못했다 — {e.detail}. 그대로 알려라"}
     data = (out or {}).get("data") or {}
+    if key and isinstance(data.get("text"), str):
+        _reads[key] = _reads.get(key, 0) + len(data["text"].encode())
     return data if "ok" in data else {"ok": True, **data}

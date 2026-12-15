@@ -206,14 +206,17 @@ async def inspect(src: Source) -> dict[str, Any]:
 
 # ---- 글·PDF·그림 ----
 
-async def read(src: Source, offset: int = 0) -> dict[str, Any]:
-    """종류를 보고 글(offset부터 64KB) · PDF 글 · 그림 축소 한 장. 압축·바이너리는 종류만(목록은 archive_list·zip_check)."""
+async def read(src: Source, offset: int = 0, page: int = 1) -> dict[str, Any]:
+    """종류를 보고 글(offset부터 64KB) · PDF 글(page쪽부터 64KB, LEADER-1362 2번 이어 읽기) · docx 글(offset부터) · 그림 축소 한 장.
+    압축·바이너리는 종류만(목록은 archive_list·zip_check)."""
     info = await inspect(src)
     key = info["kind"]
     if key in ("text", "empty") or (key == "binary" and offset > 0):
         return await _text(src, offset, info)
     if key == "pdf":
-        return {**info, **await _in_thread(src, _pdf)}
+        return {**info, **await _in_thread(src, lambda f: _pdf(f, page))}
+    if key == "zip" and src.name.lower().endswith(".docx"):
+        return {**info, **await _in_thread(src, lambda f: _docx_part(f, offset))}
     if key == "image":
         return {**info, **await _image(src)}
     hint = {"zip": "속은 archive_list로 보고, 왜 안 열리는지는 zip_check로 본다",
@@ -233,34 +236,180 @@ async def _text(src: Source, offset: int, info: dict) -> dict[str, Any]:
     return out
 
 
-def _pdf(f: RangeFile) -> dict[str, Any]:
+def _pdf_reader(f: RangeFile):
+    """→ (reader, None) 또는 (None, 못 읽는 까닭 note)."""
     from pypdf import PdfReader  # 서버에서만 쓰는 무거운 꾸러미 — 처음 부를 때 읽는다
 
+    reader = PdfReader(f, strict=False)
+    if reader.is_encrypted:
+        try:
+            reader.decrypt("")
+        except Exception:
+            return None, "암호가 걸린 PDF라 글을 꺼낼 수 없어요"
+    return reader, None
+
+
+def _pdf(f: RangeFile, start: int = 1) -> dict[str, Any]:
+    """start쪽(1부터)부터 글 64KB. 다 못 담았으면 next_page(그 쪽부터 다시 부르면 이어진다)."""
     try:
-        reader = PdfReader(f, strict=False)
-        if reader.is_encrypted:
-            try:
-                reader.decrypt("")
-            except Exception:
-                return {"text": None, "pages": None, "note": "암호가 걸린 PDF라 글을 꺼낼 수 없어요"}
+        reader, note = _pdf_reader(f)
+        if reader is None:
+            return {"text": None, "pages": None, "note": note}
         pages = len(reader.pages)
-        parts, size = [], 0
-        for i, page in enumerate(reader.pages):
-            t = (page.extract_text() or "").strip()
-            if t:
-                parts.append(f"[{i + 1}쪽]\n{t}")
-                size += len(t.encode())
+        start = max(1, min(int(start), pages or 1))
+        parts: list[str] = []
+        size, last, note = 0, start - 1, None
+        for i in range(start - 1, pages):
+            t = (reader.pages[i].extract_text() or "").strip()
+            part = f"[{i + 1}쪽]\n{t}" if t else ""
+            if parts and size + len(part.encode()) > TEXT_MAX:
+                break  # 이 쪽은 다음 부름에 통째로
+            if part:
+                parts.append(part)
+                size += len(part.encode()) + 2
+            last = i + 1
             if size >= TEXT_MAX:
                 break
         text = "\n\n".join(parts)
-        if not text:
+        if not text and start == 1:
             return {"text": "", "pages": pages, "note": f"글이 없는 PDF예요({pages}쪽) — 스캔한 그림으로만 된 것 같아요"}
-        cut = text.encode()[:TEXT_MAX].decode("utf-8", errors="ignore")
-        return {"text": cut, "pages": pages, "more": len(cut) < len(text)}
+        if len(text.encode()) > TEXT_MAX:  # 한 쪽이 64KB를 넘었다 — 그 쪽은 앞부분만
+            text = text.encode()[:TEXT_MAX].decode("utf-8", errors="ignore")
+            note = f"{last}쪽이 길어 앞부분만 담았어요"
+        out: dict[str, Any] = {"text": text, "pages": pages, "page": start, "to_page": last, "more": last < pages}
+        if last < pages:
+            out["next_page"] = last + 1
+        if note:
+            out["note"] = note
+        return out
     except Stop:
         return {"text": None, "note": "PDF가 커서 정해진 양 안에 다 못 읽었어요"}
     except Exception as e:  # 깨진 PDF — 어떤 오류인지만 짧게
         return {"text": None, "note": f"PDF를 읽지 못했어요(깨졌을 수 있어요): {type(e).__name__}: {str(e)[:200]}"}
+
+
+def _docx_text(f: RangeFile) -> str:
+    """docx(zip 속 word/document.xml)의 글만 — 문단마다 한 줄. 표 칸은 탭으로."""
+    import html
+    import re as _re
+    with zipfile.ZipFile(f) as z:
+        xml = z.read("word/document.xml").decode("utf-8", errors="replace")
+    xml = _re.sub(r"</w:p>", "\n", xml)
+    xml = _re.sub(r"<w:tab/>|</w:tc>", "\t", xml)
+    xml = _re.sub(r"<w:br/>", "\n", xml)
+    return html.unescape(_re.sub(r"<[^>]+>", "", xml)).strip()
+
+
+def _docx_part(f: RangeFile, offset: int) -> dict[str, Any]:
+    try:
+        raw = _docx_text(f).encode()
+    except Stop:
+        return {"text": None, "note": "문서가 커서 정해진 양 안에 다 못 읽었어요"}
+    except Exception as e:
+        return {"text": None, "note": f"docx 글을 꺼내지 못했어요(깨졌을 수 있어요): {type(e).__name__}"}
+    offset = max(0, min(offset, len(raw)))
+    cut = raw[offset:offset + TEXT_MAX].decode("utf-8", errors="ignore")
+    end = offset + len(cut.encode())
+    out = {"offset": offset, "bytes": len(cut.encode()), "text": cut, "more": end < len(raw)}
+    if end < len(raw):
+        out["next_offset"] = end
+    return out
+
+
+# ---- 두 버전 비교(LEADER-1362 2번, 명세 UX-435 3절) ----
+
+COMPARE_TEXT_MAX = 1024 * 1024  # 한 파일에서 뽑는 글(바이트) — 한 답에서 한 파일 1MB와 같다
+NO_TEXT = "글을 뽑을 수 없어요"
+
+
+def _lines_of(f: RangeFile, key: str, name: str) -> tuple[list[str], list[int | None], bool]:
+    """비교할 줄들과 줄마다 쪽(PDF만, 아니면 None), 1MB에서 잘렸나. 글이 없으면 ValueError(까닭)."""
+    if key == "pdf":
+        reader, note = _pdf_reader(f)
+        if reader is None:
+            raise ValueError(note)
+        lines: list[str] = []
+        pages: list[int | None] = []
+        size, cut = 0, False
+        for i, page in enumerate(reader.pages):
+            for ln in (page.extract_text() or "").splitlines():
+                if size >= COMPARE_TEXT_MAX:
+                    cut = True
+                    break
+                lines.append(ln.rstrip())
+                pages.append(i + 1)
+                size += len(ln.encode()) + 1
+            if cut:
+                break
+        if not any(x.strip() for x in lines):
+            raise ValueError(f"{NO_TEXT} — 글이 없는 PDF(스캔한 그림)예요")
+        return lines, pages, cut
+    if key == "zip" and name.lower().endswith(".docx"):
+        raw = _docx_text(f).encode()
+    elif key in ("text", "empty"):
+        raw = f.pread(0, COMPARE_TEXT_MAX + 1)
+    else:
+        raise ValueError(f"{NO_TEXT} — 글·PDF·docx만 비교해요")
+    cut = len(raw) > COMPARE_TEXT_MAX
+    text = _decode(raw[:COMPARE_TEXT_MAX])[0]
+    lines = [ln.rstrip() for ln in text.splitlines()]
+    return lines, [None] * len(lines), cut
+
+
+async def text_lines(src: Source) -> tuple[list[str], list[int | None], bool]:
+    """비교용 글 뽑기 — 못 뽑으면 ValueError(한국어 까닭)."""
+    head = await src.read(0, 512) if src.size else b""
+    key = sniff(head)[0]
+    if key not in ("pdf", "text", "empty", "zip") or (key == "zip" and not src.name.lower().endswith(".docx")):
+        if src.name.lower().endswith((".hwp", ".hwpx")):
+            raise ValueError(f"{NO_TEXT} — 한글(hwp) 문서는 아직 글을 못 꺼내요")
+        raise ValueError(f"{NO_TEXT} — 글·PDF·docx만 비교해요")
+
+    def run(f: RangeFile):
+        try:
+            return _lines_of(f, key, src.name)
+        except Stop:
+            raise ValueError("파일이 커서 정해진 양 안에 다 못 읽었어요") from None
+        except ValueError:
+            raise
+        except Exception as e:
+            raise ValueError(f"{NO_TEXT} — 깨졌을 수 있어요({type(e).__name__})") from None
+
+    return await _in_thread(src, run)
+
+
+def _where(pages: list[int | None], i: int) -> str:
+    if i < len(pages) and pages[i] is not None:
+        return f"{pages[i]}쪽"
+    return f"{i + 1}줄"
+
+
+def diff(a: tuple[list[str], list[int | None]], b: tuple[list[str], list[int | None]]) -> dict[str, Any]:
+    """줄 단위 차이 — 바뀐 곳(앞뒤 한 줄씩)만. 64KB까지, 넘으면 앞부분만과 남은 곳 수."""
+    import difflib
+    (la, pa), (lb, pb) = a, b
+    groups = list(difflib.SequenceMatcher(None, la, lb, autojunk=False).get_grouped_opcodes(1))
+    hunks: list[str] = []
+    size, shown = 0, 0
+    for g in groups:
+        i1, j1 = g[0][1], g[0][3]
+        lines = [f"@@ 전 {_where(pa, i1)} → 후 {_where(pb, j1)}"]
+        for tag, a1, a2, b1, b2 in g:
+            if tag == "equal":
+                lines += [f"  {x}" for x in la[a1:a2]]
+            else:
+                lines += [f"- {x}" for x in la[a1:a2]] + [f"+ {x}" for x in lb[b1:b2]]
+        block = "\n".join(lines)
+        if size + len(block.encode()) > TEXT_MAX and shown:
+            break
+        hunks.append(block)
+        size += len(block.encode()) + 1
+        shown += 1
+    out: dict[str, Any] = {"changes": len(groups), "diff": "\n".join(hunks)}
+    if shown < len(groups):
+        out["more"] = len(groups) - shown
+        out["note"] = f"바뀐 곳이 많아 앞부분 {shown}곳만 — 남은 곳 {len(groups) - shown}곳"
+    return out
 
 
 async def _image(src: Source) -> dict[str, Any]:
@@ -743,11 +892,15 @@ async def run(src: Source, op: str, args: dict[str, Any]) -> dict[str, Any]:
     offset = args.get("offset") or 0
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         return {"ok": False, "error": "offset은 0 이상 정수(바이트 자리)다"}
+    page = args.get("page")
+    page = 1 if page is None else page
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+        return {"ok": False, "error": "page는 1 이상 정수(PDF 쪽 — 앞 결과의 next_page)다"}
     match op:
         case "inspect":
             return await inspect(src)
         case "read":
-            return await read(src, offset)
+            return await read(src, offset, page)
         case "zip_check":
             return await _in_thread(src, zip_check)
         case "archive_list":
@@ -760,4 +913,4 @@ async def run(src: Source, op: str, args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": False, "error": "모르는 읽기 도구"}
 
 
-__all__ = ["Source", "run", "sniff", "zip_check", "archive_list", "archive_read", "RangeFile"]
+__all__ = ["Source", "run", "sniff", "zip_check", "archive_list", "archive_read", "RangeFile", "text_lines", "diff"]

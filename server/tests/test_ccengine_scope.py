@@ -57,6 +57,7 @@ def test_scoped_session_runs_read_only_harness_in_module_home(eng, home, tmp_pat
     assert call["prompt"] == "# 맥락\n- DV-45 처리 중\n\n# 이번 질문\n요즘 뭐 해?"
     evs = eng.events(sid)
     assert [e["data"]["text"] for e in evs if e["kind"] == "user"] == ["요즘 뭐 해?"]
+    assert not [e for e in evs if e["kind"] == "user" and "seen" in e["data"]]  # 맥락은 파일 노바만 남긴다(아래)
     assert "turn_end" in kinds(evs)
 
     # 이어 묻기: 같은 CLI 세션을 --resume, 하네스는 턴마다 새로(모델이 바뀌면 세션 모델도)
@@ -77,6 +78,16 @@ def test_scoped_sessions_stay_out_of_griffin_lists_and_events_carry_scope(eng, h
     assert eng.get("/v1/sessions", params={"scope": "tf_module", "target": "tftf:/:/UX"}) == []  # 다른 모듈 대화와 섞이지 않는다
     ev = eng.events(sid)[0]
     assert eng.engine.event_line(ev)["scope"] == "tf_module"  # 서버가 그리핀 알림·목록 갱신에서 뺀다
+
+
+def test_files_nova_keeps_screen_context_on_user_line(eng, home):
+    # 파일 노바: 앱이 넘긴 '보던 화면'을 user 줄 seen에 남긴다 — 읽기 도구 why=pointed 근거(filesdesk, UX-435). 대화 글은 그대로
+    seen = "## 보던 화면\n고른 파일: /Users/stella/Pictures/a.jpg"
+    body = {"text": "이거 봐 줘", "scope": "nova", "target": "files", "harness": harness(home, tools=()), "context": seen}
+    sid = eng.post("/v1/sessions", body)["session"]["id"]
+    eng.wait_idle(sid)
+    [user] = [e for e in eng.events(sid) if e["kind"] == "user"]
+    assert user["data"]["text"] == "이거 봐 줘" and user["data"]["seen"] == seen
 
 
 def test_scoped_session_refuses_what_its_plugin_lacks(eng, home):
