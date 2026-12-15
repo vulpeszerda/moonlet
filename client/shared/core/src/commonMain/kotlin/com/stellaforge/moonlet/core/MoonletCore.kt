@@ -53,6 +53,9 @@ import com.stellaforge.moonlet.core.vpn.VpnManager
 import com.stellaforge.moonlet.core.vpn.VpnTunnel
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -254,6 +257,10 @@ class MoonletCore(private val platform: PlatformServices) {
     @Volatile
     private var userJob: Job? = null
 
+    /** 마지막으로 메뉴 목록을 받은(받으러 간) 때([refreshMenus]). init보다 먼저 둔다. */
+    @Volatile
+    private var menusAt: TimeMark? = null
+
     private fun launchForUser(block: suspend CoroutineScope.() -> Unit) {
         val job = userJob ?: return
         scope.launch(job) {
@@ -314,7 +321,11 @@ class MoonletCore(private val platform: PlatformServices) {
             var wasConnected = false
             realtime.state.collect { state ->
                 val connected = state == ConnectionState.Connected
-                if (connected && !wasConnected) ui.invalidate(setOf(ServerUiRepository.ALL_TOPICS))
+                if (connected && !wasConnected) {
+                    ui.invalidate(setOf(ServerUiRepository.ALL_TOPICS))
+                    // 끊긴 동안(자고 깬 PC 등) 서버에 생긴 메뉴도 받는다 — 데스크톱·웹은 앞으로 오기 신호가 없다(LEADER-1355).
+                    refreshMenus()
+                }
                 wasConnected = connected
             }
         }
@@ -331,6 +342,8 @@ class MoonletCore(private val platform: PlatformServices) {
     private fun onSignedIn() {
         userJob?.cancel()
         userJob = SupervisorJob(scope.coroutineContext[Job])
+        // 메뉴 목록은 로그인(복원)하며 방금 받았다
+        menusAt = TimeSource.Monotonic.markNow()
         // 그리핀 기기 기억의 주인 = 서버(공개 주소 — LAN·Tailscale은 같은 서버의 다른 길) + 사용자(#580)
         chatCache.open("${platform.apiBaseUrl}|${session.context.value.userId}")
         // 앱이 살아 있는 동안 웹소켓은 항상 붙어 있게 한다.
@@ -341,6 +354,16 @@ class MoonletCore(private val platform: PlatformServices) {
         refreshBadges()
         usage.track("app_start", detail = "cold")
         scope.launch { usage.flush() }
+    }
+
+    /**
+     * 메뉴·권한 목록(/api/me)을 다시 받는다 — 앱이 떠 있는 동안 서버에 생긴 메뉴를 알게(LEADER-1355).
+     * 앞으로 오기와 웹소켓 다시 붙기는 거의 같이 오니 [MENUS_MIN_GAP] 안에는 한 번만 간다.
+     */
+    private fun refreshMenus() {
+        if (menusAt?.let { it.elapsedNow() < MENUS_MIN_GAP } == true) return
+        menusAt = TimeSource.Monotonic.markNow()
+        launchForUser { session.refresh() }
     }
 
     /** 세션 잠금 안에서 불린다 — 세션을 다시 부르지 않는다. 그 사이 사용자 범위 결과는 쓰이지 않는다. */
@@ -375,6 +398,8 @@ class MoonletCore(private val platform: PlatformServices) {
         if (session.state.value is SessionState.SignedIn) {
             scope.launch { updates.check() }
             refreshBadges()
+            // 메뉴 목록(/api/me)도 다시 받는다 — 앱이 떠 있는 동안 서버에 생긴 메뉴가 '전체'에서 안 열렸다(LEADER-1355).
+            refreshMenus()
             usage.track("app_start", detail = "resume")
             scope.launch { usage.flush() }
         }
@@ -383,6 +408,9 @@ class MoonletCore(private val platform: PlatformServices) {
 
 /** 주소 고르기 측정 이벤트(AR-36 9절). target = lan·lan-a·ts·public, detail = probe(확인)·switch(쓰는 주소가 바뀜)·update(앱 업데이트 내려받기). */
 private const val NET_ROUTE = "net_route"
+
+/** 메뉴 목록을 다시 받는 가장 짧은 간격(앞으로 오기 + 웹소켓 다시 붙기가 겹칠 때 한 번만). */
+private val MENUS_MIN_GAP = 30.seconds
 
 /** 메뉴 [menu] 안의 서버 정의 화면 [route]([params]) — SDUI navigate 명령과 같은 값. */
 data class ScreenLink(val menu: String, val route: String, val params: Map<String, String>) {
