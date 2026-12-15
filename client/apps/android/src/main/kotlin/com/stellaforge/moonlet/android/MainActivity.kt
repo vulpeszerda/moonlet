@@ -14,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.stellaforge.moonlet.core.ScreenLink
 import com.stellaforge.moonlet.ui.MoonletApp
 import io.sentry.Sentry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 
@@ -23,6 +25,22 @@ class MainActivity : ComponentActivity() {
     // 시스템 VPN 연결 동의 창. 결과는 화면이 다시 만들어져도(회전 등) 터널 쪽에서 기다리던 연결 요청으로 간다.
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         (application as MoonletApplication).vpnTunnel.onConsentResult(it.resultCode == RESULT_OK)
+    }
+
+    // 자동 백업 스위치를 처음 켤 때 사진 권한(LEADER-1361 8번). 답은 기다리던 쪽으로
+    private var permissionAnswer: CompletableDeferred<Boolean>? = null
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        permissionAnswer?.complete(result.isNotEmpty() && result.values.all { it })
+        permissionAnswer = null
+    }
+
+    /** 권한을 묻는다(메인 스레드에서). 앞서 묻던 것은 거절로 끝낸다. */
+    fun askPermissions(names: Array<String>): Deferred<Boolean> {
+        permissionAnswer?.complete(false)
+        return CompletableDeferred<Boolean>().also {
+            permissionAnswer = it
+            permissions.launch(names)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

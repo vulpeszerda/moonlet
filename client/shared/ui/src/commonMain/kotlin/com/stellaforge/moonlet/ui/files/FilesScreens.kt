@@ -75,7 +75,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.stellaforge.moonlet.core.files.BackupProgress
+import com.stellaforge.moonlet.core.files.BackupResult
 import com.stellaforge.moonlet.core.files.Conflict
+import com.stellaforge.moonlet.core.files.PhoneBackup
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
@@ -114,6 +117,7 @@ import com.stellaforge.moonlet.ui.components.FloatingAction
 import com.stellaforge.moonlet.ui.components.FloatingHeight
 import com.stellaforge.moonlet.ui.components.ListGroup
 import com.stellaforge.moonlet.ui.components.ListRow
+import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletCard
 import com.stellaforge.moonlet.ui.components.MoonletChip
@@ -540,13 +544,15 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             val card = cards?.firstOrNull { it.target.id == t.id }
             BottomSheet(close) {
                 SheetFrame(t.name, close) {
+                    val backup = host.core.backup
                     DeviceSheetBody(t, onRename = if (t.id == LOCAL_TARGET) null else ({ naming = t }), waking = t.id in waking, onWake = { wake(t) },
                         storage = usage, onAnalyze = {
                             close()
                             val access = host.core.localAccess
                             if (t.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
                             else host.open(FILES_STORAGE, storageParams(t, card?.roots))
-                        })
+                        },
+                        backup = if (backup != null && hasBackupSheet(t, true)) ({ BackupControls(host, backup) }) else null)
                 }
             }
         }
@@ -632,13 +638,14 @@ internal fun storageParams(t: FileTarget, roots: FileRoots?, path: String? = nul
 }
 
 /**
- * 기기 시트(LEADER-1361 1번): 준비 안 됐으면 이유 두 줄 → 정보 줄(OS·상태·마지막 연결·원래 이름) → 저장 공간(개선 10번, 켜진 기기만) → [이름 바꾸기].
- * 이 휴대폰/이 PC 시트는 정보 줄 + 저장 공간만([onRename] = null). 8번 자동 백업이 이 휴대폰 시트에 설정을 더한다.
+ * 기기 시트(LEADER-1361 1번): 준비 안 됐으면 이유 두 줄 → 정보 줄(OS·상태·마지막 연결·원래 이름) → 저장 공간(개선 10번, 켜진 기기만)
+ * → 자동 백업(8번, Android "이 휴대폰"만 [backup]) → [이름 바꾸기].
+ * 이 휴대폰/이 PC 시트는 [onRename] = null — 서버 기기 목록에 없어 이름을 못 바꾼다.
  */
 @Composable
 internal fun DeviceSheetBody(
     t: FileTarget, onRename: (() -> Unit)?, nowMillis: Long? = null, waking: Boolean = false, onWake: (() -> Unit)? = null,
-    storage: SheetUsage? = null, onAnalyze: (() -> Unit)? = null,
+    storage: SheetUsage? = null, onAnalyze: (() -> Unit)? = null, backup: (@Composable () -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
@@ -653,9 +660,52 @@ internal fun DeviceSheetBody(
         if (canWake(t) && onWake != null) WakeButton(waking, onWake, Modifier.fillMaxWidth().testTag("sheet-wake"))
         // 꺼진 기기는 묶음을 숨긴다 — 위 "꺼져 있음"이 이미 있다
         if (t.online && storage != null && onAnalyze != null) Box(Modifier.padding(vertical = Space.SM)) { DeviceStorage(storage, onAnalyze) }
+        backup?.invoke()
         onRename?.let { MoonletButton("이름 바꾸기", it, Modifier.fillMaxWidth().testTag("device-rename"), variant = ButtonVariant.TONAL) }
     }
 }
+
+/**
+ * 기기 시트의 "자동 백업" 묶음(LEADER-1361 8번, UX-434 #8): 스위치 줄 → 마지막 백업 한 줄(처음이면 없음) → [지금 백업].
+ * 늘 보이는 버튼은 늘지 않는다 — 시트 안에만 있다.
+ */
+@Composable
+internal fun BackupSection(
+    on: Boolean, last: BackupResult?, progress: BackupProgress?, onToggle: (Boolean) -> Unit, onRunNow: () -> Unit, nowMillis: Long? = null,
+) {
+    val c = MoonletTheme.colors
+    CompositionLocalProvider(LocalListRowSide provides 0.dp) {
+        ListRow("자동 백업", Modifier.testTag("backup-row"), supporting = BACKUP_HINT, supportingStyle = MaterialTheme.typography.labelSmall,
+            trailing = { MoonletSwitch(on, onToggle, Modifier.testTag("backup-switch")) })
+    }
+    (if (nowMillis != null) backupLastLine(last, nowMillis) else backupLastLine(last))?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, color = if (last?.error != null) c.danger else c.text, modifier = Modifier.testTag("backup-last"))
+    }
+    MoonletButton(backupButtonLabel(progress), onRunNow, Modifier.fillMaxWidth().testTag("backup-now"), variant = ButtonVariant.TONAL,
+        loading = progress != null)
+}
+
+/** 이 휴대폰 시트에 싣는 자동 백업 — 스위치(처음 켤 때 사진 권한)와 [지금 백업](맥미니 꺼짐·로그인 풀림은 스낵바로). */
+@Composable
+internal fun BackupControls(host: NativeHost, backup: PhoneBackup) {
+    val on by backup.enabled.collectAsState()
+    val last by backup.last.collectAsState()
+    val progress by backup.progress.collectAsState()
+    BackupSection(on, last, progress,
+        onToggle = { want ->
+            host.scope.launch { if (!backup.setEnabled(want) && want) host.toast(BACKUP_DENIED) }
+        },
+        // 시트를 닫거나 폴더로 들어가도 이어 돈다(메뉴 범위). 도는 중에 다시 누르면 run이 null — 아무 일 없음
+        onRunNow = {
+            host.work.launch {
+                val r = backup.run("now") ?: return@launch
+                r.error?.let { host.toast(it) }
+            }
+        })
+}
+
+/** Android "이 휴대폰" 카드 머리가 기기 시트(자동 백업)를 여나 — 백업이 있는 앱(Android)만. 데스크톱 "이 PC"는 지금처럼 안 연다. */
+internal fun hasBackupSheet(t: FileTarget, backupAvailable: Boolean) = backupAvailable && t.id == LOCAL_TARGET && t.os == "android"
 
 /** 꺼져 있고 맥미니가 깨울 수 있는 데스크톱인가 — [켜기]를 보인다. */
 internal fun canWake(t: FileTarget) = !t.online && t.wakeable && t.kind == "desktop"

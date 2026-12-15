@@ -155,6 +155,26 @@ def test_local_upload_chunks(client, tmp_path):
     assert _upload(client, owner, tmp_path, "empty.txt", b"")["state"] == "done" and (tmp_path / "empty.txt").exists()
 
 
+def test_backup_log_one_line_per_run(client):
+    """휴대폰 자동 백업(LEADER-1361 8번): 파일은 올리기 API로 가고, 한 번 돌 때마다 files_log에 op=backup 한 줄(개수 포함)."""
+    owner = login(client, OWNER)
+    r = client.post("/api/files/backup-log", json={"device": "갤럭시 S24", "trigger": "now", "count": 24, "skipped": 3, "ms": 1200},
+                    headers=owner)
+    assert r.json() == {"ok": True}
+    r = client.post("/api/files/backup-log", json={"device": "갤럭시 S24", "count": 2, "failed": 1, "error": "맥미니에 닿지 않아요"},
+                    headers=owner)
+    assert r.status_code == 200
+    rows = [x for x in logs(client) if x["op"] == "backup"]
+    assert [(x["device"], x["trigger"], x["count"], x["ok"], x["error"]) for x in rows] == [
+        ("갤럭시 S24", "auto", 2, False, "맥미니에 닿지 않아요"), ("갤럭시 S24", "now", 24, True, None)]
+    assert rows[1]["skipped"] == 3 and rows[1]["target"] == "server" and "failed" not in rows[1] and rows[0]["failed"] == 1
+
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    r = client.post("/api/files/backup-log", json={"device": "x", "count": 1}, headers=kid)
+    assert (r.status_code, r.json()["error"]) == (403, "not_owner")
+
+
 def test_local_mkdir_rename_trash(client, tmp_path):
     owner = login(client, OWNER)
     post = lambda op, **body: client.post(f"/api/files/server/{op}", json=body, headers=owner)
