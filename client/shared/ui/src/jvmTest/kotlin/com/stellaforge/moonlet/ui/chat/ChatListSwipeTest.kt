@@ -113,12 +113,15 @@ class ChatListSwipeTest {
     private inner class Scene(val w: Int, val h: Int, val d: Int, val mode: ThemeMode = ThemeMode.LIGHT, content: @Composable () -> Unit) : AutoCloseable {
         var soft = 0
         var bg = 0
+        var undoInk = 0
         val spot = SnackbarSpot()
         private var t = 0L
         val scene = ImageComposeScene(w * d, h * d, Density(d.toFloat())) {
             MoonletTheme(mode, 1f) {
                 soft = MoonletTheme.colors.accentSoft.toArgb()
                 bg = MoonletTheme.colors.bg.toArgb()
+                // 스낵바 [되돌리기] 글자색(M3 Snackbar 기본 actionColor = inversePrimary)
+                undoInk = androidx.compose.material3.SnackbarDefaults.actionColor.toArgb()
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp, LocalSnackbar provides spot) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
                         Box(Modifier.fillMaxSize()) {
@@ -150,6 +153,14 @@ class ChatListSwipeTest {
          */
         fun send(type: PointerEventType, at: Offset, buttons: PointerButtons? = null, button: PointerButton? = null) =
             scene.sendPointerEvent(type, at, timeMillis = t / 1_000_000L, buttons = buttons, button = button)
+
+        /** 아래 [fromBottomDp] dp 띠에서 [color] 픽셀이 모인 곳의 가운데(dp). 없으면 null. */
+        fun inkCenter(color: Int, fromBottomDp: Int = 120): Offset? {
+            val b = Bitmap.makeFromImage(image())
+            var n = 0; var sx = 0L; var sy = 0L
+            for (y in (h - fromBottomDp) * d until h * d) for (x in 0 until w * d) if (b.getColor(x, y) == color) { n++; sx += x; sy += y }
+            return if (n == 0) null else Offset(sx.toFloat() / n / d, sy.toFloat() / n / d)
+        }
 
         fun tap(xDp: Float, yDp: Float) {
             val at = Offset(xDp * d, yDp * d)
@@ -243,12 +254,10 @@ class ChatListSwipeTest {
             assertEquals("보관했어요", s.spot.host.currentSnackbarData?.visuals?.message)
             assertEquals("되돌리기", s.spot.host.currentSnackbarData?.visuals?.actionLabel)
             // 4. [되돌리기] → 다시 열기, 그 자리에 다시 나타난다
-            var yy = PHONE_H - 20f
-            while ("reopen:${swipeable.id}" !in repo.calls && yy > PHONE_H - 100f) {
-                var x = PHONE_W - 80f
-                while ("reopen:${swipeable.id}" !in repo.calls && x > PHONE_W - 180f) { s.tap(x, yy); x -= 12f }
-                yy -= 8f
-            }
+            // [되돌리기]는 글자색으로 자리를 찾아 한 번만 누른다. 알림은 실제 시계 5초 뒤 사라지는데(showUndo),
+            // 예전처럼 격자를 여러 번 눌러 찾으면 전체 묶음에서 기계가 바쁠 때 그 사이 5초가 지나 실패했다(#1048)
+            val undoAt = assertNotNull(s.inkCenter(s.undoInk), "알림에 [되돌리기] 글자가 보인다")
+            s.tap(undoAt.x, undoAt.y)
             assertTrue("reopen:${swipeable.id}" in repo.calls, "알림의 [되돌리기]는 다시 열기")
             s.frames(5)
             s.save("phone-4-undo-appearing")
