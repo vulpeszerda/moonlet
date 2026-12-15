@@ -1,22 +1,12 @@
 package com.stellaforge.moonlet.ui.files
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Surface
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileRoot
 import com.stellaforge.moonlet.core.files.FileRoots
@@ -24,27 +14,15 @@ import com.stellaforge.moonlet.core.files.FileSearch
 import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.network.ApiException
-import com.stellaforge.moonlet.core.settings.ThemeMode
-import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
-import com.stellaforge.moonlet.ui.common.LocalTopBar
-import com.stellaforge.moonlet.ui.common.MoonletTopBar
-import com.stellaforge.moonlet.ui.common.ScreenScaffold
-import com.stellaforge.moonlet.ui.common.TopBarState
-import com.stellaforge.moonlet.ui.sdui.ScreenSearch
-import com.stellaforge.moonlet.ui.sdui.ScreenSearchState
-import com.stellaforge.moonlet.ui.sdui.searchBottom
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
-import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
-import org.jetbrains.skia.EncodedImageFormat
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 파일 첫 화면 "모든 기기에서 찾기"(UX-434 4번): 기기별 결과 순서·못 찾은 기기 줄·누르기·스냅샷(결과 있음·없음·찾는 중). */
+/** 파일 첫 화면 "모든 기기에서 찾기"(UX-434 4번): 기기별 결과 순서·못 찾은 기기 줄·누르기. */
 class FilesSearchTest {
     private val now = 1_795_200_000_000L
     private val phone = FileTarget(LOCAL_TARGET, "이 휴대폰", "local", "android", online = true, ready = true)
@@ -166,73 +144,5 @@ class FilesSearchTest {
         }
     }
 
-    @Test
-    fun drawSearch() {
-        val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
-        val out = File(dir, "png").apply { mkdirs() }
-        val problems = listOf(
-            DeviceHits(work, "\\", null, searching = false, problem = "꺼져 있어 못 찾았어요"),
-            DeviceHits(old, "\\", null, searching = false, problem = "업데이트해야 찾을 수 있어요"),
-        )
-        val scenes: Map<String, AllSearch?> = mapOf(
-            "files-home-search" to null,
-            "files-search-results" to AllSearch().apply {
-                query = "보고서"
-                devices = problems + listOf(
-                    DeviceHits(mini, "/", "/", searching = false, entries = miniHits.entries),
-                    DeviceHits(pc, "\\", "C:\\", searching = false, entries = pcHits.entries, truncated = true),
-                )
-            },
-            "files-search-empty" to AllSearch().apply {
-                query = "없는이름"
-                devices = listOf(DeviceHits(mini, "/", "/", searching = false), DeviceHits(pc, "\\", "C:\\", searching = false)) + problems.take(1)
-            },
-            "files-search-searching" to AllSearch().apply {
-                query = "보고서"
-                devices = listOf(DeviceHits(pc, "\\", "C:\\", searching = false, entries = pcHits.entries, truncated = true), DeviceHits(mini, "/", "/"))
-            },
-        )
-        for ((name, s) in scenes) {
-            File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, s))
-            File(out, "$name.dark.phone.png").writeBytes(draw(ThemeMode.DARK, s))
-        }
-    }
-
-    /** 앱 HomeScreen과 같은 짜임: 앱 바 + 목록(결과 또는 기기 카드) + 아래 떠 있는 찾기 칸. */
-    @Composable
-    private fun Home(s: AllSearch?) {
-        val search = remember { ScreenSearchState(open = s != null, query = s?.query.orEmpty()) }
-        ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
-            Box(Modifier.fillMaxSize()) {
-                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-                    if (s != null) searchResults(s, thumb = { _, _ -> null }, onOpen = { _, _ -> }, onOpenFolder = { _, _ -> })
-                    else items(cards.take(3)) { DeviceCard(it, null, {}, {}) }
-                }
-                ScreenSearch(ALL_SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(bottom = searchBottom(LocalBottomBarInset.current)))
-            }
-        }
-    }
-
-    private fun draw(mode: ThemeMode, s: AllSearch?): ByteArray {
-        val scene = ImageComposeScene(360 * 2, 780 * 2, Density(2f)) {
-            MoonletTheme(mode, 1f) {
-                Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                    val bar = remember { TopBarState() }
-                    Box(Modifier.fillMaxSize()) {
-                        CompositionLocalProvider(LocalTopBar provides bar, LocalBottomBarInset provides 0.dp) {
-                            Box(Modifier.fillMaxSize().padding(top = 64.dp)) { Home(s) }
-                        }
-                        MoonletTopBar(bar)
-                    }
-                }
-            }
-        }
-        try {
-            scene.render(0)
-            scene.render(16_000_000L)
-            return scene.render(1_000_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes
-        } finally {
-            scene.close()
-        }
-    }
+    // 스냅샷(결과 있음·없음·찾는 중·0개 기기)은 FilesSnapshotTest에 있다 — ui-snapshot.sh·묶음 검증이 찍는 곳(LEADER-1380).
 }

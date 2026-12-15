@@ -58,6 +58,9 @@ import com.stellaforge.moonlet.ui.reader.KIND_COMIC
 import com.stellaforge.moonlet.ui.reader.KIND_TEXT
 import com.stellaforge.moonlet.ui.reader.ReadingRecord
 import com.stellaforge.moonlet.ui.components.TransferDock
+import com.stellaforge.moonlet.ui.sdui.ScreenSearch
+import com.stellaforge.moonlet.ui.sdui.ScreenSearchState
+import com.stellaforge.moonlet.ui.sdui.searchBottom
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
@@ -279,6 +282,21 @@ class FilesSnapshotTest {
             "files-trash" to { Trash() },
             "files-undo-snackbar" to { Undo(trashedMessage(3)) { Folder(dir(), prefs()) } },
             "files-undo-nova" to { Undo(novaChangedMessage(14)) { Folder(dir(), prefs()) } },
+            // 모든 기기에서 찾기(UX-434 4번, PR #1054 — 장면 보강 LEADER-1380): 찾기 칸만 연 첫 화면 ·
+            // 결과 있음(맥미니 = 내용 일치 줄 포함, STELLA-PC = 일부만 + 못 찾은 기기 줄 둘) · 결과 없음 · 찾는 중(PC 끝, 맥미니 진행 표시) ·
+            // 0개 기기(맥미니 N개, STELLA-PC 0개 — 0개 기기 카드가 사라지는 모습, UX-437 보류 건)
+            "files-home-search" to { SearchHome(null) },
+            "files-search-results" to { SearchHome(search("보고서", searchProblems + listOf(
+                DeviceHits(mini, "/", "/", searching = false, entries = miniHits),
+                DeviceHits(pc, "\\", "C:\\", searching = false, entries = pcHits, truncated = true),
+            ))) },
+            "files-search-empty" to { SearchHome(search("없는이름", listOf(
+                DeviceHits(mini, "/", "/", searching = false), DeviceHits(pc, "\\", "C:\\", searching = false)) + searchProblems.take(1))) },
+            "files-search-searching" to { SearchHome(search("보고서", listOf(
+                DeviceHits(pc, "\\", "C:\\", searching = false, entries = pcHits, truncated = true), DeviceHits(mini, "/", "/")))) },
+            "files-search-zero-device" to { SearchHome(search("보고서", listOf(
+                DeviceHits(mini, "/", "/", searching = false, entries = miniHits),
+                DeviceHits(pc, "\\", "C:\\", searching = false)))) },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -389,6 +407,37 @@ class FilesSnapshotTest {
             com.stellaforge.moonlet.ui.common.FrameSnackbar(spot, 0.dp, Modifier.align(Alignment.BottomCenter))
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 spot.host.showSnackbar(message, actionLabel = UNDO, duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+            }
+        }
+    }
+
+    // ---- 모든 기기에서 찾기(UX-434 4번) ----
+    private val miniHits = listOf(
+        FileEntry("2026 가족여행 보고서.pdf", "/Users/stella/Documents/2026 가족여행 보고서.pdf", "file", size = 1_258_291, mtime = now, mime = "application/pdf", match = "name"),
+        FileEntry("보고서", "/Users/stella/Desktop/보고서", "dir", mtime = now - 86_400_000, match = "name"),
+        FileEntry("회의 메모.txt", "/Users/stella/Documents/회의 메모.txt", "file", size = 2_048, mtime = now - 3_600_000, mime = "text/plain", match = "content"),
+    )
+    private val pcHits = listOf(
+        FileEntry("보고서_최종.hwp", "C:\\Users\\stella\\Documents\\보고서_최종.hwp", "file", size = 52_000, mtime = now - 7_200_000, match = "name"),
+    )
+    private val searchProblems = listOf(
+        DeviceHits(laptop, "\\", null, searching = false, problem = "꺼져 있어 못 찾았어요"),
+        DeviceHits(mac, "/", null, searching = false, problem = "업데이트해야 찾을 수 있어요"),
+    )
+
+    private fun search(q: String, devices: List<DeviceHits>) = AllSearch().apply { query = q; this.devices = devices }
+
+    /** 앱 HomeScreen과 같은 짜임: 앱 바 + 목록(결과 또는 기기 카드) + 아래 떠 있는 찾기 칸. [s]가 null이면 찾기 전 첫 화면(🔍만). */
+    @Composable
+    private fun SearchHome(s: AllSearch?) {
+        val search = remember { ScreenSearchState(open = s != null, query = s?.query.orEmpty()) }
+        ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped) {
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+                    if (s != null) searchResults(s, thumb = { _, _ -> null }, onOpen = { _, _ -> }, onOpenFolder = { _, _ -> })
+                    else items(cards.take(3)) { DeviceCard(it, null, {}, {}, nowMillis = now) }
+                }
+                ScreenSearch(ALL_SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(bottom = searchBottom(LocalBottomBarInset.current)))
             }
         }
     }
