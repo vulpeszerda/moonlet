@@ -80,12 +80,13 @@ class FilesNovaAskTest {
     }
 
     @Test
-    fun selectionMenuHasAskRightAfterCopyPathAndViewerAskOnlyInFilesMenu() {
+    fun selectionMenuHasAskAfterCopyPathAndSendAndViewerAskOnlyInFilesMenu() {
         val files = java.io.File("src/commonMain/kotlin/com/stellaforge/moonlet/ui/files/FilesScreens.kt").readText()
         val library = java.io.File("src/commonMain/kotlin/com/stellaforge/moonlet/ui/files/LibraryScreens.kt").readText()
         val sel = files.substring(files.indexOf("SelectionScaffold(selected.size"), files.indexOf("}, content = body)"))
         val items = Regex("DropdownMenuItem\\(text = \\{ Text\\(\"([^\"]+)\"\\) \\}").findAll(sel).map { it.groupValues[1] }.toList()
-        assertEquals(listOf("경로 복사", "노바에게 묻기", "이름 바꾸기", "모두 선택", "휴지통으로"), items)
+        // 명세는 "경로 복사 다음 줄"이었으나 그 자리는 #1065의 "다른 기기로 보내기"가 먼저 썼다 — 그 다음 줄
+        assertEquals(listOf("경로 복사", "다른 기기로 보내기", "노바에게 묻기", "이름 바꾸기", "모두 선택", "휴지통으로"), items)
         // 뷰어: 파일 첫 화면 = 파일 메뉴 · 폴더 = 서재에서 연 폴더(readingOnly)만 빼고 · 서재 화면 = 없음(기본값)
         assertTrue("Reader(host, r, onChange = { reading = it }, filesMenu = true)" in files)
         assertTrue("Reader(host, r, onChange = { reading = it }, filesMenu = !readingOnly)" in files)
