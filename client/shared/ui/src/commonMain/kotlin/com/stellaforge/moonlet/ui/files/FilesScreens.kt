@@ -534,6 +534,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             // 저장 공간(파일 메뉴 개선 10번): 시트를 열 때만 사용량을 묻는다(기기 목록에는 붙이지 않는다). 꺼진 기기는 묻지 않는다
             var usage by remember(t.id) { mutableStateOf(SheetUsage(loading = t.online)) }
             if (t.online) LaunchedEffect(t.id) {
+                usage = SheetUsage(loading = true)  // [켜기]로 켜진 뒤 시트가 그대로 열려 있을 때도
                 usage = try { SheetUsage(usage = host.core.files.usage(t.id)) } catch (e: ApiException) { SheetUsage(error = e.message) }
             }
             val card = cards?.firstOrNull { it.target.id == t.id }
