@@ -86,7 +86,8 @@ def _log_row(entry: dict) -> dict:
 
 
 FILE_OPS = {"roots": "시작 위치", "list": "폴더 보기", "stat": "정보 보기", "preview": "미리보기", "mkdir": "새 폴더",
-            "rename": "이름 바꾸기", "trash": "휴지통으로", "download": "받기", "upload": "올리기", "search": "찾기"}
+            "rename": "이름 바꾸기", "trash": "휴지통으로", "download": "받기", "upload": "올리기", "search": "찾기",
+            "copy": "다른 기기로 보내기"}
 
 
 def _size(n: int) -> str:

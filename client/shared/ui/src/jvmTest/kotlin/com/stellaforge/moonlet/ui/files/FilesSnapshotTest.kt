@@ -223,6 +223,12 @@ class FilesSnapshotTest {
             "files-dir-stale" to { Folder(staleDir(), prefs(), stale = true) },
             // 주간 정리안 줄(LEADER-1362 3번, UX-435): 앱 바 아래 본문 맨 위 한 줄 — 노바 문양 · "이번 주 정리안 23건" · ›, 그 아래 기기 카드
             "files-home-tidy" to { Home(nova = true, tidy = TidyBrief(7, 23, "23건 — 문서로 옮기기 18 · 휴지통 5")) },
+            // 기기끼리 보내기(LEADER-1361 7번): 받는 곳 시트(꺼진 노트북·업데이트 필요 맥은 머리 흐림 + 알약) · "다른 폴더…" 기기 고르기 ·
+            // 폴더 고르기 화면(파일 흐림, 맨 아래 [여기로 보내기]) · 전송 띠 한 줄. 즐겨찾기 칸(5번)은 5번 머지 뒤 더한다
+            "files-send-sheet" to { SendSheet("어디로 보낼까요") { SendPlacesBody(cards, { _, _ -> }, {}) } },
+            "files-send-devices" to { SendSheet("어느 기기로 보낼까요") { SendDevicesBody(cards) {} } },
+            "files-send-picker" to { FolderPickBody("맥미니", "/Users/stella/Downloads", "/", "/", entries, null, {}, {}, {}) },
+            "files-send-dock" to { SendDock() },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -279,6 +285,33 @@ class FilesSnapshotTest {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MoonletTheme.colors.surface)) {
                 com.stellaforge.moonlet.ui.sdui.SheetFrame(t.name, {}) { DeviceSheetBody(t, onRename = {}, nowMillis = now, onWake = {}) }
             }
+        }
+    }
+
+    /** 받는 곳 시트 — 앱 BottomSheet 안 SheetFrame을 화면 아래에 붙여 그린다. */
+    @Composable
+    private fun SendSheet(title: String, body: @Composable () -> Unit) {
+        Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bgGrouped)) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MoonletTheme.colors.surface)) {
+                com.stellaforge.moonlet.ui.sdui.SheetFrame(title, {}) { body() }
+            }
+        }
+    }
+
+    /** 보내기 중인 전송 띠 + 펼친 줄(맥미니로 보내는 중 · 기다리는 중). */
+    @Composable
+    private fun SendDock() {
+        val label = "작업 PC → 맥미니 · 문서 · 3개"
+        val items = listOf(
+            TransferItem(1, "report.pdf", "server", "맥미니", up = false, size = 1_000, sent = 1_000, phase = "done", send = label),
+            TransferItem(2, "IMG_2041.jpg", "server", "맥미니", up = false, size = 1_000, sent = 450, phase = "sending", send = label),
+            TransferItem(3, "메모.txt", "server", "맥미니", up = false, size = 1_000, phase = "queued", send = label),
+        )
+        Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bgGrouped)) {
+            Column(Modifier.fillMaxWidth().background(MoonletTheme.colors.surface).padding(vertical = 8.dp)) {
+                items.forEach { TransferRow(it) {} }
+            }
+            TransferDock(label, 0.48f, {}, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = 88.dp), icon = null)
         }
     }
 

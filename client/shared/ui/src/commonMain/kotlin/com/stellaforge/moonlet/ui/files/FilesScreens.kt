@@ -84,6 +84,9 @@ import com.stellaforge.moonlet.core.files.SERVER_TARGET
 import com.stellaforge.moonlet.core.files.TidyBrief
 import com.stellaforge.moonlet.core.files.TransferItem
 import com.stellaforge.moonlet.core.files.UploadSource
+import com.stellaforge.moonlet.core.files.sentMessage
+import com.stellaforge.moonlet.core.files.withRo
+import androidx.compose.material3.SnackbarResult
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
@@ -243,6 +246,37 @@ internal fun androidPlaces(home: String) = listOf(
     Place("내장 저장소", home, false),
 )
 
+/**
+ * 파일 첫 화면·받는 곳 시트(LEADER-1361 7번)가 같이 쓰는 기기 목록. "이 휴대폰"/"이 PC"(UX-304 2절)는 맨 앞, 맥미니 앞.
+ * 이 PC가 있으면 서버를 거치는 자기 PC 카드는 숨긴다.
+ */
+internal suspend fun filesTargets(host: NativeHost): List<FileTarget> {
+    val files = host.core.files
+    val local = localTarget(files.localOs)
+    return listOfNotNull(local) + files.targets().filter { local == null || it.id != host.core.device.deviceId }
+}
+
+/** 기기마다 위치 줄을 붙인 카드(기기마다 나란히 묻는다). */
+internal suspend fun targetCards(host: NativeHost, targets: List<FileTarget>): List<TargetCard> {
+    val few = targets.count { it.ready } <= 4
+    return coroutineScope { targets.map { t -> async { targetCard(host, t, few) } }.awaitAll() }
+}
+
+private suspend fun targetCard(host: NativeHost, t: FileTarget, few: Boolean): TargetCard {
+    // 꺼진 기기도 서버가 기억한 시작 정보가 있으면 위치 줄을 보인다(누르면 마지막으로 본 목록, LEADER-1361 2번). 기억이 없으면 지금처럼 머리만
+    if (!t.ready && t.reason != "offline") return TargetCard(t, null, emptyList(), null)
+    return try {
+        val roots = host.core.files.roots(t.id)
+        // 이 휴대폰 = 다운로드·문서·내장 저장소(UX-304 2절). 허용 전에는 목록을 못 읽으니 있는지 보지 않는다
+        if (t.os == "android") return TargetCard(t, roots, androidPlaces(roots.home), null)
+        // 홈·다운로드·데스크톱·문서는 홈 목록에 그 폴더가 있을 때만(UX 2-2). 기기가 4대를 넘으면 홈·다운로드·드라이브만
+        val names = runCatching { host.core.files.list(t.id, roots.home).entries.filter { it.isDir }.map { it.name }.toSet() }.getOrDefault(emptySet())
+        TargetCard(t, roots, desktopPlaces(roots, names, few), null)
+    } catch (e: ApiException) {
+        if (!t.ready) TargetCard(t, null, emptyList(), null) else TargetCard(t, null, emptyList(), e.message)
+    }
+}
+
 // ---- 첫 화면 ----
 
 private class HomeScreen(private val host: NativeHost) : NativeScreen {
@@ -276,16 +310,10 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     /** 길게 누르기: 들어 있는 폴더 열기. */
     fun openHitFolder(d: DeviceHits, e: FileEntry) = host.open(FILES_DIR, dirLink(d, parentOf(e.path, d.sep)))
 
-    private suspend fun fetchTargets(): List<FileTarget> {
-        val files = host.core.files
-        // "이 휴대폰"/"이 PC"(UX-304 2절)는 맨 앞, 맥미니 앞. 이 PC가 있으면 서버를 거치는 자기 PC 카드는 숨긴다
-        val local = localTarget(files.localOs)
-        return listOfNotNull(local) + files.targets().filter { local == null || it.id != host.core.device.deviceId }
-    }
+    private suspend fun fetchTargets(): List<FileTarget> = filesTargets(host)
 
     private suspend fun build(targets: List<FileTarget>) {
-        val few = targets.count { it.ready } <= 4
-        cards = coroutineScope { targets.map { t -> async { card(t, few) } }.awaitAll() }
+        cards = targetCards(host, targets)
     }
 
     fun load() {
@@ -311,21 +339,6 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
         val targets = try { fetchTargets() } catch (e: ApiException) { return }
         if (targetsChanged(cards?.map { it.target }, targets)) {
             try { build(targets); error = null } catch (e: ApiException) { host.apiError(e) }
-        }
-    }
-
-    private suspend fun card(t: FileTarget, few: Boolean): TargetCard {
-        // 꺼진 기기도 서버가 기억한 시작 정보가 있으면 위치 줄을 보인다(누르면 마지막으로 본 목록, LEADER-1361 2번). 기억이 없으면 지금처럼 머리만
-        if (!t.ready && t.reason != "offline") return TargetCard(t, null, emptyList(), null)
-        return try {
-            val roots = host.core.files.roots(t.id)
-            // 이 휴대폰 = 다운로드·문서·내장 저장소(UX-304 2절). 허용 전에는 목록을 못 읽으니 있는지 보지 않는다
-            if (t.os == "android") return TargetCard(t, roots, androidPlaces(roots.home), null)
-            // 홈·다운로드·데스크톱·문서는 홈 목록에 그 폴더가 있을 때만(UX 2-2). 기기가 4대를 넘으면 홈·다운로드·드라이브만
-            val names = runCatching { host.core.files.list(t.id, roots.home).entries.filter { it.isDir }.map { it.name }.toSet() }.getOrDefault(emptySet())
-            TargetCard(t, roots, desktopPlaces(roots, names, few), null)
-        } catch (e: ApiException) {
-            if (!t.ready) TargetCard(t, null, emptyList(), null) else TargetCard(t, null, emptyList(), e.message)
         }
     }
 
@@ -379,7 +392,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
         }
         val c = MoonletTheme.colors
         val opened = LocalOpenedLink.current
-        FilesFrame(host) {
+        FilesFrame(host, notices = false) {
             ScreenScaffold(
                 title = "파일", loading = loading, error = error, onBack = chrome.onBack, background = c.bgGrouped,
                 actions = {
@@ -565,20 +578,13 @@ internal fun DeviceCard(
             ListGroup(card.places.map { place ->
                 @Composable {
                     val selected = opened?.first == FILES_DIR && opened.second["t"] == t.id && opened.second["p"] == place.path
-                    ListRow(place.name, leading = { Icon(if (place.drive) MoonletIcons.Computer else placeIcon(place.name), contentDescription = null, modifier = Modifier.size(24.dp)) },
+                    ListRow(place.name, leading = { Icon(if (place.drive) MoonletIcons.Computer else placeIconOf(place.name), contentDescription = null, modifier = Modifier.size(24.dp)) },
                         modifier = (if (selected) Modifier.background(c.accentSoft) else Modifier).testTag("place-${t.id}-${place.name}"),
                         onClick = { onPlace(place) })
                 }
             })
         }
     }
-}
-
-private fun placeIcon(name: String) = when (name) {
-    "홈" -> MoonletIcons.Home
-    "다운로드" -> MoonletIcons.ArrowDown
-    "문서" -> MoonletIcons.Description
-    else -> MoonletIcons.Folder
 }
 
 // ---- 폴더 ----
@@ -672,6 +678,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         var renaming by remember { mutableStateOf<FileEntry?>(null) }
         var mkdir by remember { mutableStateOf(false) }
         var trashing by remember { mutableStateOf<List<FileEntry>?>(null) }
+        var sending by remember { mutableStateOf<List<FileEntry>?>(null) }
         // 서재의 "읽을 것만 보기"(UX-304 5절): txt·zip·cbz·그림·폴더만, [+]·선택·휴지통 없음, 줄 아래 크기·진행
         val readingOnly = isReadingOnly(host.link)
         val shown = remember(entries, prefs.sort, prefs.desc, prefs.hidden, search.query) {
@@ -746,7 +753,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null },
                 download = if (local) null else { e -> transfers.download(target, targetName, e) }, rename = { renaming = it }, trash = { trashing = listOf(it) },
                 onPath = { p -> host.push(FILES_DIR, nextDirParams(host.link, p)) },
-                onAdd = { addSheet = true }, copyPath = { copyPaths(listOf(it.path)) })
+                onAdd = { addSheet = true }, copyPath = { copyPaths(listOf(it.path)) }, send = { sending = listOf(it) })
         }
         FilesFrame(host) {
             if (selected.isNotEmpty()) SelectionScaffold(selected.size, onClear = { selected.clear() }, actions = {
@@ -757,6 +764,9 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                     MoonletDropdownMenu(selMenu, onDismissRequest = { selMenu = false }) {
                         DropdownMenuItem(text = { Text("경로 복사") }, modifier = Modifier.testTag("sel-copy-path"),
                             onClick = { selMenu = false; copyPaths(chosen.map { it.path }); selected.clear() })
+                        // 기기끼리 보내기(LEADER-1361 7번) — 고른 것 중 파일만(폴더는 보내지 않는다)
+                        DropdownMenuItem(text = { Text("다른 기기로 보내기") }, enabled = chosen.any { !it.isDir }, modifier = Modifier.testTag("sel-send"),
+                            onClick = { selMenu = false; sending = chosen.filter { !it.isDir }; selected.clear() })
                         DropdownMenuItem(text = { Text("이름 바꾸기") }, enabled = chosen.size == 1, onClick = { selMenu = false; renaming = chosen.firstOrNull() })
                         DropdownMenuItem(text = { Text("모두 선택") }, onClick = { selMenu = false; shown.forEach { if (it.path !in selected) selected += it.path } })
                         DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { selMenu = false; trashing = chosen })
@@ -825,6 +835,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
             )
         }
         conflict.value?.let { ConflictSheet(it) }
+        sending?.let { list -> SendFlow(host, target, targetName, list) { sending = null } }
         reading?.let { r -> Reader(host, r, onChange = { reading = it }) }
     }
 }
@@ -850,12 +861,12 @@ internal fun copyPathsTo(clipboard: ClipboardManager, paths: List<String>): Stri
 }
 
 /** 같은 이름 충돌 물음(UX 2-8). 남은 파일 수 [rest]가 있으면 "남은 N개도 같게". */
-private class ConflictAsk(val name: String, val rest: Int) {
+internal class ConflictAsk(val name: String, val rest: Int) {
     val answer = CompletableDeferred<Pair<Conflict, Boolean>>()
 }
 
 @Composable
-private fun ConflictSheet(ask: ConflictAsk) {
+internal fun ConflictSheet(ask: ConflictAsk) {
     val c = MoonletTheme.colors
     var all by remember { mutableStateOf(false) }
     val pick = { k: Conflict -> ask.answer.complete(k to all); Unit }
@@ -901,6 +912,8 @@ internal fun FolderBody(
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
     /** 목록 맨 위 안내 한 줄(꺼진 기기의 "…에 본 목록", LEADER-1361 2번). */
     notice: String? = null,
+    /** 파일 줄 ⋮의 "다른 기기로 보내기"(LEADER-1361 7번). null이면 없음(서재). */
+    send: ((FileEntry) -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     val barInset = LocalBottomBarInset.current
@@ -929,6 +942,8 @@ internal fun FolderBody(
     fun ContextMenu(e: FileEntry) {
         MoonletDropdownMenu(menuFor?.path == e.path, onDismissRequest = closeMenu) {
             if (!e.isDir && download != null) DropdownMenuItem(text = { Text("받기") }, onClick = { closeMenu(); download(e) })
+            if (!e.isDir && send != null) DropdownMenuItem(text = { Text("다른 기기로 보내기") }, onClick = { closeMenu(); send(e) },
+                modifier = Modifier.testTag("menu-send"))
             DropdownMenuItem(text = { Text("경로 복사") }, onClick = { closeMenu(); copyPath(e) }, modifier = Modifier.testTag("menu-copy-path"))
             rename?.let { f -> DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { closeMenu(); f(e) }) }
             trash?.let { f -> DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { closeMenu(); f(e) }) }
@@ -1119,6 +1134,7 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
         var menu by remember { mutableStateOf(false) }
         var renaming by remember { mutableStateOf(false) }
         var trashing by remember { mutableStateOf(false) }
+        var sending by remember { mutableStateOf(false) }
         val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
         val clipboard = LocalClipboardManager.current
         val name = entry?.name ?: path.substringAfterLast(sep.first())
@@ -1134,6 +1150,9 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                         MoonletDropdownMenu(menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("경로 복사") }, modifier = Modifier.testTag("view-copy-path"),
                                 onClick = { menu = false; copyPathsTo(clipboard, listOf(entry?.path ?: path))?.let { host.toast(it) } })
+                            // 기기끼리 보내기(LEADER-1361 7번) — 정보를 읽은 파일만
+                            if (entry?.isDir == false) DropdownMenuItem(text = { Text("다른 기기로 보내기") }, modifier = Modifier.testTag("view-send"),
+                                onClick = { menu = false; sending = true })
                             DropdownMenuItem(text = { Text("이름 바꾸기") }, onClick = { menu = false; renaming = true })
                             DropdownMenuItem(text = { Text("휴지통으로") }, onClick = { menu = false; trashing = true })
                         }
@@ -1174,6 +1193,7 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                 }
             }
         }
+        if (sending) entry?.let { f -> SendFlow(host, target, targetName, listOf(f)) { sending = false } }
         if (renaming) RenameDialog(name, onClose = { renaming = false }) { to ->
             host.scope.launch {
                 try { entry = host.core.files.rename(target, path, to); host.toast("이름을 바꿨어요") }
@@ -1210,17 +1230,34 @@ private fun Info(label: String, value: String) {
 
 // ---- 공통: 전송 띠 ----
 
-/** 파일 화면 공통 틀 — 받기 링크를 브라우저로 열고, 아래에 전송 띠(TransferDock)를 띄운다. */
+/**
+ * 파일 화면 공통 틀 — 받기 링크를 브라우저로 열고, 아래에 전송 띠(TransferDock)를 띄운다.
+ * [notices]면(폴더·미리보기 — 넓은 창에서 오른쪽 칸) 보내기가 끝난 알림 "맥미니 문서로 보냈어요" + [열기]와 보내기의 같은 이름 물음도 그린다
+ * (LEADER-1361 7번). 첫 화면은 false — 넓은 창에서 두 칸이 같은 알림을 두 번 띄우지 않게.
+ */
 @Composable
-private fun FilesFrame(host: NativeHost, content: @Composable () -> Unit) {
+private fun FilesFrame(host: NativeHost, notices: Boolean = true, content: @Composable () -> Unit) {
     val uri = LocalUriHandler.current
     val transfers = host.core.fileTransfers
     LaunchedEffect(Unit) { transfers.opens.collect { runCatching { uri.openUri(it) } } }
+    val snackbar = LocalSnackbar.current?.host
+    if (notices && snackbar != null) LaunchedEffect(Unit) {
+        transfers.sent.collect { d ->
+            launch {
+                val r = snackbar.showSnackbar(sentMessage(d), actionLabel = if (d.done > 0) "열기" else null, withDismissAction = true)
+                if (r == SnackbarResult.ActionPerformed) {
+                    val dest = d.dest
+                    host.push(FILES_DIR, mapOf("t" to dest.target, "tn" to dest.targetName, "p" to dest.dir, "s" to dest.sep, "r" to (dest.root ?: dest.sep)))
+                }
+            }
+        }
+    }
     var dock by remember { mutableStateOf(0.dp) }
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalFilesDock provides dock) { content() }
         Dock(host, Modifier.align(Alignment.BottomCenter)) { dock = it }
     }
+    if (notices) SendConflictSheet()
 }
 
 /** 파일 화면 전송 띠(TransferDock) 높이 — 안 보이면 0. 폴더 화면이 목록 여백·fade를 띠 위까지 올린다(LEADER-971). */
@@ -1251,11 +1288,15 @@ private fun BoxScope.Dock(host: NativeHost, modifier: Modifier, onHeight: (Dp) -
     }
     val total = active.sumOf { it.size }.coerceAtLeast(1)
     val sent = active.sumOf { if (it.toDevice && it.phase == "delivering") (it.sent + it.delivered) / 2 else it.sent }
+    val sends = items.filter { it.send != null }
     val label = when {
+        // 기기끼리 보내기는 묶음 한 줄(UX-434 7번): "작업 PC → 맥미니 · 문서 · 3개"
+        active.any { it.send != null } -> active.first { it.send != null }.send.orEmpty()
         active.any { it.up } -> "⬆ 올리는 중 ${ups.count { it.ended } + 1}/${ups.size} · ${sent * 100 / total}%"
         active.isNotEmpty() -> if (active.any { it.phase == "preparing" && it.target != SERVER_TARGET }) "⬇ 받기 준비 중 · ${sent * 100 / total}%" else "⬇ 받는 중"
         items.any { it.phase == "failed" } -> "실패한 전송이 있어요 — 눌러서 보기"
         ups.isNotEmpty() -> "✓ ${doneUps}개 올렸어요"
+        sends.isNotEmpty() -> "✓ ${sends.count { it.phase == "done" }}개 보냈어요"
         else -> "✓ 받기 링크를 열었어요"
     }
     TransferDock(label, if (active.isEmpty()) null else sent.toFloat() / total, { sheet = true },
@@ -1278,8 +1319,15 @@ private fun BoxScope.Dock(host: NativeHost, modifier: Modifier, onHeight: (Dp) -
 internal fun TransferRow(item: TransferItem, retry: () -> Unit) {
     val c = MoonletTheme.colors
     val pct = { n: Long -> if (item.size <= 0) 100 else (n * 100 / item.size).toInt() }
-    val detail = when (item.phase) {
-        "failed" -> "${item.detail ?: "실패"} — 눌러서 이어 올리기".takeIf { item.up } ?: item.detail ?: "실패"
+    val detail = if (item.send != null) when (item.phase) {
+        // 보내기 줄: 받는 기기까지의 진행 한 줄(맥미니를 거쳐도 한 숫자)
+        "failed" -> item.detail ?: "보내지 못했어요"
+        "canceled" -> item.detail ?: "취소됨"
+        "done" -> "${withRo(item.targetName)} 보냈어요"
+        "queued" -> "기다리는 중 · ${withRo(item.targetName)}"
+        else -> "${withRo(item.targetName)} 보내는 중 ${pct(item.sent)}%"
+    } else when (item.phase) {
+        "failed" ->"${item.detail ?: "실패"} — 눌러서 이어 올리기".takeIf { item.up } ?: item.detail ?: "실패"
         "canceled" -> item.detail ?: "취소됨"
         "done" -> if (item.up) "다 올렸어요" else "받기 링크를 열었어요"
         "preparing" -> if (item.target != SERVER_TARGET) "준비 중 · ${item.targetName}에서 맥미니까지 ${pct(item.sent)}%" else "준비 중"

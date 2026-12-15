@@ -55,6 +55,15 @@ class UploadBody(BaseModel):
     on_conflict: Literal["fail", "rename", "replace"] = "fail"
 
 
+class CopyBody(BaseModel):
+    """기기끼리 보내기(LEADER-1361 7번): [from_target]의 [path] 파일을 [to_target]의 [dir] 폴더로 복사(원본은 그대로)."""
+    from_target: str = Field(min_length=1, max_length=200)
+    path: str = Field(min_length=1, max_length=4096)
+    to_target: str = Field(min_length=1, max_length=200)
+    dir: str = Field(min_length=1, max_length=4096)
+    on_conflict: Literal["fail", "rename", "replace"] = "fail"
+
+
 class FinishBody(BaseModel):
     ok: bool
     error: dict | None = None
@@ -214,7 +223,7 @@ async def put_chunk(xfer_id: str, offset: int, user: CurrentUser, request: Reque
     _owner(user)
     transfers = _transfers(request)
     xfer = transfers.get(xfer_id, user.id)
-    if xfer.dir == "down":  # 받기 조각은 기기가 올린다 — xfer 토큰이 있어야 한다
+    if xfer.dir in ("down", "copy"):  # 받기·보내기 조각은 기기가 올린다 — xfer 토큰이 있어야 한다
         _check_token(xfer, token)
         if xfer.sized is not None and not xfer.sized.is_set():
             try:
@@ -234,10 +243,20 @@ async def put_chunk(xfer_id: str, offset: int, user: CurrentUser, request: Reque
 async def _complete(request: Request, xfer: Xfer) -> None:
     if xfer.dir == "down":
         _transfers(request).mark_ready(xfer)
+    elif xfer.dir == "copy":
+        await hand_off(request.app, xfer)
     elif xfer.target == SERVER:
         await request.app.state.files_local.finish_upload(xfer)
     else:
         await request.app.state.files_remote.deliver(xfer)
+
+
+async def hand_off(app, xfer: Xfer) -> None:
+    """보내기: 원본 바이트가 맥미니에 닿았다(맥미니 원본은 바로) → 받는 쪽에 넘긴다. 맥미니는 제자리로, 기기는 fs_recv(기기가 받아 감)."""
+    if xfer.to_target == SERVER:
+        await app.state.files_local.copy_in(xfer)
+    else:
+        await app.state.files_remote.deliver(xfer)
 
 
 @router.get("/xfer/{xfer_id}")
@@ -265,7 +284,8 @@ async def xfer_data(xfer_id: str, user: CurrentUser, request: Request, token: Xf
     transfers = _transfers(request)
     xfer = transfers.get(xfer_id, user.id)
     _check_token(xfer, token)
-    if xfer.dir != "up" or xfer.state != "delivering" or xfer.tmp is None:
+    path = xfer.tmp or xfer.source  # 보내기의 맥미니 원본은 임시 파일 없이 원본을 바로
+    if xfer.dir not in ("up", "copy") or xfer.state != "delivering" or path is None:
         raise FilesError("bad_state")
     start, end = 0, xfer.size - 1
     status = 200
@@ -276,7 +296,6 @@ async def xfer_data(xfer_id: str, user: CurrentUser, request: Request, token: Xf
         if start > end and xfer.size:
             return Response(status_code=416, headers={"Content-Range": f"bytes */{xfer.size}"})
     length = max(0, end - start + 1)
-    path = xfer.tmp
 
     async def stream() -> AsyncIterator[bytes]:
         position = start
@@ -303,15 +322,64 @@ def xfer_finish(xfer_id: str, body: FinishBody, user: CurrentUser, request: Requ
     transfers = _transfers(request)
     xfer = transfers.get(xfer_id, user.id)
     _check_token(xfer, token)
-    if xfer.dir != "up" or xfer.target == SERVER:
+    receiver = xfer.to_target if xfer.dir == "copy" else xfer.target
+    if xfer.dir not in ("up", "copy") or receiver == SERVER:
         raise FilesError("bad_state")
     request.app.state.files_remote.finish(xfer, body.ok, body.error, body.path)
     return {"xfer": transfers.out(xfer)}
 
 
 def _check_token(xfer: Xfer, token: str | None) -> None:
-    if xfer.target == SERVER or not token or not hmac.compare_digest(token.encode(), xfer.token.encode()):
+    # 기기 길(조각 PUT·data·finish)은 기기가 낀 전송만 — 맥미니끼리면 토큰을 쓸 일이 없다
+    devices = {xfer.target, xfer.to_target} - {SERVER, None}
+    if not devices or not token or not hmac.compare_digest(token.encode(), xfer.token.encode()):
         raise FilesError("bad_token")
+
+
+@router.post("/copy")
+async def copy(body: CopyBody, user: CurrentUser, request: Request) -> dict:
+    """기기끼리 보내기(LEADER-1361 7번, UX-434) — 원본은 그대로 두는 복사. 앱(휴대폰)을 거치지 않는다.
+
+    받는 쪽 폴더·같은 이름을 먼저 본다(같은 이름이면 바로 exists — 앱이 올리기와 같은 [둘 다 두기/바꾸기/건너뛰기]를 묻고 다시 부른다).
+    원본이 기기면 fs_send로 조각을 맥미니 임시 파일에 모으고, 다 오면 받는 쪽에 넘긴다(기기는 fs_recv, 맥미니는 제자리로).
+    맥미니 원본은 임시 파일 없이 바로 넘긴다. 임시 파일은 끝나면(성공·실패) 지운다 — 맥미니에 쌓아 두지 않는다.
+    앱은 `GET /api/files/xfer/{id}`로 receiving → delivering → done을 본다. files_log에 op=copy 한 줄(끝날 때).
+    """
+    _owner(user)
+    app = request.app
+    transfers = _transfers(request)
+    src, dst = body.from_target, body.to_target
+    for t in (src, dst):
+        if t != SERVER:
+            _device(request, t)
+    if src == SERVER:
+        source, size = await app.state.files_local.readable(body.path)
+        name = source.name
+    else:
+        source, size = None, 0
+        name = re.split(r"[\\/]", body.path.rstrip("\\/"))[-1] or body.path
+    if dst == SERVER:
+        dest = await app.state.files_local.writable(body.dir, name, body.on_conflict)
+    else:
+        dest = await app.state.files_remote.writable(dst, body.dir, name, body.on_conflict)
+    # 맥미니끼리만 임시 파일이 필요 없는 길이 없다(복사본을 임시 파일로 만든 뒤 옮긴다)
+    transfers.reserve(size, user.id, src, needs_tmp=src != SERVER or dst == SERVER)
+    if dst != SERVER:
+        transfers.reserve(0, user.id, dst, needs_tmp=False)
+    host = SERVER_NAME if src == SERVER else app.state.rc.host(src)
+    to_host = SERVER_NAME if dst == SERVER else app.state.rc.host(dst)
+    xfer = transfers.create(user_id=user.id, target=src, dir="copy", path=body.path if source is None else str(source),
+                            name=name, size=size, source=source, on_conflict=body.on_conflict, host=host,
+                            to_target=dst, dest=dest, to_host=to_host,
+                            sized=asyncio.Event() if source is None else None)
+    if source is not None:  # 맥미니 원본: 임시 파일 없이(맥미니로 받을 때만 copy_in이 만든다)
+        xfer.received = size
+        await hand_off(app, xfer)
+    else:
+        await app.state.files_remote.send(xfer)
+        if xfer.size == 0 and xfer.state == "receiving":
+            await hand_off(app, xfer)
+    return {"xfer": transfers.out(xfer)}
 
 
 @router.get("/dl")
