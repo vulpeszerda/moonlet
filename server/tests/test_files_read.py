@@ -122,6 +122,49 @@ def test_zip_check_truncated_end():
     assert got["facts"]["whole_entries"] == 1
 
 
+class _NoSeek(io.RawIOBase):
+    """되감을 수 없는 출력 — zipfile이 크기를 데이터 뒤(data descriptor)에 적는 꼴로 쓴다."""
+    def __init__(self):
+        self.buf = bytearray()
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        self.buf += b
+        return len(b)
+
+
+def _streamed_zip(files: dict[str, bytes]) -> bytes:
+    out = _NoSeek()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, d in files.items():
+            z.writestr(n, d)
+    return bytes(out.buf)
+
+
+def test_zip_check_truncated_in_central_directory():
+    """끝 목록만 잘린 zip(#1074) — 없는 'N+1번째 항목'이 아니라 목차에서 끊겼다고 말한다."""
+    two = {"a.txt": b"hello " * 50, "b.txt": b"world " * 50}
+    for data in (make_zip(two, zipfile.ZIP_STORED), make_zip(two), _streamed_zip(two)):
+        assert data.find(b"PK\x01\x02") > 0
+        for cut in (data[:-40], data[:data.find(b"PK\x01\x02")]):  # 목차 가운데서 · 목차 통째로 없음
+            got = run(mem(cut), "zip_check")
+            s = got["summary"]
+            assert "끝 목록(EOCD)이 없어요" in s and "항목 2개는 모두 온전하고, 맨 끝 목차(가운데 목록)에서 끊겼어요" in s, s
+            assert "3번째 항목" not in s
+            assert got["facts"]["whole_entries"] == 2 and got["facts"]["cut_in"] == "central_directory"
+
+
+def test_zip_check_truncated_streamed_entry():
+    """크기를 뒤에 적는 zip이 항목 가운데서 잘리면 여전히 그 항목 이름을 짚는다."""
+    data = _streamed_zip({"a.txt": b"hello " * 50, "b.txt": os.urandom(4000)})
+    second = data.find(LOC, 4)
+    got = run(mem(data[:second + 200]), "zip_check")
+    assert "앞에서 1개는 온전하고 'b.txt'에서 끊겼어요" in got["summary"], got["summary"]
+    assert "cut_in" not in got["facts"]
+
+
 def test_zip_check_broken_local_header():
     data = bytearray(make_zip(FILES))
     second = data.find(LOC, 4)
