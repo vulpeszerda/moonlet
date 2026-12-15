@@ -23,13 +23,15 @@ internal const val NOVA_TEXT = 6000
 internal fun novaPlace(menu: String, kind: String, target: String, path: String) = "$menu:$kind:$target:$path"
 
 /** 파일 첫 화면: 기기 목록(이름 · OS · 연결 상태 — 카드에 보이는 것과 같은 글). */
-internal fun filesHomeNova(cards: List<TargetCard>): String = buildString {
+internal fun filesHomeNova(cards: List<TargetCard>, nowMillis: Long? = null): String = buildString {
     appendLine("화면: 파일 첫 화면(기기 목록)")
     cards.forEach { c ->
         val t = c.target
-        val os = when (t.os) { "macos" -> "macOS"; "windows" -> "Windows"; "android" -> "Android"; else -> null }
         val state = if (t.ready) "열 수 있음" else reasonPill(t.reason)
-        appendLine("- " + listOfNotNull(t.name, os, state, c.places.takeIf { it.isNotEmpty() }?.joinToString(", ", "위치: ") { it.name }).joinToString(" · "))
+        // 꺼진 기기는 마지막 연결 시각도(LEADER-1361 1번)
+        val seen = if (t.online) null
+            else (if (nowMillis != null) lastSeenLabel(t.lastSeen, nowMillis) else lastSeenLabel(t.lastSeen))?.let { "마지막 연결 $it" }
+        appendLine("- " + listOfNotNull(t.name, osLabel(t.os), state, seen, c.places.takeIf { it.isNotEmpty() }?.joinToString(", ", "위치: ") { it.name }).joinToString(" · "))
     }
 }.trimEnd()
 

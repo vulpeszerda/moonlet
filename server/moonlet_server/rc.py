@@ -23,7 +23,7 @@ from sqlalchemy import select
 
 from .config import Settings
 from .db import Database
-from .models import Device, Record, User
+from .models import Device, FileDeviceName, Record, User
 from .realtime import Connection, ConnectionHub
 from .ui import store
 
@@ -288,8 +288,28 @@ class RemoteControl:
         state = {k: frame.get(k) for k in ("enabled", "until", "host", "screen", "monitors", "rc_version", "ops", "os")}
         state["enabled"] = frame.get("enabled") is True
         connection.rc_state = state
+        before = self._last_state.get(connection.device_id) or {}
         self._last_state[connection.device_id] = state
+        if (state.get("host"), state.get("os")) != (before.get("host"), before.get("os")):
+            self._save_name(connection.device_id, state.get("host"), state.get("os"))
         log.info("원격 조종 상태 device=%s enabled=%s until=%s", connection.device_id, state["enabled"], state["until"])
+
+    def _save_name(self, device_id: str, host: Any, os_name: Any) -> None:
+        """기기가 알린 이름·OS를 file_device_names에 남긴다 — 꺼지거나 서버를 다시 켜도 이름으로 보이게(LEADER-1361 1번)."""
+        host = str(host).strip()[:255] if host else None
+        os_name = str(os_name)[:16] if os_name else None
+        if not host and not os_name:
+            return
+        try:
+            with self.db.open() as session:
+                row = session.get(FileDeviceName, device_id) or FileDeviceName(device_id=device_id)
+                row.host = host or row.host
+                row.os = os_name or row.os
+                row.updated_at = datetime.now(UTC)
+                session.add(row)
+                session.commit()
+        except Exception:  # 이름 기억은 덤 — 상태 처리를 막지 않는다
+            log.exception("기기 이름 저장 실패 device=%s", device_id)
 
     def forget(self, device_id: str) -> None:
         """기기 주인이 바뀌면 앞 주인 때의 마지막 rc_state를 버린다(issue #821) — 새 주인 연결이 다시 보낸다."""
@@ -315,6 +335,7 @@ class RemoteControl:
         with self.db.open() as session:
             owner_ids = set(session.scalars(select(User.id).where(User.is_owner.is_(True))))
             rows = {d.id: d for d in session.scalars(select(Device).where(Device.platform == "desktop"))}
+            saved = {n.device_id: n for n in session.scalars(select(FileDeviceName))}
         connected = {c.device_id: c for c in self.hub.connections() if c.platform == "desktop"}
         out = []
         for device_id in sorted(set(connected) | {d for d, row in rows.items() if row.user_id in owner_ids}):
@@ -323,13 +344,14 @@ class RemoteControl:
             user_id = connection.user_id if connection else row.user_id if row else None
             state = connection.rc_state if connection else None
             known = state or self._last_state.get(device_id) or {}
+            name = saved.get(device_id)
             reason = self._blocker(connection, user_id in owner_ids)
             if reason is None and state and state.get("ops") is not None and "shot" not in state["ops"]:
                 reason = "files_only"  # 화면 조종 없이 파일 명령만 아는 기기(macOS 데스크톱, AR-51) — AI가 고르지 않는다
             out.append(
                 {
                     "id": device_id,
-                    "host": known.get("host") or "",
+                    "host": known.get("host") or (name.host if name else None) or "",
                     "online": connection is not None,
                     "supported": state is not None if connection else None,
                     "enabled": state_enabled(state),
@@ -337,7 +359,8 @@ class RemoteControl:
                     "screen": known.get("screen"),
                     "monitors": known.get("monitors"),
                     "rc_version": known.get("rc_version"),
-                    "os": known.get("os"),
+                    "os": known.get("os") or (name.os if name else None),
+                    "alias": name.alias if name else None,  # 파일 화면에서 집주인이 붙인 이름(없으면 None)
                     "ops": (state or {}).get("ops"),
                     "controllable": reason is None,
                     "reason": reason,

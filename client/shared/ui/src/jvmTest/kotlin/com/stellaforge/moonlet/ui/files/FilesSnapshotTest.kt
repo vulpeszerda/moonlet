@@ -85,7 +85,37 @@ class FilesSnapshotTest {
         TargetCard(mac, null, emptyList(), null),
     )
 
-    private val now = 1_795_200_000_000L
+    private val now = 1_795_200_000_000L  // 2026-11-20T18:40:00Z = 11월 21일 03:40 KST
+
+    // 기기 이름·마지막 연결(LEADER-1361 1번): 꺼진 기기(3시간 전) · 하루 넘게 꺼진 기기 · 별칭 있는 맥미니
+    private val offPc = FileTarget("280458f4-aaaa", "거실 PC", "desktop", "windows", online = false, ready = false, reason = "offline",
+        detail = "기기가 꺼져 있어요", alias = "거실 PC", host = "STELLA-PC", lastSeen = "2026-11-20T15:40:00+00:00")
+    private val oldLaptop = laptop.copy(lastSeen = "2026-11-14T14:10:00+00:00")
+    private val namedMini = mini.copy(name = "집 맥미니", alias = "집 맥미니", host = "맥미니")
+    private val nameCards = listOf(
+        TargetCard(namedMini, miniRoots, places(miniRoots, listOf("다운로드")), null),
+        TargetCard(offPc, null, emptyList(), null),
+        TargetCard(oldLaptop, null, emptyList(), null),
+    )
+
+    @Test
+    fun deviceNamesAndLastSeen() {
+        assertEquals("Windows · 마지막 연결 3시간 전", deviceSubline(offPc, now))
+        assertEquals("Windows · 마지막 연결 11월 14일 23:10", deviceSubline(oldLaptop, now))
+        assertEquals("macOS", deviceSubline(namedMini, now))  // 켜진 기기는 OS만
+        assertEquals("Android", deviceSubline(FileTarget("local", "이 휴대폰", "local", "android", online = true, ready = true), now))
+        assertEquals(null, deviceSubline(FileTarget("x", "기기 x", "desktop", null, online = true, ready = true), now))  // 모르면 줄 생략
+        assertEquals("방금", lastSeenLabel("2026-11-20T18:39:30Z", now))
+        assertEquals("5분 전", lastSeenLabel("2026-11-20T18:35:00Z", now))
+        assertEquals(listOf("OS: Windows", "상태: 꺼져 있음", "마지막 연결: 3시간 전", "원래 이름: STELLA-PC"), deviceInfoLines(offPc, now))
+        assertEquals(listOf("OS: macOS", "상태: 연결됨", "원래 이름: 맥미니"), deviceInfoLines(namedMini, now))
+        assertEquals(listOf("OS: Windows", "상태: 연결됨"), deviceInfoLines(pc, now))
+        assertEquals("원래 이름으로 돌렸어요", renamedToast(""))
+        assertEquals("이름을 바꿨어요", renamedToast("집 맥미니"))
+        val nova = filesHomeNova(nameCards, now)
+        assertEquals(true, "- 거실 PC · Windows · 꺼져 있음 · 마지막 연결 3시간 전" in nova, nova)
+    }
+
     private val entries = listOf(
         FileEntry("사진", "/Users/stella/Downloads/사진", "dir", mtime = now - 86_400_000),
         FileEntry("프로젝트", "/Users/stella/Downloads/프로젝트", "dir", mtime = now - 3_600_000),
@@ -150,6 +180,11 @@ class FilesSnapshotTest {
             "files-view-code-py" to { CodeView("정리.py", SAMPLE_PY) },
             "files-view-code-kt" to { CodeView("Main.kt", SAMPLE_KT) },
             "library-home-nova" to { Library() },
+            // 기기 이름·마지막 연결(LEADER-1361 1번): 별칭 맥미니 · 꺼진 기기(3시간 전) · 하루 넘게 꺼진 기기
+            "files-home-names" to { Home(nameCards) },
+            // 기기 시트: 꺼진 기기(이유 두 줄 → 정보 줄 → [이름 바꾸기]) · 켜진 맥미니(정보 줄 → [이름 바꾸기])
+            "files-device-sheet" to { DeviceSheet(offPc) },
+            "files-device-sheet-on" to { DeviceSheet(namedMini) },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -193,7 +228,17 @@ class FilesSnapshotTest {
         ScreenScaffold("파일", loading = false, error = null, background = MoonletTheme.colors.bgGrouped,
             actions = { if (nova) NovaButton(FILES_NOVA, { _, _ -> }) }) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-                items(shown) { DeviceCard(it, opened, {}, {}) }
+                items(shown) { DeviceCard(it, opened, {}, {}, nowMillis = now) }
+            }
+        }
+    }
+
+    /** 앱 BottomSheet 안의 SheetFrame(이름) + 기기 시트 본문 — 화면 아래에 붙여 그린다. */
+    @Composable
+    private fun DeviceSheet(t: FileTarget) {
+        Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bgGrouped)) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(MoonletTheme.colors.surface)) {
+                com.stellaforge.moonlet.ui.sdui.SheetFrame(t.name, {}) { DeviceSheetBody(t, onRename = {}, nowMillis = now) }
             }
         }
     }

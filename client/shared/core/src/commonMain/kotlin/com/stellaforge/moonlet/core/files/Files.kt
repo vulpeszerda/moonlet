@@ -22,7 +22,10 @@ interface LocalFileAccess {
     fun request()
 }
 
-/** 파일을 볼 수 있는 곳 하나(맥미니·데스크톱 기기). 준비 안 됐으면 [reason](offline·disabled·needs_update·unsupported)과 [detail]. */
+/**
+ * 파일을 볼 수 있는 곳 하나(맥미니·데스크톱 기기). 준비 안 됐으면 [reason](offline·disabled·needs_update·unsupported)과 [detail].
+ * [name]은 서버가 고른 보일 이름(별칭 [alias] → 기기가 알린 [host] → `기기 <앞 8자>`). [lastSeen]은 마지막 연결 ISO 시각(LEADER-1361 1번).
+ */
 @Serializable
 data class FileTarget(
     val id: String,
@@ -33,7 +36,13 @@ data class FileTarget(
     val ready: Boolean = false,
     val reason: String? = null,
     val detail: String? = null,
+    val alias: String? = null,
+    val host: String? = null,
+    @SerialName("last_seen") val lastSeen: String? = null,
 )
+
+@Serializable
+internal data class TargetNameBody(val name: String)
 
 @Serializable
 data class FileLink(val target: String = "", val kind: String = "other")

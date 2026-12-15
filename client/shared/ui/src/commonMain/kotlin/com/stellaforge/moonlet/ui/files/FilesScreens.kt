@@ -239,6 +239,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     var error by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
     var sheet by mutableStateOf<FileTarget?>(null)
+    var naming by mutableStateOf<FileTarget?>(null)
     var askAccess by mutableStateOf(false)
     /** 아래 떠 있는 "모든 기기에서 파일 찾기"(UX-434 4번)와 그 결과. 결과 줄에서 띄운 뷰어. */
     val search = ScreenSearchState()
@@ -365,7 +366,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                                 val access = host.core.localAccess
                                 if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
                                 else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
-                            }, onBlocked = { sheet = card.target })
+                            }, onHead = if (card.target.id == LOCAL_TARGET) null else ({ sheet = card.target }))
                         }
                     }
                     // 폴더 화면의 🔍와 같은 자리·같은 부품 — 바닥에 떠 있다(고정 영역은 앱 바 하나 그대로)
@@ -378,9 +379,21 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             val close = { sheet = null }
             BottomSheet(close) {
                 SheetFrame(t.name, close) {
-                    Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
-                        Text(t.detail ?: "이 기기는 지금 열 수 없어요", style = MaterialTheme.typography.bodyLarge, color = c.text)
-                        Text(reasonHint(t.reason, t.os), style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
+                    DeviceSheetBody(t, onRename = { naming = t })
+                }
+            }
+        }
+        naming?.let { t ->
+            NameDialog("기기 이름", t.name, onDismiss = { naming = null }, allowBlank = true) { typed ->
+                naming = null
+                host.scope.launch {
+                    try {
+                        val renamed = host.core.files.renameTarget(t.id, typed)
+                        if (sheet?.id == t.id) sheet = renamed
+                        host.toast(renamedToast(typed))
+                        load()
+                    } catch (e: ApiException) {
+                        host.toast(e.message)
                     }
                 }
             }
@@ -423,22 +436,59 @@ internal fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -
         })
 }
 
+/**
+ * 기기 시트(LEADER-1361 1번): 준비 안 됐으면 이유 두 줄 → 정보 줄(OS·상태·마지막 연결·원래 이름) → [이름 바꾸기].
+ * 8번 자동 백업이 "이 휴대폰" 설정 자리로 쓸 예정 — 지금 이 휴대폰/이 PC 카드는 시트를 열지 않는다.
+ */
 @Composable
-internal fun DeviceCard(card: TargetCard, opened: Pair<String, Map<String, String>>?, onPlace: (Place) -> Unit, onBlocked: () -> Unit) {
+internal fun DeviceSheetBody(t: FileTarget, onRename: () -> Unit, nowMillis: Long? = null) {
+    val c = MoonletTheme.colors
+    Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
+        if (!t.ready) {
+            Text(t.detail ?: "이 기기는 지금 열 수 없어요", style = MaterialTheme.typography.bodyLarge, color = c.text)
+            Text(reasonHint(t.reason, t.os), style = MaterialTheme.typography.bodyMedium, color = c.textMuted)
+        }
+        (if (nowMillis != null) deviceInfoLines(t, nowMillis) else deviceInfoLines(t)).forEach {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = c.text)
+        }
+        MoonletButton("이름 바꾸기", onRename, Modifier.fillMaxWidth().testTag("device-rename"), variant = ButtonVariant.TONAL)
+    }
+}
+
+/** 기기 이름 창의 [확인]: 빈 칸이면 별칭을 지워 원래 이름으로 돌린다. 결과 토스트 글. */
+internal fun renamedToast(typed: String) = if (typed.isBlank()) "원래 이름으로 돌렸어요" else "이름을 바꿨어요"
+
+@Composable
+internal fun DeviceCard(
+    card: TargetCard, opened: Pair<String, Map<String, String>>?, onPlace: (Place) -> Unit, onHead: (() -> Unit)?,
+    nowMillis: Long? = null,
+) {
     val c = MoonletTheme.colors
     val t = card.target
-    val os = when (t.os) { "macos" -> "macOS"; "windows" -> "Windows"; else -> null }
+    val sub = if (nowMillis != null) deviceSubline(t, nowMillis) else deviceSubline(t)
     MoonletCard(Modifier.fillMaxWidth().testTag("device-${t.id}"), variant = CardVariant.ELEVATED) {
-        // 머리 = 기기 이름 + OS. 준비 안 된 기기는 머리만 흐리게(글자는 4.5:1 넘게 — text_muted) + 상태 알약, 누르면 이유
+        // 머리 = 기기 이름 + OS(꺼졌으면 마지막 연결). 준비 안 된 기기는 머리만 흐리게(글자는 4.5:1 넘게 — text_muted) + 상태 알약.
+        // 머리를 누르면(데스크톱은 우클릭도) 기기 시트 — 이 휴대폰/이 PC는 onHead = null(LEADER-1361 1번)
         Row(
-            Modifier.fillMaxWidth().let { if (!t.ready) it.combinedClickable(onClick = onBlocked) else it }
+            Modifier.fillMaxWidth().testTag("device-head-${t.id}")
+                .let { m ->
+                    if (onHead == null) m
+                    else m.combinedClickable(onClick = onHead).pointerInput(t.id) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed) { onHead(); ev.changes.forEach { it.consume() } }
+                            }
+                        }
+                    }
+                }
                 .padding(horizontal = Inset.PAGE, vertical = Space.MD),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(MoonletIcons.Computer, contentDescription = null, tint = if (t.ready) c.accent else c.textMuted, modifier = Modifier.size(20.dp))
             Column(Modifier.weight(1f).padding(start = Space.SM)) {
                 Text(t.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (t.ready) c.text else c.textMuted)
-                os?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted) }
+                sub?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted) }
             }
             if (!t.ready) StatusIndicator(reasonPill(t.reason), if (t.reason == "offline") "idle" else "blocked")
         }
@@ -930,13 +980,13 @@ internal fun RenameDialog(raw: String, onClose: () -> Unit, onRename: (String) -
 }
 
 @Composable
-private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+internal fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, allowBlank: Boolean = false, onOk: (String) -> Unit) {
     var value by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { OutlinedTextField(value, { value = it }, singleLine = true, modifier = Modifier.testTag("name-field")) },
-        confirmButton = { TextButton(onClick = { if (value.isNotBlank()) onOk(value.trim()) }, Modifier.testTag("name-ok")) { Text("확인") } },
+        confirmButton = { TextButton(onClick = { if (allowBlank || value.isNotBlank()) onOk(value.trim()) }, Modifier.testTag("name-ok")) { Text("확인") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
 }

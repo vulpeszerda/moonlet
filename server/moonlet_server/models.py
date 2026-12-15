@@ -131,6 +131,22 @@ class Device(Base):
     last_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class FileDeviceName(Base):
+    """파일 탐색기 대상(맥미니 `server`·데스크톱 기기)의 별칭과 마지막으로 알린 이름·OS(LEADER-1361 1번).
+
+    기기 이름(host)·OS는 연결 중 rc_state로만 알아서, 꺼지거나 서버를 다시 켜면 "기기 280458f4"로 보였다.
+    여기 남겨 꺼진 뒤에도 이름으로 보인다. 기존 devices 표에 열을 더하지 않으려고 새 표에 둔다(UP-76).
+    """
+
+    __tablename__ = "file_device_names"
+
+    device_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    alias: Mapped[str | None] = mapped_column(String(40))
+    host: Mapped[str | None] = mapped_column(String(255))
+    os: Mapped[str | None] = mapped_column(String(16))
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class Message(Base):
     __tablename__ = "messages"
 

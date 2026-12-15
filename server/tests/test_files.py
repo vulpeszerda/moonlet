@@ -283,6 +283,52 @@ def test_targets_and_remote_blockers(client):
         ws.__exit__(None, None, None)
 
 
+def test_target_names_survive_offline_and_restart(client, tmp_path):
+    """꺼진 기기도, 서버를 다시 켜도 기기가 알린 이름·OS로 보인다. 별칭이 먼저, 빈 글이면 원래 이름(LEADER-1361 1번)."""
+    owner = login(client, OWNER)
+    ws, conn = connect(client, owner)
+    try:
+        fs_state(conn)
+    finally:
+        ws.__exit__(None, None, None)
+    client.app.state.rc._last_state.clear()  # 서버 재시작처럼 메모리 기억을 비운다
+    t = client.get("/api/files/targets", headers=owner).json()[1]
+    assert (t["online"], t["name"], t["host"], t["alias"], t["os"]) == (False, "STELLA-PC", "STELLA-PC", None, "windows")
+    assert t["last_seen"] and t["last_seen"].endswith("+00:00")
+    server = client.get("/api/files/targets", headers=owner).json()[0]
+    assert (server["name"], server["alias"], server["host"], server["last_seen"]) == ("맥미니", None, "맥미니", None)
+
+    rename = lambda target, name: client.post(f"/api/files/targets/{target}/name", json={"name": name}, headers=owner)
+    r = rename(DEVICE, "  거실 PC ")
+    assert (r.status_code, r.json()["name"], r.json()["alias"], r.json()["host"]) == (200, "거실 PC", "거실 PC", "STELLA-PC")
+    assert rename("server", "집 맥미니").json()["name"] == "집 맥미니"
+    names = [x["name"] for x in client.get("/api/files/targets", headers=owner).json()]
+    assert names == ["집 맥미니", "거실 PC"]
+    assert rename("server", "").json()["name"] == "맥미니"  # 빈 글이면 별칭 지움
+    assert rename(DEVICE, "").json()["name"] == "STELLA-PC"
+    r = rename(DEVICE, "가" * 41)
+    assert (r.status_code, r.json()["error"], r.json()["detail"]) == (400, "bad_name", "이름은 40자까지예요")
+    assert rename("nope-device", "x").json()["error"] == "not_found"
+
+    # 다시 켜진 기기가 새 이름을 알리면 저장된 이름도 바뀐다(별칭은 그대로)
+    rename(DEVICE, "거실 PC")
+    ws, conn = connect(client, owner)
+    try:
+        conn.send_json({"type": "rc_state", "enabled": True, "until": None, "host": "NEW-PC", "rc_version": 4,
+                        "ops": ["shot", "info", *FS_OPS], "os": "windows"})
+        conn.send_json({"type": "ping"})
+        assert conn.receive_json() == {"type": "pong"}
+    finally:
+        ws.__exit__(None, None, None)
+    client.app.state.rc._last_state.clear()
+    t = client.get("/api/files/targets", headers=owner).json()[1]
+    assert (t["name"], t["host"]) == ("거실 PC", "NEW-PC")
+
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    assert client.post("/api/files/targets/server/name", json={"name": "x"}, headers=kid).json()["error"] == "not_owner"
+
+
 def test_remote_round_trip(client):
     owner = login(client, OWNER)
     ws, conn = connect(client, owner)

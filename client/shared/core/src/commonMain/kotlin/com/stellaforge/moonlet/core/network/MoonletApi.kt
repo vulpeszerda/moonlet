@@ -59,6 +59,7 @@ import com.stellaforge.moonlet.core.files.FinishError
 import com.stellaforge.moonlet.core.files.PathBody
 import com.stellaforge.moonlet.core.files.Received
 import com.stellaforge.moonlet.core.files.RenameBody
+import com.stellaforge.moonlet.core.files.TargetNameBody
 import com.stellaforge.moonlet.core.files.TrashBody
 import com.stellaforge.moonlet.core.files.TrashResult
 import com.stellaforge.moonlet.core.files.UploadBody
@@ -327,6 +328,10 @@ class MoonletApi(
     // ---- 파일 탐색기(files, 설계 AR-51) ----
     internal suspend fun fileTargets(): List<FileTarget> = call(HttpMethod.Get, "api/files/targets")
 
+    /** 기기 별칭 바꾸기 — 빈 글이면 원래 이름으로(LEADER-1361 1번). 바뀐 대상을 돌려준다. */
+    internal suspend fun fileTargetName(target: String, name: String): FileTarget =
+        call(HttpMethod.Post, "api/files/targets/${target.encodeURLParameter()}/name") { setBody(TargetNameBody(name)) }
+
     internal suspend fun fileRoots(target: String): FileRoots = call(HttpMethod.Get, "${filesPath(target)}/list?path=")
 
     internal suspend fun fileList(target: String, path: String): FileList =
@@ -475,9 +480,9 @@ class MoonletApi(
     /** 파일 대상 요청(`api/files/{target}/…`) — 서버가 기기에 rc로 묻고 답을 기다린다. 기기를 거치지 않는 targets·xfer는 뺀다. */
     private fun asksDevice(path: String): Boolean {
         if (!path.startsWith(FILES_PREFIX)) return false
-        // `api/files/targets`는 뒤에 '/'가 없어 빈 값이 된다
+        // `api/files/targets`는 뒤에 '/'가 없어 빈 값이 된다. `api/files/targets/{id}/name`(별칭)도 기기에 묻지 않는다
         val target = path.removePrefix(FILES_PREFIX).substringBefore('/', missingDelimiterValue = "")
-        return target.isNotEmpty() && target != "xfer"
+        return target.isNotEmpty() && target != "xfer" && target != "targets"
     }
 
     private suspend fun request(

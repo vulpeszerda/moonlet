@@ -10,7 +10,11 @@ import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.ui.components.SORT_MTIME
 import com.stellaforge.moonlet.ui.components.SORT_NAME
 import com.stellaforge.moonlet.ui.components.SORT_SIZE
+import com.stellaforge.moonlet.ui.messages.MessageTime
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 /** '파일' 메뉴(서버 catalog `files`, AR-51)와 그 안 화면 route. */
 internal const val FILES_MENU = "files"
@@ -144,6 +148,43 @@ internal const val TARGETS_RECHECK_MS = 15_000L
 /** 기기 목록의 준비 상태가 바뀌었나(id·ready·reason) — 바뀌었을 때만 카드를 다시 만든다(기기에 폴더를 묻는 일은 그때만). */
 internal fun targetsChanged(old: List<FileTarget>?, new: List<FileTarget>): Boolean =
     old?.map { Triple(it.id, it.ready, it.reason) } != new.map { Triple(it.id, it.ready, it.reason) }
+
+/** 기기 OS 이름(카드 둘째 줄·기기 시트). 모르면 null. */
+internal fun osLabel(os: String?): String? = when (os) {
+    "macos" -> "macOS"
+    "windows" -> "Windows"
+    "android" -> "Android"
+    else -> null
+}
+
+/** 마지막 연결 시각: 1분 안 "방금", 1시간 안 "N분 전", 24시간 안 "N시간 전", 그 밖 "12월 14일 23:10"(KST). 못 읽으면 null. */
+@OptIn(ExperimentalTime::class)
+internal fun lastSeenLabel(iso: String?, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String? {
+    val at = iso?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() } ?: return null
+    val sec = maxOf(0L, (nowMillis - at) / 1000)
+    return when {
+        sec < 60 -> "방금"
+        sec < 3600 -> "${sec / 60}분 전"
+        sec < 86400 -> "${sec / 3600}시간 전"
+        else -> MessageTime.monthDayClock(iso)
+    }
+}
+
+/** 기기 카드 머리 둘째 줄(LEADER-1361 1번): 켜짐 = OS, 꺼짐 = "Windows · 마지막 연결 3시간 전". 쓸 것이 없으면 null(줄 생략). */
+@OptIn(ExperimentalTime::class)
+internal fun deviceSubline(t: FileTarget, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String? {
+    val seen = if (t.online) null else lastSeenLabel(t.lastSeen, nowMillis)?.let { "마지막 연결 $it" }
+    return listOfNotNull(osLabel(t.os), seen).joinToString(" · ").ifEmpty { null }
+}
+
+/** 기기 시트의 정보 줄: OS · 상태 · (꺼졌으면) 마지막 연결 · (별칭이 있으면) 원래 이름. */
+@OptIn(ExperimentalTime::class)
+internal fun deviceInfoLines(t: FileTarget, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): List<String> = listOfNotNull(
+    osLabel(t.os)?.let { "OS: $it" },
+    "상태: ${if (t.online) "연결됨" else "꺼져 있음"}",
+    if (t.online) null else lastSeenLabel(t.lastSeen, nowMillis)?.let { "마지막 연결: $it" },
+    if (t.alias.isNullOrEmpty()) null else "원래 이름: ${t.host ?: "기기 ${t.id.take(8)}"}",
+)
 
 /** 준비 안 된 기기의 알약 글과 할 일 한 줄(UX 2-2). */
 internal fun reasonPill(reason: String?): String = when (reason) {
