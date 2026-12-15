@@ -117,7 +117,7 @@ internal fun scopeLabel(path: String?, sep: String): String {
     return (parts.takeLast(2).joinToString("/").ifEmpty { path }) + " 안"
 }
 
-private val VIDEO_EXT = setOf("mp4", "mov", "m4v", "avi", "mkv", "wmv", "webm", "3gp", "mts")
+private val STORAGE_VIDEO_EXT = setOf("mp4", "mov", "m4v", "avi", "mkv", "wmv", "webm", "3gp", "mts")
 private val AUDIO_EXT = setOf("mp3", "m4a", "wav", "flac", "aac", "ogg")
 private val ARCHIVE_EXT = setOf("zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "alz", "egg", "dmg", "iso", "apk", "exe", "msi", "pkg")
 private val DOC_EXT = setOf("pdf", "hwp", "hwpx", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "key", "pages", "numbers")
@@ -125,7 +125,7 @@ private val DOC_EXT = setOf("pdf", "hwp", "hwpx", "doc", "docx", "xls", "xlsx", 
 /** 큰 파일 줄 둘째 줄의 종류. */
 internal fun kindLabel(e: FileEntry): String = when {
     e.isImage -> "사진"
-    e.ext in VIDEO_EXT || e.mime?.startsWith("video/") == true -> "동영상"
+    e.ext in STORAGE_VIDEO_EXT || e.mime?.startsWith("video/") == true -> "동영상"
     e.ext in AUDIO_EXT || e.mime?.startsWith("audio/") == true -> "음악"
     e.ext in ARCHIVE_EXT -> "압축·설치"
     e.ext in DOC_EXT -> "문서"
