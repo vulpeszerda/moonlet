@@ -40,6 +40,7 @@ fun remoteLabel(status: RemoteStatus, filesOnly: Boolean = false): String? =
 fun remoteOpLabel(op: String?): String = when (op) {
     "fs_roots", "fs_list", "fs_stat" -> "폴더 보기"
     "fs_preview" -> "미리보기"
+    "fs_search" -> "파일 찾기"
     "fs_mkdir" -> "새 폴더"
     "fs_rename" -> "이름 바꾸기"
     "fs_trash" -> "휴지통으로"

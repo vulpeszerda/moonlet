@@ -86,7 +86,7 @@ def _log_row(entry: dict) -> dict:
 
 
 FILE_OPS = {"roots": "시작 위치", "list": "폴더 보기", "stat": "정보 보기", "preview": "미리보기", "mkdir": "새 폴더",
-            "rename": "이름 바꾸기", "trash": "휴지통으로", "download": "받기", "upload": "올리기"}
+            "rename": "이름 바꾸기", "trash": "휴지통으로", "download": "받기", "upload": "올리기", "search": "찾기"}
 
 
 def _size(n: int) -> str:
@@ -103,6 +103,8 @@ def _file_row(entry: dict) -> dict:
     path = entry.get("to") or entry.get("path") or ""
     if op == "trash":
         what += f" {entry.get('count', 0)}개"
+    elif op == "search":
+        what += f" ‘{entry.get('q', '')}’ {entry.get('count') or 0}개"
     elif path:
         name = path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or path
         what += f" {name}"

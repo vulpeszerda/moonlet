@@ -50,6 +50,7 @@ import com.stellaforge.moonlet.core.vpn.VpnPeerRequest
 import com.stellaforge.moonlet.core.vpn.VpnProfile
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileList
+import com.stellaforge.moonlet.core.files.FileSearch
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.core.files.FileText
@@ -330,6 +331,9 @@ class MoonletApi(
 
     internal suspend fun fileList(target: String, path: String): FileList =
         call(HttpMethod.Get, "${filesPath(target)}/list?path=${path.encodeURLParameter()}")
+
+    internal suspend fun fileSearch(target: String, q: String): FileSearch =
+        call(HttpMethod.Get, "${filesPath(target)}/search?q=${q.encodeURLParameter()}")
 
     internal suspend fun fileStat(target: String, path: String): FileEntry =
         call(HttpMethod.Get, "${filesPath(target)}/stat?path=${path.encodeURLParameter()}")

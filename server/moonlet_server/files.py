@@ -38,6 +38,16 @@ CHUNK = 8 * 1024 * 1024  # 조각 크기(Cloudflare 요청 본문 100MB 한도�
 LIST_MAX = 5000
 TEXT_MAX = 64 * 1024
 THUMB_SIDE = 320
+# 모든 기기에서 찾기(UX-434 4번): 기기마다 결과 50개·10초까지. 넘으면 truncated·timed_out으로 알린다.
+SEARCH_MAX = 50
+SEARCH_SECONDS = 10.0
+SEARCH_Q_MIN, SEARCH_Q_MAX = 2, 100
+# 찾을 때 들어가지 않는 폴더(소문자) — 숨김(.으로 시작)은 따로 뺀다. 앱 기기 쪽(RemoteFiles.kt SEARCH_SKIP)과 같은 표.
+SEARCH_SKIP = frozenset({
+    "node_modules", "__pycache__", "library", "system", "applications", "private", "usr", "bin", "sbin", "cores", "dev",
+    "opt", "etc", "var", "tmp", "volumes", "windows", "program files", "program files (x86)", "programdata", "appdata",
+    "$recycle.bin", "system volume information", "recovery", "perflogs",
+})
 FILE_MAX = 10 * 1024**3  # 파일 하나
 TMP_MAX = 20 * 1024**3  # 임시 폴더 합계
 FREE_MIN = 10 * 1024**3  # 디스크 빈 공간은 늘 이만큼 남긴다
@@ -107,6 +117,19 @@ def check_path(path: Any) -> str:
     if not isinstance(path, str) or not 1 <= len(path) <= 4096 or "\0" in path:
         raise FilesError("bad_args", "경로가 올바르지 않아요")
     return path
+
+
+def search_skip(name: str) -> bool:
+    """찾기에서 들어가지 않을 폴더 이름인가(숨김·시스템·node_modules·앱 묶음)."""
+    low = name.lower()
+    return low.startswith(".") or low in SEARCH_SKIP or low.endswith((".app", ".bundle", ".photoslibrary"))
+
+
+def check_query(q: Any) -> str:
+    q = str(q or "").strip()
+    if not SEARCH_Q_MIN <= len(q) <= SEARCH_Q_MAX:
+        raise FilesError("bad_args", f"{SEARCH_Q_MIN}~{SEARCH_Q_MAX}자로 찾아 주세요")
+    return q
 
 
 def numbered(name: str, n: int) -> str:

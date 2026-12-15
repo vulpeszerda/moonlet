@@ -310,6 +310,15 @@ class RemoteControlAgent(
                 }
             }
         }
+        "fs_search" -> {
+            val r = searchNames(files, args.str("q"), (args["max"]?.jsonPrimitive?.intOrNull ?: SEARCH_MAX).coerceIn(1, 200),
+                (args["timeout_ms"]?.jsonPrimitive?.longOrNull ?: SEARCH_TIMEOUT_MS).coerceIn(1_000, 12_000))
+            buildJsonObject {
+                putJsonArray("entries") { r.entries.forEach { add(it.toJson()) } }
+                put("truncated", r.truncated)
+                put("timed_out", r.timedOut)
+            }
+        }
         "fs_mkdir" -> files.mkdir(args.str("path")).toJson()
         "fs_rename" -> files.rename(args.str("path"), args.str("name")).toJson()
         "fs_trash" -> {
@@ -497,8 +506,8 @@ class RemoteControlAgent(
     companion object {
         /** 이 앱이 아는 명령. rc_state로 서버에 알린다 — 서버는 모르는 명령을 보내지 않고 "앱 업데이트 필요"로 돌려준다. */
         val OPS = listOf("shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy", "powershell")
-        /** 파일 탐색기 명령(rc_version 4). 서버는 파일 화면만 이것을 보낸다(AI 창구에는 없다). */
-        val FS_OPS = listOf("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv")
+        /** 파일 탐색기 명령(rc_version 4). 서버는 파일 화면만 이것을 보낸다(AI 창구에는 없다). fs_search = 모든 기기에서 찾기(UX-434 4번). */
+        val FS_OPS = listOf("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search")
         private val INPUT_OPS = setOf("move", "click", "drag", "scroll", "type", "key", "focus", "copy")
         private val MODS = setOf("ctrl", "shift", "alt", "win")
         const val COPY_MAX = 20_000

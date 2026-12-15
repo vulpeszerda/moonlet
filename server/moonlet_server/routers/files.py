@@ -90,6 +90,9 @@ async def _do(request: Request, user: User, target: str, op: str, log: dict, loc
         if isinstance(result, dict):
             if op == "list":
                 log.update(count=result.get("total"), truncated=result.get("truncated") or None)
+            elif op == "search":
+                log.update(count=len(result.get("entries") or []), truncated=result.get("truncated") or None,
+                           timed_out=result.get("timed_out") or None)
             elif op == "trash":
                 log.update(failed=len(result.get("failed") or []) or None)
         return result
@@ -254,6 +257,12 @@ async def list_dir(target: str, user: CurrentUser, request: Request, path: str =
         return await _do(request, user, target, "roots", {}, lambda f: f.roots(), lambda f, d: f.roots(d))
     return await _do(request, user, target, "list", {"path": path},
                      lambda f: f.list(path), lambda f, d: f.list(d, path))
+
+
+@router.get("/{target}/search")
+async def search(target: str, q: str, user: CurrentUser, request: Request) -> dict:
+    """이름(맥미니는 글 내용까지)으로 찾기 — 모든 기기에서 찾기(UX-434 4번). 앱이 기기마다 따로 부른다."""
+    return await _do(request, user, target, "search", {"q": q[:100]}, lambda f: f.search(q), lambda f, d: f.search(d, q))
 
 
 @router.get("/{target}/stat")

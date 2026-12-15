@@ -6,6 +6,7 @@ import com.stellaforge.moonlet.core.remote.RemoteError
 import com.stellaforge.moonlet.core.remote.RemoteFileEntry
 import com.stellaforge.moonlet.core.remote.RemoteFilesHost
 import com.stellaforge.moonlet.core.remote.RemoteTransferApi
+import com.stellaforge.moonlet.core.remote.searchNames
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -26,6 +27,11 @@ class FilesRepository internal constructor(private val api: MoonletApi, private 
     suspend fun list(target: String, path: String): FileList =
         if (target == LOCAL_TARGET) onLocal {r -> r.list(path, LOCAL_MAX).let { FileList(it.path, it.parent, it.entries.map { e -> e.toEntry() }, it.total, it.truncated) } }
         else api.fileList(target, path)
+    /** 이름(맥미니는 글 내용까지)으로 찾기 — 모든 기기에서 찾기(UX-434 4번). 이 기기는 앱이 직접 이름만. */
+    suspend fun search(target: String, q: String): FileSearch =
+        if (target == LOCAL_TARGET) onLocal { r ->
+            searchNames(r, q).let { FileSearch(it.entries.map { e -> e.toEntry().copy(match = "name") }, it.truncated, it.timedOut) }
+        } else api.fileSearch(target, q)
     suspend fun stat(target: String, path: String): FileEntry =
         if (target == LOCAL_TARGET) onLocal {it.stat(path).toEntry() } else api.fileStat(target, path)
     suspend fun text(target: String, path: String): FileText =

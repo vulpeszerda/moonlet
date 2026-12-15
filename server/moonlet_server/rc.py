@@ -42,8 +42,10 @@ DEVICE_OPS = (*V1_OPS, "drag", "info", "windows", "focus", "copy", "powershell")
 OPS = (*DEVICE_OPS, "batch")
 # 파일 탐색기(files, 설계 AR-51 3절)의 기기 명령 — rc_version 4 앱만 안다. 파일 화면(files_remote.py)만 rc.call로 부른다.
 # OPS에 넣지 않아 AI 로컬 창구(rc_local /rc/do → run → validate)는 bad_op로 거절한다. 기록은 rc_log가 아니라 files_log.
-FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv")
-FS_TIMEOUTS = {"fs_list": 15.0, "fs_preview": 15.0, "fs_trash": 30.0}  # 나머지 10초
+# fs_search(모든 기기에서 찾기, UX-434 4번)는 그 뒤 앱만 안다 — 옛 앱은 needs_update로 돌아온다.
+FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search")
+# 나머지 10초. fs_search는 기기가 10초까지 찾고 답할 여유를 더한다.
+FS_TIMEOUTS = {"fs_list": 15.0, "fs_preview": 15.0, "fs_trash": 30.0, "fs_search": 15.0}
 FS_PATHS_MAX = 100
 # 기록에 남길 요청 출처(#834). 부른 쪽(scripts/moonlet-rc)이 자기 env·PID에서 채운다 — actor(표시 이름)와 따로.
 # 그리핀 턴이면 세션 엔진이 넣어 준 MOONLET_CC_SESSION·MOONLET_CC_TURN이 들어온다. 정한 칸만, 짧게 남긴다.
@@ -196,6 +198,8 @@ def validate_fs(op: str, args: dict[str, Any]) -> dict[str, Any]:
             return {"path": need_path("path"), "kind": kind, "max_bytes": 65536, "max_side": 320}
         case "fs_rename":
             return {"path": need_path("path"), "name": need_str("name", 255)}
+        case "fs_search":
+            return {"q": need_str("q", 100), "max": 50, "timeout_ms": 10_000}
         case "fs_trash":
             paths = args.get("paths")
             if not isinstance(paths, list) or not 1 <= len(paths) <= FS_PATHS_MAX \

@@ -13,7 +13,7 @@ import base64
 import re
 from typing import Any
 
-from .files import ERRORS, FilesError, Transfers, Xfer, check_name, check_path
+from .files import SEARCH_MAX, ERRORS, FilesError, Transfers, Xfer, check_name, check_path, check_query
 from .rc import RcError, RemoteControl
 
 
@@ -64,6 +64,13 @@ class RemoteFiles:
             raw = b""
         return {"text": raw.decode("utf-8", errors="replace"), "bytes": data.get("bytes", len(raw)),
                 "truncated": bool(data.get("truncated")), "encoding": "utf-8"}
+
+    async def search(self, device_id: str, q: str) -> dict[str, Any]:
+        """기기에서 이름으로 찾기(`fs_search`, 기기가 50개·10초까지). 기기 줄은 이름으로만 맞는다."""
+        data = await self._call(device_id, "fs_search", {"q": check_query(q)})
+        entries = [{**e, "match": e.get("match") or "name"} for e in (data.get("entries") or []) if isinstance(e, dict)]
+        return {"entries": entries[:SEARCH_MAX], "truncated": bool(data.get("truncated")) or len(entries) > SEARCH_MAX,
+                "timed_out": bool(data.get("timed_out"))}
 
     async def mkdir(self, device_id: str, path: str) -> dict[str, Any]:
         return await self._call(device_id, "fs_mkdir", {"path": check_path(path)})

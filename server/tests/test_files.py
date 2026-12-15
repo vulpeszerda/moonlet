@@ -377,6 +377,83 @@ def test_log(client, tmp_path, monkeypatch):
     assert log_head["type"] == "section" and log_head["title"].startswith("최근 기록")
 
 
+# ---- 모든 기기에서 찾기(UX-434 4번) ----
+
+def test_local_search_spotlight_name_and_content(client, tmp_path):
+    owner = login(client, OWNER)
+    local = client.app.state.files_local
+    local.volumes = tmp_path / "no-volumes"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "2024 보고서.pdf").write_bytes(b"x")
+    (tmp_path / "docs" / "memo.txt").write_text("이번 보고서는 ...")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "보고서.js").write_text("x")
+    (tmp_path / ".cache").mkdir()
+    (tmp_path / ".cache" / "보고서.tmp").write_text("x")
+    asked = []
+
+    def fake_spotlight(q, root, seconds):
+        asked.append((q, root, seconds))
+        return [str(tmp_path / "docs" / "memo.txt"), str(tmp_path / "docs" / "2024 보고서.pdf"),
+                str(tmp_path / "node_modules" / "보고서.js"), str(tmp_path / ".cache" / "보고서.tmp"), "/elsewhere/보고서"], False
+
+    local.spotlight_fn = fake_spotlight
+    r = client.get("/api/files/server/search", params={"q": " 보고서 "}, headers=owner).json()
+    assert [(e["name"], e["match"]) for e in r["entries"]] == [("2024 보고서.pdf", "name"), ("memo.txt", "content")]
+    assert (r["truncated"], r["timed_out"]) == (False, False)
+    assert asked[0][0] == "보고서" and asked[0][1] == tmp_path and 0 < asked[0][2] <= 10
+    assert r["entries"][0]["path"] == str(tmp_path / "docs" / "2024 보고서.pdf") and r["entries"][0]["kind"] == "file"
+
+    # 50개를 넘으면 50개 + truncated
+    many = tmp_path / "many"
+    many.mkdir()
+    for i in range(60):
+        (many / f"보고서{i}.txt").write_text("x")
+    local.spotlight_fn = lambda q, root, s: ([str(p) for p in sorted(many.iterdir())], False)
+    r = client.get("/api/files/server/search", params={"q": "보고서"}, headers=owner).json()
+    assert len(r["entries"]) == 50 and r["truncated"]
+
+    r = client.get("/api/files/server/search", params={"q": "보"}, headers=owner)
+    assert (r.status_code, r.json()["error"]) == (400, "bad_args")
+    assert logs(client)[0]["op"] == "search" and logs(client)[1]["count"] == 50 and logs(client)[1]["q"] == "보고서"
+
+
+def test_local_search_without_spotlight_walks_names(client, tmp_path):
+    owner = login(client, OWNER)
+    local = client.app.state.files_local
+    local.volumes = tmp_path / "no-volumes"
+    local.spotlight_fn = lambda q, root, s: None
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "Report-final.docx").write_text("x")
+    (tmp_path / "a" / "reports").mkdir()
+    (tmp_path / "Library").mkdir()
+    (tmp_path / "Library" / "report.plist").write_text("x")
+    (tmp_path / "a" / "content-only.txt").write_text("report")
+    r = client.get("/api/files/server/search", params={"q": "REPORT"}, headers=owner).json()
+    assert sorted((e["name"], e["kind"], e["match"]) for e in r["entries"]) == [
+        ("Report-final.docx", "file", "name"), ("reports", "dir", "name")]
+
+
+def test_remote_search(client):
+    owner = login(client, OWNER)
+    ws, conn = connect(client, owner)
+    try:
+        fs_state(conn)  # fs_search를 모르는 옛 앱
+        r = api(client, "GET", f"/api/files/{DEVICE}/search", owner, params={"q": "보고서"}).result(5)
+        assert (r.status_code, r.json()["error"]) == (409, "needs_update")
+        fs_state(conn, ops=["shot", "info", *FS_OPS, "fs_search"])
+        pending = api(client, "GET", f"/api/files/{DEVICE}/search", owner, params={"q": "보고서"})
+        frame = answer(conn, {"entries": [{"name": "보고서.hwp", "path": "C:\\Users\\s\\보고서.hwp", "kind": "file", "size": 3}],
+                              "truncated": False, "timed_out": True})
+        assert (frame["op"], frame["args"]) == ("fs_search", {"q": "보고서", "max": 50, "timeout_ms": 10000})
+        r = pending.result(5).json()
+        assert r["entries"][0]["match"] == "name" and r["timed_out"] and not r["truncated"]
+    finally:
+        ws.__exit__(None, None, None)
+    r = api(client, "GET", f"/api/files/{DEVICE}/search", owner, params={"q": "보고서"}).result(5)
+    assert r.json()["error"] == "offline"
+
+
 def test_mac_files_only_device_is_not_picked_for_screen_control(client):
     owner = login(client, OWNER)
     ws, conn = connect(client, owner, device_id="desktop-mac01")
