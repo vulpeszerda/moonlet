@@ -315,7 +315,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
      * 기억한 목록이 없으면 지금의 꺼짐 안내(기기 시트).
      */
     private fun offlineNotice(row: HomeRow, folder: String = row.path) {
-        val t = targetOf(row.target) ?: return host.toast("그 기기를 찾을 수 없어요")
+        val t = targetOf(row.target) ?: run { host.toast("그 기기를 찾을 수 없어요"); return }
         host.scope.launch {
             val seen = try { host.core.files.list(t.id, folder); true } catch (x: ApiException) { false }
             if (seen) host.open(FILES_DIR, dirOf(t, folder)) else sheet = t
