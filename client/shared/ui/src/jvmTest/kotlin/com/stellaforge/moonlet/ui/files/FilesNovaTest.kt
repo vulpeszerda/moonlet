@@ -108,7 +108,7 @@ class FilesNovaTest {
             val after = src.substring(at).lineSequence().drop(1).map { it.trim() }.first { it.isNotEmpty() && !it.startsWith("context =") && !it.startsWith("//") }
             return after
         }
-        assertTrue(next(files, "NovaButton(FILES_NOVA, host::open").startsWith("chrome.onClose?.let"), "파일 첫 화면: [노바] [닫기]")
+        assertTrue(next(files, "NovaButton(FILES_NOVA, FilesNova.open(host::open)").startsWith("chrome.onClose?.let"), "파일 첫 화면: [노바] [닫기]")
         assertTrue(next(files, "NovaButton(novaPlace(if (readingOnly) LIBRARY_NOVA else FILES_NOVA, \"dir\"").contains("testTag(\"dir-menu\")"), "폴더: [노바] [⋮]")
         assertTrue(next(files, "NovaButton(novaPlace(FILES_NOVA, \"file\"").let { it == "Box {" }, "파일 보기: [노바] 다음 [⋮] 상자")
         assertTrue(next(library, "NovaButton(LIBRARY_NOVA, host::open").startsWith("chrome.onClose?.let"), "서재 첫 화면: [노바] [닫기]")
