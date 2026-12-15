@@ -190,10 +190,41 @@ class JvmFilesHost : RemoteFilesHost {
         bytes to size
     }
 
-    override suspend fun thumb(path: String, maxSide: Int): ByteArray = io {
+    override suspend fun thumb(path: String, maxSide: Int): ByteArray {
+        // PDF는 첫 장(LEADER-1361 6번). 동영상은 JVM에 장면을 뽑을 길이 없어 그림이 아니다(앱은 아이콘 + 재생)
+        if (path.endsWith(".pdf", ignoreCase = true)) return pdfPage(path, 1, maxSide).first
+        return io {
+            val p = path(path)
+            if (!Files.isRegularFile(p)) throw RemoteError("not_found", "파일이 없어요")
+            val image = runCatching { ImageIO.read(p.toFile()) }.getOrNull() ?: throw RemoteError("not_image", "그림 파일이 아니에요")
+            jpeg(image, maxSide)
+        }
+    }
+
+    override suspend fun pdfPage(path: String, n: Int, maxSide: Int): Pair<ByteArray, Int> = io {
+        withPdf(path) { doc ->
+            if (n !in 1..doc.numberOfPages) throw RemoteError("not_found", "그 쪽이 없어요")
+            val box = doc.getPage(n - 1).cropBox
+            val scale = maxSide / maxOf(box.width, box.height, 1f)
+            jpeg(org.apache.pdfbox.rendering.PDFRenderer(doc).renderImage(n - 1, scale, org.apache.pdfbox.rendering.ImageType.RGB), maxSide) to doc.numberOfPages
+        }
+    }
+
+    override suspend fun pdfPages(path: String): Int = io { withPdf(path) { it.numberOfPages } }
+
+    private fun <T> withPdf(path: String, block: (org.apache.pdfbox.pdmodel.PDDocument) -> T): T {
         val p = path(path)
         if (!Files.isRegularFile(p)) throw RemoteError("not_found", "파일이 없어요")
-        val image = runCatching { ImageIO.read(p.toFile()) }.getOrNull() ?: throw RemoteError("not_image", "그림 파일이 아니에요")
+        val doc = try {
+            org.apache.pdfbox.Loader.loadPDF(p.toFile())
+        } catch (e: IOException) {
+            throw RemoteError("not_image", "PDF를 열 수 없어요")
+        }
+        return doc.use(block)
+    }
+
+    /** 긴 변 [maxSide]px 이하 흰 바탕 JPEG. */
+    private fun jpeg(image: BufferedImage, maxSide: Int): ByteArray {
         val scale = minOf(1.0, maxSide.toDouble() / maxOf(image.width, image.height))
         val w = maxOf(1, (image.width * scale).toInt())
         val h = maxOf(1, (image.height * scale).toInt())
@@ -204,7 +235,7 @@ class JvmFilesHost : RemoteFilesHost {
         g.fillRect(0, 0, w, h)
         g.drawImage(image, 0, 0, w, h, null)
         g.dispose()
-        ByteArrayOutputStream().use { ImageIO.write(out, "jpg", it); it.toByteArray() }
+        return ByteArrayOutputStream().use { ImageIO.write(out, "jpg", it); it.toByteArray() }
     }
 
     override suspend fun mkdir(path: String): RemoteFileEntry = io {

@@ -22,6 +22,9 @@ import kotlin.time.Instant
 internal const val FILES_MENU = "files"
 internal const val FILES_DIR = "files/dir"
 internal const val FILES_VIEW = "files/view"
+/** 미리보기 큰 그림을 눌러 여는 앱 안 보기(LEADER-1361 6번) — PDF 쪽 넘기기 · 동영상 재생. params는 미리보기와 같다(t·tn·p·s). */
+internal const val FILES_PDF = "files/pdf"
+internal const val FILES_PLAY = "files/play"
 
 /** 보기 설정(⋮ 보기 시트, UX 2-4) — 기기에 남기고 모든 폴더가 같이 쓴다. */
 internal class FileViewPrefs(private val settings: Settings = Settings()) {
@@ -80,10 +83,17 @@ internal val FileEntry.ext: String get() = name.substringAfterLast('.', "").lowe
 internal val FileEntry.isImage: Boolean get() = !isDir && (ext in IMAGE_EXT || mime?.startsWith("image/") == true)
 internal val FileEntry.isText: Boolean get() = !isDir && (ext in TEXT_EXT || mime?.startsWith("text/") == true)
 
+/** 서버 files.VIDEO_EXT와 같은 표 — 서버가 장면 그림을 만들고 앱이 재생기로 연다(LEADER-1361 6번). */
+internal val VIDEO_EXT = setOf("mp4", "m4v", "mov", "avi", "mkv", "webm", "3gp", "wmv")
+internal val FileEntry.isPdf: Boolean get() = !isDir && (ext == "pdf" || mime == "application/pdf")
+internal val FileEntry.isVideo: Boolean get() = !isDir && ext in VIDEO_EXT
+/** 목록·미리보기에 작은 그림(thumb)을 부르는 파일 — 그림·PDF 첫 장·동영상 한 장면. 못 만들면 아이콘. */
+internal val FileEntry.hasPicture: Boolean get() = isImage || isPdf || isVideo
+
 internal fun FileEntry.icon(): ImageVector = when {
     isDir -> MoonletIcons.Folder
     isImage -> MoonletIcons.Photo
-    mime?.startsWith("video/") == true -> MoonletIcons.Video
+    isVideo || mime?.startsWith("video/") == true -> MoonletIcons.Video
     isText -> MoonletIcons.Description
     else -> MoonletIcons.FilePlain
 }

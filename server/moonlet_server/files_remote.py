@@ -13,7 +13,7 @@ import base64
 import re
 from typing import Any
 
-from .files import SEARCH_MAX, ERRORS, FilesError, Transfers, Xfer, check_name, check_path, check_query
+from .files import PAGE_SIDE, SEARCH_MAX, ERRORS, FilesError, Transfers, Xfer, check_name, check_path, check_query
 from .files_storage import DUP_MAX, LARGE_MAX
 from .rc import RcError, RemoteControl
 
@@ -66,12 +66,24 @@ class RemoteFiles:
         except ValueError:
             raise FilesError("failed", "기기가 보낸 내용이 올바르지 않아요") from None
 
-    async def preview(self, device_id: str, path: str, kind: str, side: int | None = None) -> dict[str, Any] | bytes:
-        args = {"path": check_path(path), "kind": kind} | ({"max_side": side} if side else {})
+    async def preview(self, device_id: str, path: str, kind: str, side: int | None = None, *,
+                      n: int = 1) -> dict[str, Any] | bytes:
+        """kind는 맥미니와 같다(text·thumb·page·pages). page·pages를 모르는 옛 앱은 글 답을 보내 온다 → needs_update.
+        side는 thumb 긴 변(파일 노바 그림 읽기 1024, LEADER-1360), n은 page 쪽 번호."""
+        args: dict[str, Any] = {"path": check_path(path), "kind": kind} | ({"max_side": side} if side else {})
+        if kind == "page":
+            args.update(n=n, max_side=PAGE_SIDE)
         data = await self._call(device_id, "fs_preview", args)
-        if kind == "thumb":
+        if kind == "pages":
+            pages = data.get("pages")
+            if isinstance(pages, bool) or not isinstance(pages, int):
+                raise FilesError("needs_update")
+            return {"pages": pages}
+        if kind in ("thumb", "page"):
+            if not data.get("jpeg_b64"):
+                raise FilesError("needs_update" if "text_b64" in data else "not_image")
             try:
-                return base64.b64decode(data.get("jpeg_b64") or "")
+                return base64.b64decode(data["jpeg_b64"])
             except ValueError:
                 raise FilesError("failed", "기기가 보낸 그림이 올바르지 않아요") from None
         try:

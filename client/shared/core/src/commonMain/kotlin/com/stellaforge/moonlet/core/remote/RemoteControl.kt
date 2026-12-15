@@ -301,6 +301,16 @@ class RemoteControlAgent(
                 val jpeg = files.thumb(args.str("path"), (args["max_side"]?.jsonPrimitive?.intOrNull ?: 320).coerceIn(16, 1024))
                 buildJsonObject { put("jpeg_b64", Base64.encode(jpeg)) }
             }
+            // PDF 쪽 보기(LEADER-1361 6번) — 서버가 쪽마다 부른다
+            "page" -> {
+                val (jpeg, pages) = files.pdfPage(args.str("path"), (args["n"]?.jsonPrimitive?.intOrNull ?: 1).coerceAtLeast(1),
+                    (args["max_side"]?.jsonPrimitive?.intOrNull ?: 1600).coerceIn(16, 1600))
+                buildJsonObject {
+                    put("jpeg_b64", Base64.encode(jpeg))
+                    put("pages", pages)
+                }
+            }
+            "pages" -> buildJsonObject { put("pages", files.pdfPages(args.str("path"))) }
             else -> {
                 val (bytes, size) = files.readText(args.str("path"), (args["max_bytes"]?.jsonPrimitive?.intOrNull ?: 65536).coerceIn(1, 65536))
                 buildJsonObject {

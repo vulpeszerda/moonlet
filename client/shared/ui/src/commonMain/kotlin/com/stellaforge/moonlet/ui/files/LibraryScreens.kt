@@ -94,6 +94,8 @@ internal val LibraryScreens = NativeScreens { route, params ->
         LIBRARY_MENU -> LibraryKind
         FILES_DIR -> DirKind
         FILES_VIEW -> ViewKind
+        FILES_PDF -> PdfKind // 미리보기와 같은 앱 안 보기(LEADER-1361 6번)
+        FILES_PLAY -> PlayKind
         else -> chatNative(route, params) // 노바 대화(UX-397) — 파일 스택과 같다
     }
 }

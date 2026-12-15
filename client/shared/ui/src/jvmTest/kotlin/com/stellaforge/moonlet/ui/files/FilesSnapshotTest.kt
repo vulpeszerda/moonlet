@@ -278,6 +278,22 @@ class FilesSnapshotTest {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
             File(out, "$name.dark.phone.png").writeBytes(draw(ThemeMode.DARK, 360, 780, true, content))
         }
+        // PDF·동영상 미리보기(LEADER-1361 6번): 목록·격자 작은 그림(동영상 ▶) · 미리보기 큰 그림 + "눌러서 보기" + [받아서 열기] · PDF 쪽 보기(3 / 12)
+        val media: Map<String, @Composable () -> Unit> = mapOf(
+            "files-dir-media" to { Folder(mediaDir(), prefs()) },
+            "files-dir-media-grid" to { Folder(mediaDir(), prefs(grid = true)) },
+            "files-view-pdf" to { MediaView(mediaEntries[0], pageImage) },
+            "files-view-video" to { MediaView(mediaEntries[1], sceneImage) },
+            "files-view-video-pc" to { MediaView(mediaEntries[1].copy(path = "C:\\Users\\stella\\Videos\\여행.mp4"), null) },  // PC 동영상: 장면 그림 없음 → 아이콘 + 눌러서 재생
+            "files-pdf-pages" to {
+                val ratios = remember { mutableMapOf<Int, Float>() }
+                PdfView("가족여행 안내.pdf", 12, null, mapOf(1 to pageImage, 2 to pageImage), ratios, {}, {})
+            },
+        )
+        for ((name, content) in media) {
+            File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content, settle = true))
+            File(out, "$name.dark.phone.png").writeBytes(draw(ThemeMode.DARK, 360, 780, true, content, settle = true))
+        }
         // 끝까지 내린 폴더(LEADER-971): 제스처 막대 24dp·탭 바 없음 — 마지막 줄이 🔍·[+] 위로 다 올라오고, 그 아래는 fade
         val ended: Map<String, @Composable () -> Unit> = mapOf(
             "files-dir-end" to { Folder(longDir(), prefs(), end = true) },
@@ -596,8 +612,60 @@ class FilesSnapshotTest {
         }
     }
 
-    /** [safe] = 제스처 막대 높이(앱 Shell처럼 탭 바 없는 화면은 barInset = 그 높이). */
-    private fun draw(mode: ThemeMode, w: Int, h: Int, phone: Boolean, content: @Composable () -> Unit, safe: Dp = 0.dp): ByteArray {
+    /** 가짜 PDF 쪽(흰 종이에 글 줄)·동영상 장면(하늘·땅) 그림 — 서버 thumb·page가 주는 JPEG 자리. */
+    private fun fakeImage(w: Int, h: Int, page: Boolean): ByteArray {
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(w, h)
+        val canvas = surface.canvas
+        val paint = org.jetbrains.skia.Paint()
+        if (page) {
+            canvas.clear(0xFFFFFFFF.toInt())
+            paint.color = 0xFF2F3A4A.toInt()
+            canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(w * 0.1f, h * 0.08f, w * 0.6f, h * 0.04f), paint)
+            paint.color = 0xFF9AA0A6.toInt()
+            for (i in 0 until 14) canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(w * 0.1f, h * (0.18f + i * 0.05f), w * (if (i % 5 == 4) 0.45f else 0.8f), h * 0.015f), paint)
+        } else {
+            canvas.clear(0xFF7FB2E5.toInt())
+            paint.color = 0xFF4F8A4B.toInt()
+            canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(0f, h * 0.62f, w.toFloat(), h * 0.38f), paint)
+            paint.color = 0xFFF2C14E.toInt()
+            canvas.drawCircle(w * 0.75f, h * 0.28f, h * 0.1f, paint)
+        }
+        return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes
+    }
+
+    private val pageImage by lazy { fakeImage(226, 320, page = true) }
+    private val sceneImage by lazy { fakeImage(320, 180, page = false) }
+
+    private val mediaEntries = listOf(
+        FileEntry("가족여행 안내.pdf", "/Users/stella/Documents/가족여행 안내.pdf", "file", size = 1_258_291, mtime = now, mime = "application/pdf"),
+        FileEntry("여행.mp4", "/Users/stella/Documents/여행.mp4", "file", size = 1_288_490_189, mtime = now - 3_600_000, mime = "video/mp4"),
+        FileEntry("IMG_2041.jpg", "/Users/stella/Documents/IMG_2041.jpg", "file", size = 3_400_000, mtime = now - 7_200_000, mime = "image/jpeg"),
+        FileEntry("깨진 문서.pdf", "/Users/stella/Documents/깨진 문서.pdf", "file", size = 2_048, mtime = now - 9_000_000, mime = "application/pdf"),  // 그림을 못 만듦 → 아이콘
+        FileEntry("메모.txt", "/Users/stella/Documents/메모.txt", "file", size = 2_048, mtime = now - 600_000, mime = "text/plain"),
+    )
+
+    private fun mediaDir() = DirState("server", "맥미니", "/Users/stella/Documents", "/", "/").also { s ->
+        s.entries = mediaEntries
+        s.total = mediaEntries.size
+        s.thumbs[mediaEntries[0].path] = pageImage
+        s.thumbs[mediaEntries[1].path] = sceneImage
+        s.thumbs[mediaEntries[2].path] = sceneImage
+        s.thumbs[mediaEntries[3].path] = null
+    }
+
+    /** 미리보기(ViewScreen) 위 막대 `← 이름 [노바][⋮]` + 실제 본문 [PreviewBody](앱 안 보기 됨). */
+    @Composable
+    private fun MediaView(e: FileEntry, img: ByteArray?) {
+        ScreenScaffold(displayName(e.name), loading = false, error = null, onBack = {}, actions = {
+            NovaButton(FILES_NOVA, { _, _ -> })
+            androidx.compose.material3.IconButton(onClick = {}) { androidx.compose.material3.Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }
+        }) {
+            PreviewBody(e, "server", "맥미니", img, null, inApp = true, onOpen = {}, onDownload = {})
+        }
+    }
+
+    /** [safe] = 제스처 막대 높이(앱 Shell처럼 탭 바 없는 화면은 barInset = 그 높이). [settle]이면 그림(coil)이 풀릴 때까지 기다렸다 그린다. */
+    private fun draw(mode: ThemeMode, w: Int, h: Int, phone: Boolean, content: @Composable () -> Unit, safe: Dp = 0.dp, settle: Boolean = false): ByteArray {
         val scene = ImageComposeScene(w * 2, h * 2, Density(2f)) {
             CompositionLocalProvider(LocalExtraInsets provides WindowInsets(bottom = safe)) {
                 MoonletTheme(mode, 1f) {
@@ -621,6 +689,11 @@ class FilesSnapshotTest {
         try {
             scene.render(0)
             scene.render(16_000_000L)
+            if (settle) {
+                Thread.sleep(500)
+                scene.render(500_000_000L)
+                Thread.sleep(300)
+            }
             return scene.render(1_000_000_000L).encodeToData(EncodedImageFormat.PNG)!!.bytes
         } finally {
             scene.close()

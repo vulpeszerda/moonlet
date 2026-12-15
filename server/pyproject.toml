@@ -16,6 +16,9 @@ dependencies = [
     "pydantic-settings>=2.16.0",
     # 파일 노바가 PDF 글을 읽는다(집주인 지시 LEADER-1360, UX-433) — 순수 파이썬, 다른 꾸러미 없음
     "pypdf>=5.0",
+    # 파일 미리보기 PDF 첫 장·쪽 그림(LEADER-1361 6번, UX-434 — 결정 UP-413 C). PDFium 휠, Apache-2.0/BSD-3
+    "pypdfium2>=4.30.0",
+    "pillow>=11.0.0",  # 위 PDF 쪽 그림을 JPEG로
     "pyjwt>=2.15.1",
     "requests>=2.34.2",
     "sentry-sdk[fastapi]>=2.0",

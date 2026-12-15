@@ -16,6 +16,9 @@ import androidx.media3.ui.PlayerView
 /** Android: Media3 ExoPlayer. 기본 데이터 소스라 디스크 캐시가 없다(비공개 영상이 기기에 남지 않게). */
 internal actual val platformVideoPlayer: VideoPlayer? = ExoVideoPlayer
 
+/** 파일 메뉴 재생도 같은 ExoPlayer(재생 링크가 Range로 끊어 받는다, LEADER-1361 6번). */
+internal actual val fileVideoPlayer: VideoPlayer? = ExoVideoPlayer
+
 private object ExoVideoPlayer : VideoPlayer {
     @Composable
     override fun Content(url: String, loop: Boolean, muted: Boolean, onError: () -> Unit, modifier: Modifier) {

@@ -22,6 +22,27 @@ class JvmFilesHostTest {
     private val host = JvmFilesHost()
     private val dir: Path = Files.createTempDirectory("moonlet-files")
 
+    /** PDF 첫 장 그림·쪽 그림·쪽 수(LEADER-1361 6번) — PDFBox로 만든 3쪽 PDF. 깨진 PDF는 not_image(앱은 아이콘). */
+    @Test
+    fun pdfPagesAndThumb() = runBlocking {
+        val pdf = dir.resolve("보고서.pdf")
+        org.apache.pdfbox.pdmodel.PDDocument().use { doc ->
+            repeat(3) { doc.addPage(org.apache.pdfbox.pdmodel.PDPage(org.apache.pdfbox.pdmodel.common.PDRectangle.A4)) }
+            doc.save(pdf.toFile())
+        }
+        assertEquals(3, host.pdfPages(pdf.toString()))
+        val (jpeg, pages) = host.pdfPage(pdf.toString(), 2, 800)
+        val img = ImageIO.read(jpeg.inputStream())
+        assertEquals(3, pages)
+        assertTrue(maxOf(img.width, img.height) in 795..800, "긴 변 800px 안팎: ${img.width}x${img.height}")
+        assertTrue(img.height > img.width)  // A4 세로
+        val thumb = ImageIO.read(host.thumb(pdf.toString(), 320).inputStream())
+        assertTrue(maxOf(thumb.width, thumb.height) in 315..320)
+        assertEquals("not_found", assertFailsWith<RemoteError> { host.pdfPage(pdf.toString(), 4, 800) }.code)
+        val broken = dir.resolve("깨짐.pdf").also { it.writeText("not a pdf") }
+        assertEquals("not_image", assertFailsWith<RemoteError> { host.thumb(broken.toString(), 320) }.code)
+    }
+
     @Test
     fun listsSortedWithHiddenAndLinks() = runBlocking {
         dir.resolve("b.txt").writeText("bb")

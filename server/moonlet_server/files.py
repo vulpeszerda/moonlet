@@ -38,6 +38,9 @@ CHUNK = 8 * 1024 * 1024  # 조각 크기(Cloudflare 요청 본문 100MB 한도�
 LIST_MAX = 5000
 TEXT_MAX = 64 * 1024
 THUMB_SIDE = 320
+PAGE_SIDE = 1600  # PDF 쪽 보기(kind=page) 그림의 긴 변 — 휴대폰에서 두 손가락으로 키워도 글이 읽히게
+PDF_EXT = frozenset({".pdf"})
+VIDEO_EXT = frozenset({".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".3gp", ".wmv"})
 # 모든 기기에서 찾기(UX-434 4번): 기기마다 결과 50개·10초까지. 넘으면 truncated·timed_out으로 알린다.
 SEARCH_MAX = 50
 SEARCH_SECONDS = 10.0
@@ -58,6 +61,10 @@ STALE = 15 * 60  # 이 시간 동안 조각이 안 오면 failed
 DONE_KEEP = 3600  # 끝난 전송을 진행률 묻기에 답하려고 메모리에 두는 시간
 SWEEP_EVERY = 300
 LINK_STEP = 300  # 서명 링크: 5분 단위로 올려 10분 안에 끝난다(cc.file_link와 같은 방식)
+# 재생 링크(앱 안 동영상, LEADER-1361 6번): 재생기는 보는 동안 넘기기(Range)마다 다시 부른다 — 영화 한 편 길이(1시간 단위로 올려 6~7시간)
+STREAM_STEP = 3600
+STREAM_STEPS = 7
+STREAM_WAIT = 30.0  # 기기 받기: 재생기가 아직 안 온 바이트를 부르면 기기 조각이 닿기를 이만큼 기다린다
 
 ACTIVE = ("receiving", "delivering")
 ENDED = ("done", "failed", "canceled")
@@ -155,8 +162,22 @@ def check_link(secret: str, user_id: int, xfer_id: str, exp: int, sig: str, now:
     return hmac.compare_digest(sig, _sign(secret, user_id, xfer_id, exp))
 
 
-def _sign(secret: str, user_id: int, xfer_id: str, exp: int) -> str:
-    msg = f"files-dl\n{user_id}\n{xfer_id}\n{exp}".encode()
+def sign_stream(secret: str, user_id: int, xfer_id: str, now: float | None = None) -> str:
+    """재생 링크 — 받기 링크와 서명 목적(files-stream)이 달라 서로 바꿔 쓸 수 없다."""
+    exp = (int(now or time.time()) // STREAM_STEP + STREAM_STEPS) * STREAM_STEP
+    query = urlencode({"x": xfer_id, "u": user_id, "exp": exp, "sig": _sign(secret, user_id, xfer_id, exp, "files-stream")})
+    return f"/api/files/stream?{query}"
+
+
+def check_stream(secret: str, user_id: int, xfer_id: str, exp: int, sig: str, now: float | None = None) -> bool:
+    now = now or time.time()
+    if not now < exp <= now + STREAM_STEPS * STREAM_STEP:
+        return False
+    return hmac.compare_digest(sig, _sign(secret, user_id, xfer_id, exp, "files-stream"))
+
+
+def _sign(secret: str, user_id: int, xfer_id: str, exp: int, purpose: str = "files-dl") -> str:
+    msg = f"{purpose}\n{user_id}\n{xfer_id}\n{exp}".encode()
     return hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
 
 
@@ -193,10 +214,10 @@ class Xfer:
     to_host: str = ""
     quiet: bool = False  # 끝날 때 files_log 줄을 남기지 않는다(파일 노바 서류 묶음 — 묶음 하나에 한 줄)
 
-    def out(self, url: str | None = None) -> dict[str, Any]:
+    def out(self, url: str | None = None, stream: str | None = None) -> dict[str, Any]:
         out = {"id": self.id, "target": self.target, "dir": self.dir, "path": self.final or self.path, "name": self.name,
                "size": self.size, "state": self.state, "received": self.received, "delivered": self.delivered,
-               "url": url, "error": self.error, "detail": self.detail}
+               "url": url, "stream": stream, "error": self.error, "detail": self.detail}
         if self.dir == "copy":
             out.update(path=self.path, to_target=self.to_target, to=self.final or self.dest)
         return out
@@ -286,8 +307,14 @@ class Transfers:
     def url(self, xfer: Xfer) -> str | None:
         return sign_link(self.secret, xfer.user_id, xfer.id) if xfer.state == "ready" else None
 
+    def stream_url(self, xfer: Xfer) -> str | None:
+        """앱 안 재생 링크 — 받기는 기기 조각이 아직 오는 중(receiving)이어도 준다(온 데까지 바로 재생, LEADER-1361 6번)."""
+        if xfer.dir != "down" or xfer.state not in ("receiving", "ready"):
+            return None
+        return sign_stream(self.secret, xfer.user_id, xfer.id)
+
     def out(self, xfer: Xfer) -> dict[str, Any]:
-        return xfer.out(self.url(xfer))
+        return xfer.out(self.url(xfer), self.stream_url(xfer))
 
     # ---- 조각 ----
 
