@@ -33,7 +33,7 @@ import cc_fixtures as cc_fx
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
 from cooking_fixtures import fill_cooking
 from news_fixtures import fill_history, fill_news
-from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, SIX, fill_stock
+from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, PNL_TRADES, SIX, fill_stock
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
 from test_ui import action, walk
@@ -289,6 +289,8 @@ SNAPSHOTS = [
     ("stock-market-pc", "stock/market", {}),
     ("stock-sector", "stock/sector", {"id": "10", "country": "KR", "name": "전기·전자"}),
     ("stock-history", "stock/history", {}),
+    ("stock-pnl", "stock/pnl", {}),  # 올해 손익(LEADER-1354 5번) — 매도 있음(PNL_TRADES)
+    ("stock-pnl-empty", "stock/pnl", {}),  # 매도 없는 해
     ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
     ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
     ("stock-order-pending", "stock/order", {"symbol": "000001", "side": "buy"}),
@@ -905,7 +907,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 morning_scene(client.app.state.settings, name in ("home.morning", "home.birthday")), \
                 home_people_scene(name), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
-                mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext():
+                mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext(), \
+                mock.patch.object(client.app.state.stock, "trade_history", lambda u: (broker.trades + PNL_TRADES, True)) if name == "stock-pnl" else contextlib.nullcontext():
             broker.held = STOCK_HELD.get(name, HOLDINGS)
             broker.power["KRW"] = STOCK_POWER.get(name, "1240000")
             device = stock_device(name) if route.split("/")[0] == "stock" else DEVICE.get(name, {})

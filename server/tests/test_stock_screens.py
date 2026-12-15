@@ -169,7 +169,9 @@ def test_home_order_values_and_colors(svc, toss, page):
     assert donut["series"][0]["values"] == [125.6, 94.2, 79.8, 56.2, 19.9] and donut["unit"] == "만원"
     search, *_, more = p["actions"]  # [돋보기][노바][⋮] — ⋮은 맨 오른쪽(LEADER-1141)
     assert (search["description"], search["action"]["name"]) == ("종목 찾기", "open_find")
-    assert [n["headline"] for n in walk(more["action"]["body"]) if n.get("type") == "list_item"] == ["시장", "거래내역", "주문 내역", "주문용 휴대폰", "증권 키"]
+    assert [n["headline"] for n in walk(more["action"]["body"]) if n.get("type") == "list_item"] == ["시장", "거래내역", "올해 손익", "주문 내역", "주문용 휴대폰", "증권 키"]
+    [pnl_row] = [n for n in walk(more["action"]["body"]) if n.get("headline") == "올해 손익"]  # UP-400 안 A
+    assert pnl_row["action"]["route"] == "stock/pnl"
     assert p["bg"] == "bg_grouped" and "refresh" not in p  # 스스로 새로 받지 않는다(계좌 조회 초당 1번)
     assert "휴대폰을 등록" not in text_  # 홈에는 등록 줄이 없다(UP-319 A)
 
@@ -344,7 +346,8 @@ def every_screen(client, toss, desk, me):  # noqa: F811
     out = [("stock", {}), ("stock/mandate", {"id": m.id}), ("stock/find", {}), ("stock/item", {"symbol": "000001"}), ("stock/order", {"symbol": "000001", "side": "buy"}),
            ("stock/order", {"symbol": "000001", "side": "sell"}), ("stock/confirm", {"id": o.id}), ("stock/orders", {}), ("stock/orders/one", {"id": "TOSS-OPEN"}),
            ("stock/unknown", {"id": u.id}), ("stock/key", {}), ("stock/key/edit", {}), ("stock/device", {}),
-           ("stock/market", {}), ("stock/sector", {"id": "10", "name": "전기·전자"}), ("stock/history", {})]
+           ("stock/market", {}), ("stock/sector", {"id": "10", "name": "전기·전자"}), ("stock/history", {}),
+           ("stock/pnl", {})]  # 올해 손익(LEADER-1354 5번)
     assert {r for r, _ in out} == ROUTES
     return out
 

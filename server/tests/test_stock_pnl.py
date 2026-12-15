@@ -6,11 +6,11 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from stock_fixtures import BIG, NOW
+from stock_fixtures import BIG, NOW, PNL_TRADES
 from test_messaging import auth, client, push  # noqa: F401
 from test_stock import me  # noqa: F401
 from test_stock_orders import Yes, origin
-from test_stock_screens import _fresh, clock, desk, page, shown, svc, toss  # noqa: F401
+from test_stock_screens import _fresh, clock, desk, page, rendered, shown, svc, tap, toss  # noqa: F401
 from test_ui import walk
 
 from moonlet_server.stock import StockError, pnl
@@ -163,6 +163,63 @@ def test_nova_realized_pnl_tool(svc, me, toss):  # noqa: F811
     assert r["estimate"] is True and r["overseas"]["deduction_left_krw"] == str(2_500_000 - int(alfa["realized_krw"]))
     assert stock_nova.run(svc, me, "realized_pnl", {})["year"] == 2026
     assert stock_nova.run(svc, me, "realized_pnl", {"year": "2030"})["ok"] is False
+
+
+# ---- '올해 손익' 화면(5번, 2차 — 입구 UP-400 안 A) ----------------------------------------
+
+
+def _texts(p, kind=None):
+    return [n for n in walk(p["body"]) if kind is None or n.get("type") == kind]
+
+
+def test_pnl_screen_shows_the_same_numbers_as_nova(svc, me, page, toss):  # noqa: F811
+    toss.trades = toss.trades + PNL_TRADES
+    p = page("stock/pnl")
+    nova = stock_nova.run(svc, me, "realized_pnl", {"year": "2026"})
+    o = nova["overseas"]
+    assert (o["realized_krw"], o["deduction_left_krw"], o["taxable_krw"], o["estimated_tax_krw"]) == ("3480000", "0", "980000", "215600")
+    assert p["title"] == "올해 손익" and p["bg"] == "bg_grouped"
+    [years] = _texts(p, "chips")
+    assert [(x["value"], x["label"]) for x in years["options"]] == [("2026", "올해"), ("2025", "작년")] and years["value"] == "2026"
+    text_ = shown(p)
+    for line in ("해외주식 실현손익 · 원화", "+3,480,000원", "기본공제 2,500,000원 중 남은 공제 0원", "추정 세금 215,600원", "(공제 뒤 980,000 × 22%)",
+                 "국내주식 실현손익 ▲ +50,000원 (과세 아님)", "추정이에요 · 신고는 내년 5월 · 11월 25일 기준"):
+        assert line in text_, line
+    [big] = [n for n in _texts(p, "text") if n.get("text") == "+3,480,000원"]
+    assert (big["style"], big["color"]) == ("title_large", "danger")
+    rows = {n["headline"]: n for n in _texts(p, "list_item")}
+    assert rows["알파"]["trailing"]["text"] == "+4,500,000원" and rows["알파"]["supporting"] == "10주 팖"
+    assert rows["베타"]["trailing"]["text"] == "−1,020,000원" and rows["베타"]["trailing"]["color"] == "info"
+    assert rows["베타"]["supporting"] == "5주 팖 · 손실은 다른 해외 이익과 합쳐 세요"
+    assert rows["가나전자"]["trailing"]["text"] == "+50,000원"
+    assert rows["다라바이오"]["supporting"] == "1주 팖 · 매수 기록이 없어 합계에서 뺐어요"
+    sections = [n["title"] for n in _texts(p, "section")]
+    assert sections == ["해외 종목별", "국내 종목별", "원가를 몰라 뺀 종목"]
+    # 노바 종목별 값과 화면 줄이 같다
+    assert {x["name"]: x["realized_krw"] for x in o["items"]} == {"알파": "4500000", "베타": "-1020000"}
+
+
+def test_pnl_screen_year_chip_and_empty(svc, me, page, tap, toss):  # noqa: F811
+    toss.trades = toss.trades + PNL_TRADES
+    q = rendered(tap("stock/pnl", "pick", form={"year": "2025"}))
+    assert [n["value"] for n in _texts(q, "chips")] == ["2025"]
+    text_ = shown(q)
+    assert "국내주식 실현손익 ▲ +10,000원 (과세 아님)" in text_ and "추정 세금 0원" in text_ and "신고는 2026년 5월" in text_
+    assert "해외 종목별" not in text_ and "마바금융" in text_
+    assert stock_nova.run(svc, me, "realized_pnl", {"year": "2025"})["domestic"]["realized_krw"] == "10000"
+
+
+def test_pnl_screen_without_sales_is_one_empty_card(svc, page, toss):  # noqa: F811
+    p = page("stock/pnl")  # 기본 시험 거래내역은 산 기록뿐
+    [years] = _texts(p, "chips")
+    assert [x["label"] for x in years["options"]] == ["올해"]
+    assert [n["text"] for n in _texts(p, "text")] == ["올해 판 주식이 없어요"]
+
+
+def test_pnl_screen_shows_the_stock_error(svc, page, toss):  # noqa: F811
+    toss.override["/api/v1/transactions"] = lambda r: httpx.Response(500, json={"error": {"code": "x", "message": "x"}})
+    p = page("stock/pnl")
+    assert [n["variant"] for n in _texts(p, "empty_state")] == ["error"]
 
 
 # ---- 취소·가격 정정 초안(6번) ---------------------------------------------------------

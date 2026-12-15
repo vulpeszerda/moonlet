@@ -6,6 +6,7 @@
   stock/item        종목(symbol) — 시세 · 유의사항 · 가격 차트(기간 칩) · [매도][매수] · 내 보유 · 호가·체결 · 투자자 동향 · 종목 정보·뉴스·공시
   stock/order       주문 입력(symbol, side) · 예상 수수료. 수량·가격은 params로 받지 않고 서버가 사람·종목·방향마다 마지막 것을 메모리에 든다(보냈거나 버리면 지운다)
   stock/market · stock/sector · stock/history   시장 · 섹터 · 거래내역(stock_market.py)
+  stock/pnl         올해 손익 — 실현손익·해외주식 양도세 추정(stock_pnl.py, LEADER-1354 5번·UX-430)
   stock/mandate     노바 전략 위임장(id) — 서명 대기·진행 중·끝남(stock_mandate.py, LEADER-1141·UX-334 2단계)
   stock/confirm     주문 확인(id) — 얼린 초안을 그대로 그린다. 상태에 따라 같은 화면이 바뀐다. 다시 보내는 단추는 어디에도 없다
   stock/orders      주문 내역, stock/orders/one 주문 하나(id = 토스 주문 번호 — 화면에 보이지 않는다)
@@ -59,6 +60,7 @@ HOME, ITEM, ORDER, CONFIRM = "stock", "stock/item", "stock/order", "stock/confir
 ORDERS, ONE, UNKNOWN = "stock/orders", "stock/orders/one", "stock/unknown"
 KEY, KEY_EDIT, DEVICE, FIND = "stock/key", "stock/key/edit", "stock/device", "stock/find"
 MARKET, SECTOR, HISTORY = "stock/market", "stock/sector", "stock/history"  # stock_market.py
+PNL = "stock/pnl"  # 올해 손익(stock_pnl.py)
 BG = "bg_grouped"
 PERIODS = (("1d", "1일"), ("1mo", "1개월"), ("3mo", "3개월"), ("1y", "1년"))  # 종목 차트 기간(UX-335 2-5 — 1주는 뺌)
 DAILY_COUNT = {"1mo": 22, "3mo": 66, "1y": 200}
@@ -444,6 +446,7 @@ def _menu() -> list[Node]:
     return [icon_button("more_vert", sheet("주식", card(
         icon_item("시장", "trending_up", action=navigate(MARKET), more=True),  # UP-348 (가): 시장은 홈 지수 칸과 여기서
         icon_item("거래내역", "description", action=navigate(HISTORY), more=True),
+        icon_item("올해 손익", "calculate", action=navigate(PNL), more=True),  # LEADER-1354 5번 · 입구 UP-400 안 A
         icon_item("주문 내역", "history", action=navigate(ORDERS), more=True),
         icon_item("주문용 휴대폰", "person", action=navigate(DEVICE), more=True),
         icon_item("증권 키", "key", action=navigate(KEY), more=True), padding="none", spacing="none")), description="주식 메뉴")]
