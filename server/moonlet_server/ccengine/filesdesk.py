@@ -12,7 +12,7 @@ import asyncio
 from . import profile
 from . import screen as link
 from .errors import EngineError
-from .files_mcp import FIND_PER_TURN, OPS, PATHS_MAX, WRITE_OPS
+from .files_mcp import FIND_PER_TURN, OPS, PATHS_MAX, SAID_OPS
 from .newsconf import said_recently
 
 ARGS_MAX = 600_000  # 도구 인자 글자 수 한도(경로 4096자 × 100개 + 여유)
@@ -54,7 +54,7 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
         return {"ok": False, "error": "인자가 너무 길거나 꼴이 틀렸다"}
     if isinstance(args.get("paths"), list) and len(args["paths"]) > PATHS_MAX:
         return {"ok": False, "error": f"한 번에 {PATHS_MAX}건까지다 — 계획을 나눠 보이고 다시 확인받아라"}
-    if op in WRITE_OPS and (bad := _said_error(engine, sid, args)):
+    if op in SAID_OPS and (bad := _said_error(engine, sid, args)):
         return {"ok": False, "error": bad}
     if op == "find" and _find_spent(sid, turn_id):
         return {"ok": False, "error": f"한 답에서 find는 {FIND_PER_TURN}번까지다 — 지금까지 찾은 것으로 답하고, 못 찾았으면 그렇다고 말해라"}

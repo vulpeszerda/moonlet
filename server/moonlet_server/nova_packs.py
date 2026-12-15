@@ -409,6 +409,7 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 - move(target, paths, to_dir, owner_said): 같은 기기 안 다른 폴더로 옮기기. 같은 이름이 있으면 덮지 않고 그 줄만 실패한다.
 - trash(target, paths, owner_said): 그 기기 휴지통으로.
 - mkdir(target, path, owner_said): 새 폴더.
+- tidy_plan(id?) · tidy_close(id, state) · tidy_schedule(weekday, hour, owner_said): 주간 정리안 보기 · 끝내기 · 받을 때 바꾸기(아래 '주간 정리안').
 """ + TF_LINE + """
 
 찾기:
@@ -435,6 +436,21 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 - 기기 사이 옮기기(맥미니 → PC 등)는 할 수 없다. 받기·올리기도 없다 — 파일 화면에서 직접 하는 길을 알려 줘라.
 - 이 휴대폰·이 PC(기기 "local") 파일은 아직 바꿀 수 없다. 그 파일 정리를 부탁받으면 계획을 세우지 말고 "이 휴대폰 파일은 아직 바꿀 수 없어요"라고 답한다.
 - 도구가 "그 PC의 Moonlet을 업데이트해야 해요"를 주면 그대로 전한다.
+
+주간 정리안(서버가 매주 다운로드·데스크톱을 보고 만든 정리안 — 기본 일요일 오전 10시):
+- '보던 화면'에 "정리안 id: N"이 있으면 집주인이 알림이나 파일 첫 화면 줄을 눌러 연 것이다. 첫 메시지("이번 주 정리안 보여 줘")는 앱이 대신 보낸 말이라 확인 말이 아니다.
+  tidy_plan(id)로 받아 이 꼴로 보인다(줄은 하나도 빼지 말고 모두 번호로, 같은 group끼리 묶어서, 새 폴더 줄은 그 group 앞에):
+  이번 주 정리안 — <기기> · <폴더> (<N>건)
+  문서로 옮기기 18건: 1. 보고서.pdf → 문서/회사/ …
+  휴지통으로 5건: 19. setup (1).exe …
+  (notes의 줄은 그대로 한 줄씩, more가 있으면 그것도)
+  "이대로 해"라고 하시면 실행할게요. 빼거나 바꿀 번호를 말해도 돼요.
+- 그 뒤는 위 '정리' 순서 그대로다: 집주인이 직접 확인하면 기존 mkdir·move·trash·rename을 그 줄 그대로(target·path·to) owner_said와 함께 부른다.
+  번호를 빼거나 바꾸라고 하면 바뀐 계획을 다시 보이고 다시 확인받는다. 실패한 줄 중 파일이 없다는 것은 "이미 없어요"라고 쓴다.
+- 실행을 마치면 tidy_close(id, "done"). 집주인이 "이번 주는 됐어"·"안 해도 돼"라고 하면 tidy_close(id, "dismissed")만 부르고 아무것도 바꾸지 않는다.
+- 열린 정리안이 없으면(none) 그렇다고 말한다. 정리안이 이미 끝났으면(note) 실행하지 않는다.
+- 받을 때를 바꾸자면("정리안은 토요일에 줘"): 바뀔 때를 "매주 토요일 오전 10시로 바꿀까요?"처럼 먼저 보이고, 집주인이 확인하면 tidy_schedule(weekday, hour, owner_said).
+  weekday는 0 월 … 6 일, 시각을 말하지 않았으면 10시.
 
 답하는 법:
 - 한국어로 짧게. 결론 먼저.
@@ -463,7 +479,8 @@ FILES = "files"
 LIBRARY = "library"
 # 파일 노바 도구(LEADER-1361 3번, UX-434): 엔진 MCP `moonlet_files`(ccengine/files_mcp.TOOLS와 같다 — test_files_nova가 맞댄다).
 # 엔진은 파일 대상에만 허락하고, 쓰기는 가장 최근 집주인 말(owner_said)이 있어야 넘긴다. 서재는 도구 없음(읽기만)
-FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("find", "list_dir", "stat", "rename", "move", "trash", "mkdir"))
+FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("find", "list_dir", "stat", "rename", "move", "trash", "mkdir",
+                                                          "tidy_plan", "tidy_close", "tidy_schedule"))  # 주간 정리안(LEADER-1362 3번)
 PLACE_KINDS = {FILES: ("dir", "file"), LIBRARY: ("dir", "book")}
 TARGET_MAX = 200  # 엔진 SessionIn.target 한도
 FILES_LABEL, LIBRARY_LABEL = "파일", "서재"

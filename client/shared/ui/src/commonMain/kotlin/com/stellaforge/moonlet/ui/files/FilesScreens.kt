@@ -81,6 +81,7 @@ import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.core.files.FileText
 import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.files.SERVER_TARGET
+import com.stellaforge.moonlet.core.files.TidyBrief
 import com.stellaforge.moonlet.core.files.TransferItem
 import com.stellaforge.moonlet.core.files.UploadSource
 import com.stellaforge.moonlet.core.network.ApiException
@@ -255,6 +256,8 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     val search = ScreenSearchState()
     val found = AllSearch()
     var reading by mutableStateOf<ReadRequest?>(null)
+    /** 열린 주간 정리안(LEADER-1362 3번) — 있으면 맨 위 한 줄. 첫 받기·다시 보기 때마다 다시 묻는다(노바가 끝내면 사라지게). */
+    var tidy by mutableStateOf<TidyBrief?>(null)
 
     private fun dirLink(d: DeviceHits, path: String) =
         mapOf("t" to d.target.id, "tn" to d.target.name, "p" to path, "s" to d.sep, "r" to (d.root ?: d.sep))
@@ -288,6 +291,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     fun load() {
         host.scope.launch {
             loading = true
+            launch { tidy = host.core.files.tidy() }
             try {
                 build(fetchTargets())
                 error = null
@@ -303,6 +307,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     /** 기기 상태만 다시 묻고, 켜짐·꺼짐 등이 바뀐 기기가 있으면 카드를 다시 만든다(LEADER-1293). 실패는 조용히 — 다음 간격에 다시. */
     suspend fun recheck() {
         if (loading) return
+        tidy = host.core.files.tidy()
         val targets = try { fetchTargets() } catch (e: ApiException) { return }
         if (targetsChanged(cards?.map { it.target }, targets)) {
             try { build(targets); error = null } catch (e: ApiException) { host.apiError(e) }
@@ -396,15 +401,22 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                         // 찾는 중이면 기기 카드 대신 결과(UX-434 4번)
                         if (found.active) searchResults(found, thumb = { t, p -> runCatching { host.core.files.thumb(t, p) }.getOrNull() },
                             onOpen = ::openHit, onOpenFolder = ::openHitFolder)
-                        // 첫 줄부터 기기 카드. 이어 읽기는 '서재' 첫 화면에만 둔다(집주인 지시 LEADER-1076)
-                        else if (list != null) items(list, key = { it.target.id }) { card ->
-                            DeviceCard(card, opened, onPlace = { place ->
-                                // 이 휴대폰을 처음 열 때(허용 전) 한 번 "모든 파일 접근" 안내(UX-304 3절)
-                                val access = host.core.localAccess
-                                if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
-                                else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
-                            }, onHead = if (card.target.id == LOCAL_TARGET) null else ({ sheet = card.target }),
-                                waking = card.target.id in waking, onWake = { wake(card.target) })
+                        // 맨 위 = 열린 주간 정리안 한 줄(LEADER-1362 3번, UX-435) → 기기 카드. 이어 읽기는 '서재' 첫 화면에만 둔다(LEADER-1076)
+                        else if (list != null) {
+                            tidy?.let { t ->
+                                item(key = "tidy") {
+                                    TidyRow(t) { FilesNova.open(host::open)(com.stellaforge.moonlet.ui.components.NOVA_NEW_ROUTE, tidyNovaParams(t.id)) }
+                                }
+                            }
+                            items(list, key = { it.target.id }) { card ->
+                                DeviceCard(card, opened, onPlace = { place ->
+                                    // 이 휴대폰을 처음 열 때(허용 전) 한 번 "모든 파일 접근" 안내(UX-304 3절)
+                                    val access = host.core.localAccess
+                                    if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
+                                    else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
+                                }, onHead = if (card.target.id == LOCAL_TARGET) null else ({ sheet = card.target }),
+                                    waking = card.target.id in waking, onWake = { wake(card.target) })
+                            }
                         }
                     }
                     // 폴더 화면의 🔍와 같은 자리·같은 부품 — 바닥에 떠 있다(고정 영역은 앱 바 하나 그대로)

@@ -173,6 +173,23 @@ class FileDeviceWake(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class FilesTidy(Base):
+    """파일 노바 주간 정리안 하나(LEADER-1362 3번, 명세 UX-435 — files_tidy.py).
+
+    items = [{device, target, path, action: move|trash|mkdir|rename, to?, reason}] (100건까지), notes = 못 본 기기 한 줄들.
+    state: open(집주인이 아직 안 봄·안 끝냄) → done(실행함) · dismissed(이번 주는 됐어 · 새 정리안이 나옴). 새 표라 기존 표는 바꾸지 않는다(UP-76).
+    """
+
+    __tablename__ = "files_tidy"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    items_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # {"items": [...], "notes": [...], "more": N}
+    summary: Mapped[str] = mapped_column(String(200))
+    state: Mapped[str] = mapped_column(String(16), default="open", index=True)
+
+
 class Message(Base):
     __tablename__ = "messages"
 

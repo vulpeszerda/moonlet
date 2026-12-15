@@ -15,7 +15,10 @@ SERVER_NAME = "moonlet_files"
 READ_OPS = ("find", "list_dir", "stat")
 FIND_PER_TURN = 5  # 한 답에서 find를 부를 수 있는 횟수(UX-435) — filesdesk가 센다
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
-OPS = READ_OPS + WRITE_OPS
+# 주간 정리안(LEADER-1362 3번, 서버 files_tidy.py): 보기·끝내기 + 때 바꾸기(owner_said — 엔진이 맞댄다)
+TIDY_OPS = ("tidy_plan", "tidy_close", "tidy_schedule")
+SAID_OPS = WRITE_OPS + ("tidy_schedule",)  # 엔진이 owner_said를 맞대 보는 도구
+OPS = READ_OPS + WRITE_OPS + TIDY_OPS
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 PATHS_MAX = 100  # 한 계획 건수 한도(휴지통 API 한도와 같다)
 
@@ -55,6 +58,18 @@ _TOOLS = [
     {"name": "mkdir", "description": "새 폴더(path는 만들 폴더의 전체 경로, 부모 폴더는 있어야 한다). 확인받은 계획에 있는 줄만.",
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH, "owner_said": _OWNER_SAID},
                      "required": ["target", "path", "owner_said"]}},
+    {"name": "tidy_plan", "description": "주간 정리안 보기(서버가 매주 다운로드·데스크톱을 보고 만든 것). id를 비우면 열린 정리안. "
+                                        "결과 items 줄: n(번호)·device·target·path·name·action(move|trash|mkdir|rename)·to·reason·group. "
+                                        "notes = 못 본 기기 한 줄들, more = 다음 주로 넘긴 수. 열린 것이 없으면 none.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "정리안 번호('보던 화면'의 정리안 id)"}}}},
+    {"name": "tidy_close", "description": "정리안 끝내기 — 실행을 마쳤으면 done, 집주인이 \"이번 주는 됐어\"면 dismissed. 파일 첫 화면 줄이 사라진다.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "state": {"type": "string", "enum": ["done", "dismissed"]}},
+                     "required": ["id", "state"]}},
+    {"name": "tidy_schedule", "description": "정리안을 받을 때 바꾸기(기본 매주 일요일 오전 10시). 바뀔 때를 먼저 보이고 집주인이 확인한 말로.",
+     "inputSchema": {"type": "object", "properties": {
+         "weekday": {"type": "integer", "minimum": 0, "maximum": 6, "description": "0 월 · 1 화 · 2 수 · 3 목 · 4 금 · 5 토 · 6 일"},
+         "hour": {"type": "integer", "minimum": 0, "maximum": 23, "description": "시(0~23, 한국 시간)"},
+         "owner_said": _OWNER_SAID}, "required": ["weekday", "hour", "owner_said"]}},
 ]
 
 

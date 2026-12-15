@@ -329,6 +329,9 @@ class MoonletApi(
     // ---- 파일 탐색기(files, 설계 AR-51) ----
     internal suspend fun fileTargets(): List<FileTarget> = call(HttpMethod.Get, "api/files/targets")
 
+    /** 열린 주간 정리안(LEADER-1362 3번) — 없으면 null. 옛 서버(404)도 null로 본다(부르는 쪽 [com.stellaforge.moonlet.core.files.FilesRepository.tidy]). */
+    internal suspend fun fileTidy(): com.stellaforge.moonlet.core.files.TidyResponse = call(HttpMethod.Get, "api/files/tidy")
+
     /** 기기 별칭 바꾸기 — 빈 글이면 원래 이름으로(LEADER-1361 1번). 바뀐 대상을 돌려준다. */
     internal suspend fun fileTargetName(target: String, name: String): FileTarget =
         call(HttpMethod.Post, "api/files/targets/${target.encodeURLParameter()}/name") { setBody(TargetNameBody(name)) }

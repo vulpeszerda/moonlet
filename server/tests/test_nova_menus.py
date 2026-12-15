@@ -149,3 +149,16 @@ def test_files_nova_start_hands_the_screen_to_the_engine_as_hidden_context(clien
     # 계산기 노바는 context를 받지 않는다(맥락은 서버가 만든다)
     client.post("/api/cc/sessions", json={"scope": "nova", "target": "calc", "text": "계산해 줘", "context": "x"}, headers=owner)
     assert "context" not in [c for c in e.calls if c[0] == "create_session"][-1][4]
+
+
+def test_app_sent_first_message_is_marked_auto(client):  # noqa: F811
+    """주간 정리안(LEADER-1362 3번): 알림·첫 화면 줄이 연 대화의 첫 말은 앱이 대신 보냈다 → 엔진 origin "auto"(확인 말로 안 친다).
+    사람이 친 첫 말은 표시가 없다."""
+    owner = login(client, OWNER)
+    e = engine(client)
+    client.post("/api/cc/sessions", json={"scope": "nova", "target": "files", "text": "이번 주 정리안 보여 줘", "context": "정리안 id: 3",
+                                          "auto": True}, headers=owner)
+    client.post("/api/cc/sessions", json={"scope": "nova", "target": "files", "text": "다운로드 정리해 줘"}, headers=owner)
+    first, second = [c[4] for c in e.calls if c[0] == "create_session"]
+    assert first["origin"] == "auto" and first["context"].endswith("정리안 id: 3")
+    assert "origin" not in second

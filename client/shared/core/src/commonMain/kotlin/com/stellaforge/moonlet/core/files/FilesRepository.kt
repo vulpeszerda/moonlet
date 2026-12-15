@@ -21,6 +21,8 @@ class FilesRepository internal constructor(private val api: MoonletApi, private 
     val localOs: String? get() = local?.os
 
     suspend fun targets(): List<FileTarget> = api.fileTargets()
+    /** 열린 주간 정리안(파일 첫 화면 맨 위 줄). 없거나 못 받으면(옛 서버 등) null — 줄을 그리지 않을 뿐 화면을 막지 않는다. */
+    suspend fun tidy(): TidyBrief? = try { api.fileTidy().tidy } catch (e: ApiException) { null }
     /** 기기 별칭 바꾸기(빈 글 = 원래 이름으로). */
     suspend fun renameTarget(target: String, name: String): FileTarget = api.fileTargetName(target, name.trim())
     /** 꺼진 PC에 깨우기 신호(Wake-on-LAN). 켜졌는지는 [targets]로 다시 본다. */

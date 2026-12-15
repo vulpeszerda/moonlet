@@ -67,6 +67,12 @@ const val NOVA_NEW_ROUTE = "chat/new"
 /** 새 대화 params에 싣는 '보던 화면' 글의 키 — 첫 메시지와 함께 서버로 간다(파일·서재 노바, UX-397). 화면 데이터를 받는 GET에는 싣지 않는다. */
 const val NOVA_CONTEXT_PARAM = "ctx"
 
+/**
+ * 새 대화 params에 싣는 "앱이 대신 보낼 첫 말"의 키(파일 노바 주간 정리안, LEADER-1362 3번). 있으면 새 대화 화면이 열리자마자 그 말을 한 번 보내고,
+ * 엔진은 그 말을 집주인 확인 말(owner_said)로 치지 않는다(StartRequest.auto). 화면 데이터를 받는 GET에는 싣지 않는다.
+ */
+const val NOVA_AUTO_PARAM = "auto"
+
 /** 노바 새 대화의 params. [context]가 있으면 '보던 화면' 글을 함께. */
 fun novaParams(menu: String, context: String? = null): Map<String, String> =
     mapOf("scope" to "nova", "target" to menu) + (context?.takeIf { it.isNotBlank() }?.let { mapOf(NOVA_CONTEXT_PARAM to it) } ?: emptyMap())
