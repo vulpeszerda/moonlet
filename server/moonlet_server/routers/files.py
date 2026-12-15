@@ -22,7 +22,7 @@ from sqlalchemy import delete, select
 from .. import wake
 from ..deps import CurrentUser, SessionDep
 from ..files import CHUNK, ERRORS, FilesError, Transfers, Xfer, check_link
-from ..models import FileDeviceName, FileDeviceWake, FileDirCache, User, UserStatus
+from ..models import FileDeviceName, FileDeviceWake, FileDirCache, FileFavorite, FileRecent, User, UserStatus
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/files", tags=["files"])
@@ -214,6 +214,83 @@ def rename_target(target: str, body: TargetNameBody, user: CurrentUser, request:
     session.add(row)
     session.commit()
     return next(t for t in targets(user, request, session) if t["id"] == target)
+
+
+# ---- 첫 화면 즐겨찾기·최근 연 파일(LEADER-1361 5번) ----
+# 집주인 계정 하나 기준(표에 사용자 열 없음). 대상이 지금 기기 목록에 없어도 지우지 않는다 — 꺼진 기기 줄은 앱이 흐리게 그린다.
+
+RECENT_MAX = 20
+
+
+class FavoriteBody(BaseModel):
+    target: str = Field(min_length=1, max_length=64)
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class RecentBody(FavoriteBody):
+    name: str = Field(min_length=1, max_length=255)
+
+
+def _iso(at: datetime) -> str:
+    return (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def home_lists(session) -> dict:
+    """즐겨찾기(넣은 순서)와 최근 연 파일(최근 것부터 20개). 7번 받는 곳 시트도 이것을 쓴다."""
+    favs = session.scalars(select(FileFavorite).order_by(FileFavorite.added_at, FileFavorite.path)).all()
+    recent = session.scalars(select(FileRecent).order_by(FileRecent.opened_at.desc()).limit(RECENT_MAX)).all()
+    return {"favorites": [{"target": f.target, "path": f.path, "added_at": _iso(f.added_at)} for f in favs],
+            "recent": [{"target": r.target, "path": r.path, "name": r.name, "opened_at": _iso(r.opened_at)} for r in recent]}
+
+
+@router.get("/home")
+def home(user: CurrentUser, session: SessionDep) -> dict:
+    _owner(user)
+    return home_lists(session)
+
+
+@router.post("/favorites")
+def add_favorite(body: FavoriteBody, user: CurrentUser, session: SessionDep) -> dict:
+    """즐겨찾기에 넣기 — 이미 있으면 그대로."""
+    _owner(user)
+    if session.get(FileFavorite, (body.target, body.path)) is None:
+        session.add(FileFavorite(target=body.target, path=body.path, added_at=datetime.now(UTC)))
+        session.commit()
+    return home_lists(session)
+
+
+@router.delete("/favorites")
+def remove_favorite(target: str, path: str, user: CurrentUser, session: SessionDep) -> dict:
+    _owner(user)
+    session.execute(delete(FileFavorite).where(FileFavorite.target == target, FileFavorite.path == path))
+    session.commit()
+    return home_lists(session)
+
+
+@router.post("/recent")
+def add_recent(body: RecentBody, user: CurrentUser, session: SessionDep) -> dict:
+    """파일 메뉴에서 열거나 받은 파일 — 같은 파일이면 맨 위로 올리고, 20개를 넘는 오래된 줄은 지운다."""
+    _owner(user)
+    row = session.get(FileRecent, (body.target, body.path)) or FileRecent(target=body.target, path=body.path)
+    row.name = body.name
+    row.opened_at = datetime.now(UTC)
+    session.add(row)
+    session.commit()
+    old = session.scalars(select(FileRecent).order_by(FileRecent.opened_at.desc()).offset(RECENT_MAX)).all()
+    for r in old:
+        session.delete(r)
+    if old:
+        session.commit()
+    return home_lists(session)
+
+
+@router.delete("/recent")
+def remove_recent(target: str, path: str, user: CurrentUser, session: SessionDep) -> dict:
+    """최근 목록에서 지우기(파일은 그대로)."""
+    _owner(user)
+    session.execute(delete(FileRecent).where(FileRecent.target == target, FileRecent.path == path))
+    session.commit()
+    return home_lists(session)
 
 
 # ---- 전송(대상 길보다 먼저 — /xfer/…가 /{target}/…에 잡히지 않게) ----

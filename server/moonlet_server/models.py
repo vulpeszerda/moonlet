@@ -207,6 +207,27 @@ class FilesReadAllow(Base):
     added_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class FileFavorite(Base):
+    """'파일' 첫 화면 즐겨찾기 폴더(LEADER-1361 5번). 집주인 계정 하나 기준이라 사용자 열이 없다. 새 표(UP-76)."""
+
+    __tablename__ = "file_favorites"
+
+    target: Mapped[str] = mapped_column(String(64), primary_key=True)
+    path: Mapped[str] = mapped_column(String(4096), primary_key=True)
+    added_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class FileRecent(Base):
+    """'파일' 첫 화면 최근 연 파일(LEADER-1361 5번) — 파일 메뉴에서 미리보기·뷰어로 열거나 받을 때 앱이 쌓는다. 서재는 쌓지 않는다. 새 표(UP-76)."""
+
+    __tablename__ = "file_recent"
+
+    target: Mapped[str] = mapped_column(String(64), primary_key=True)
+    path: Mapped[str] = mapped_column(String(4096), primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    opened_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+
+
 class Message(Base):
     __tablename__ = "messages"
 
