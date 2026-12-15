@@ -152,6 +152,39 @@ class StockMandateOrder(Base):
     closed: Mapped[bool] = mapped_column(default=False)  # 토스 주문이 끝났다(다 체결·취소·만료)
 
 
+class StockWatch(Base):
+    """관심 종목 하나(집주인 지시 LEADER-1356, 결정 UP-406 A). 사람마다 10개까지 — 보유 종목은 따로 세고 늘 토론한다(stock/ai_agent.py)."""
+
+    __tablename__ = "stock_watchlist"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
+    market: Mapped[str] = mapped_column(String(2))  # KR(국내 6자리 코드) | US(미국 티커)
+    name: Mapped[str] = mapped_column(String(200))
+    added_at: Mapped[datetime]
+    added_by: Mapped[str] = mapped_column(String(8))  # nova | screen
+
+
+class StockReport(Base):
+    """AI 리포트 하나(LEADER-1356) — 9시 아침 정리(brief) · 찬반 토론(debate). 30일 보관.
+
+    (user_id, kind, market, symbol, day)이 유일 — 같은 날 같은 시장은 두 번 돌지 않는다. SQLite의 유일 제약은 NULL끼리 겹치지 않으므로
+    '빈 칸'은 NULL 대신 ""다: 아침 정리는 market "", 시장 하나의 토론 묶음(상태·순서·푸시 여부)은 symbol "".
+    """
+
+    __tablename__ = "stock_reports"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "market", "symbol", "day"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # brief | debate
+    market: Mapped[str] = mapped_column(String(2))  # KR | US | ""(아침 정리)
+    symbol: Mapped[str] = mapped_column(String(32))  # 종목 코드 | ""(묶음·아침 정리)
+    day: Mapped[str] = mapped_column(String(10), index=True)  # 한국 날짜 YYYY-MM-DD
+    body: Mapped[str] = mapped_column(Text)  # JSON
+    created_at: Mapped[datetime]
+
+
 class StockListing(Base):
     """종목 이름 검색용 전체 목록. 시장마다 하루 한 번 통째로 바꿔 넣는다. 누구의 것도 아닌 공개 정보다."""
 

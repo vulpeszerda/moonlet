@@ -103,10 +103,11 @@ def test_stock_pack_names_engine_tools_and_greeting():
                  "검색 요약, 원문 못 읽음", "블록도 검사 통과했어요\" 금지", "다른 해·다른 분기의 글"):
         assert need in nova_packs.STOCK_PROMPT, need
     # 주문 보내기·취소·서명 도구는 없다 — 읽기 열(뉴스·공시 LEADER-1175, 실적·과거 주가 LEADER-1284) + 초안 하나 + 위임장 초안 하나(DV-2436)
-    # + 올해 실현손익·취소·가격 정정 초안(LEADER-1354)
+    # + 올해 실현손익·취소·가격 정정 초안(LEADER-1354) + 관심 종목 보기·넣기·빼기(LEADER-1356)
     assert [t.rsplit("__", 1)[1] for t in nova_packs.STOCK_TOOLS] == ["find_stock", "market_status", "quote", "orderbook", "holdings", "realized_pnl",
                                                                       "orders", "news", "filings", "earnings", "price_history", "draft_order",
-                                                                      "draft_cancel", "draft_modify", "draft_mandate"]
+                                                                      "draft_cancel", "draft_modify", "draft_mandate", "watchlist_list", "watchlist_add",
+                                                                      "watchlist_remove"]
     for need in ("realized_pnl을 부르고 답 첫머리에 '추정'", "draft_cancel 또는 draft_modify", "미국 종목 모두"):
         assert need in nova_packs.STOCK_PROMPT, need
 
@@ -440,7 +441,8 @@ def test_nova_cannot_confirm_without_signature(client, svc, toss, desk, me):  # 
                      "sign_begin", "sign_finish", "mandates.end", "claim", "place("):
             assert word not in text, (name, word)
     assert stock_mcp.OPS == ("find_stock", "market_status", "quote", "orderbook", "holdings", "realized_pnl", "orders", "news", "filings", "earnings",
-                             "price_history", "draft_order", "draft_cancel", "draft_modify", "draft_mandate")
+                             "price_history", "draft_order", "draft_cancel", "draft_modify", "draft_mandate", "watchlist_list", "watchlist_add",
+                             "watchlist_remove")
     d = _local(client, "draft_order", symbol="000001", side="buy", quantity="2", order_type="LIMIT", price="78100")
     for op in ("confirm", "approve_begin", "approve_send", "send", "cancel"):
         assert _local(client, op, symbol="000001") == {"ok": False, "error": "모르는 주식 도구다"}, op

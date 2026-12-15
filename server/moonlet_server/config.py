@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     news_watch: bool = True
     # 생일·기념일 예약(people/scheduler.py, LEADER-1344 · UP-397): 매일 8:55 KST 선물·초안 만들기, 9:00 집주인 Android 알림. 시험은 끈다.
     people_watch: bool = True
+    # 주식 AI 에이전트(stock/ai_agent.py, LEADER-1356): 국장·미장 장 시작 전 찬반 토론, 9:00 KST 보유 종목 아침 정리 → 집주인 Android. 시험은 끈다.
+    stock_ai_watch: bool = True
     # 기사 모음에 고를 수 있는 다른 에이전트(LEADER-1101 6). 값은 세션 엔진(ccengine/config.py)과 같다 — 서버는 엔진을 import하지 않는다.
     # npm 전역 설치본은 `#!/usr/bin/env node` 스크립트라 node도 절대 경로로. 로그인은 이 맥 사용자 것(~/.codex·~/.kimi-code·~/.grok).
     news_codex_bin: str = "/opt/homebrew/bin/node /opt/homebrew/bin/codex"

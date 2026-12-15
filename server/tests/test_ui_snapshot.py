@@ -135,6 +135,69 @@ def stock_scene(app, name: str, ids: dict[str, str]):
     return stack
 
 
+# 주식 AI 리포트 장면(LEADER-1356, UX-431): 장면 → 넣을 것("full" 리포트 · 관심 종목 수). 장면이 끝나면 지운다 — 다른 주식 장면 그림은 그대로
+STOCK_AI = {"stock-report": "full", "stock-report-empty": 0, "stock-report-one": "full", "stock-item-debate": "full",
+            "stock-watch-0": 0, "stock-watch-4": 4, "stock-watch-10": 10}
+_WATCH = ("000009", "000005", "000006", "000007", "000008", "000010", "000011", "000012", "005930", "AAPL")
+_NEWS = "https://news.example.com/"
+
+
+def _debate(name: str, verdict: str, line: str, changed: list[str]) -> dict:
+    """실제 크기 글(긴 근거·출처 링크·날짜 모름)로 — 360dp에서 줄바꿈이 버티는지 본다."""
+    return {"name": name, "verdict": verdict, "line": line, "changed": changed, "buy": [
+        {"text": f"{name} 4분기 수주가 지난해 같은 때보다 크게 늘었다는 기사가 사흘 사이 세 건 나왔고, 외국인이 사흘째 순매수했어요",
+         "source_url": _NEWS + "0", "date": "2026-11-25"},
+        {"text": "최근 1년 주가는 바닥에서 21% 올랐지만 52주 최고가보다는 아직 9% 낮아요(토스 일봉, 계산값)", "source_url": None, "date": None}], "sell": [
+        {"text": "3분기 영업이익이 1년 전보다 줄었고(DART 분기 실적), 증권가 목표가가 지금 값과 크게 다르지 않아요", "source_url": _NEWS + "2",
+         "date": "2026-11-24"}]}
+
+
+@contextlib.contextmanager
+def stock_ai_scene(app, name: str, user_id: int):
+    """그 장면만 AI 리포트(아침 정리 · 국장 결론 셋 다 + 못 한 종목 · 미장)와 관심 종목을 넣는다."""
+    from moonlet_server.stock import ai_agent as ai
+    from moonlet_server.stock.models import StockReport, StockWatch
+    want = STOCK_AI.get(name)
+    if want is None:
+        yield
+        return
+    db, stock, day = app.state.db, app.state.stock, "2026-11-25"
+    for s in _WATCH[:want if isinstance(want, int) else 4]:
+        ai.watch_add(stock, user_id, s, "screen")
+    if want == "full":
+        ai.put(db, user_id, "debate", "KR", "", "2026-11-24", {"state": "done", "symbols": [["000001", "가나전자"]]})
+        ai.put(db, user_id, "debate", "KR", "000001", "2026-11-24", _debate("가나전자", "sell", "어제는 실적이 약해 팔자 쪽이 앞섰어요", ["첫 토론이에요"]))
+        ai.put(db, user_id, "brief", "", "", "2026-11-23", {"state": "skipped"})
+        ai.put(db, user_id, "brief", "", "", day, {
+            "state": "sent", "ai": True, "title": "보유 종목 아침 정리 · 평가금 ▲ +0.4%",
+            "value_line": "평가금 원화 2,759,500원(▲ +12,300) · 달러 $712.12(▼ −1.42) · 환율 1,398.20 → 1,402.50",
+            "items": [{"name": "가나전자", "move": "▲ +1.6%", "rate": "0.0156", "points": [
+                "4분기 수주가 늘었다는 기사가 사흘 사이 세 건 나왔어요", "외국인이 사흘째 순매수했어요", "새 공시는 없어요"]},
+                      {"name": "다라바이오", "move": "▼ −1.3%", "rate": "-0.0132", "points": [
+                          "임상 2상 결과 발표가 다음 달로 미뤄졌다는 공시가 있어요", "기관이 이틀째 팔았어요", "업종 전체가 약했어요"]},
+                      {"name": "알파", "move": "▲ +0.8%", "rate": "0.008", "points": ["밤사이 실적 발표 뒤 시간외에서 올랐어요"]}],
+            "kr": ["가나전자 사자 우세 — 수주가 늘고 외국인이 사서 사자 쪽 근거가 앞서요", "다라바이오 팔자 우세 — 임상 발표가 미뤄져 팔자 쪽이 앞서요",
+                   "마바금융 지켜보기 — 양쪽 근거가 비슷해요"]})
+        heads = {"KR": [["000001", "가나전자"], ["000002", "다라바이오"], ["000004", "마바금융"], ["000009", "사아중공업"]],
+                 "US": [["ALFA", "알파"], ["BETA", "베타"]]}
+        for market, symbols in heads.items():
+            ai.put(db, user_id, "debate", market, "", day, {"state": "done", "symbols": symbols, "pushed": True})
+        ai.put(db, user_id, "debate", "KR", "000001", day, _debate("가나전자", "buy", "수주가 늘고 외국인이 사서 사자 쪽 근거가 앞서요",
+                                                                  ["어제 팔자 → 오늘 사자: 수주 기사가 새로 나왔어요", "외국인 순매수가 사흘째로 늘었어요"]))
+        ai.put(db, user_id, "debate", "KR", "000002", day, _debate("다라바이오", "sell", "임상 발표가 미뤄져 팔자 쪽이 앞서요", ["첫 토론이에요"]))
+        ai.put(db, user_id, "debate", "KR", "000004", day, _debate("마바금융", "hold", "양쪽 근거가 비슷해요", ["첫 토론이에요"]))
+        ai.put(db, user_id, "debate", "KR", "000009", day, {"name": "사아중공업", "error": "AI 사용량 한도"})
+        ai.put(db, user_id, "debate", "US", "ALFA", day, _debate("알파", "buy", "실적이 예상보다 좋아 사자 쪽이 앞서요", ["첫 토론이에요"]))
+        ai.put(db, user_id, "debate", "US", "BETA", day, _debate("베타", "hold", "가이던스가 최신 자료가 아니라 지켜봐요", ["첫 토론이에요"]))
+    try:
+        yield
+    finally:
+        with db.open() as s:
+            s.query(StockReport).delete()
+            s.query(StockWatch).delete()
+            s.commit()
+
+
 def stock_device(name: str) -> dict:
     """주식 장면을 연 기기: 등록한 휴대폰이 기본."""
     return STOCK_PC if name.endswith("-pc") else STOCK_OTHER if name.endswith(("-enroll", "-none")) else PHONE_HEADERS
@@ -291,6 +354,15 @@ SNAPSHOTS = [
     ("stock-history", "stock/history", {}),
     ("stock-pnl", "stock/pnl", {}),  # 올해 손익(LEADER-1354 5번) — 매도 있음(PNL_TRADES)
     ("stock-pnl-empty", "stock/pnl", {}),  # 매도 없는 해
+    # 주식 AI 리포트(LEADER-1356, UX-431 — UP-405 A · UP-406 A · UP-407 나): 리포트(날짜 칩 · 아침 정리 · 국장 결론 셋 다 + 못 한 종목 · 미장 · 관심 줄) ·
+    # 리포트 없음 · 토론 상세 · 관심 종목 0·4·10개 · 종목 화면 찬반 토론 카드. 데이터는 STOCK_AI(stock_ai_scene)
+    ("stock-report", "stock/report", {}),
+    ("stock-report-empty", "stock/report", {}),
+    ("stock-report-one", "stock/report/one", {"symbol": "000001", "day": "2026-11-25"}),
+    ("stock-watch-0", "stock/watch", {}),
+    ("stock-watch-4", "stock/watch", {}),
+    ("stock-watch-10", "stock/watch", {}),
+    ("stock-item-debate", "stock/item", {"symbol": "000001"}),
     ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
     ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
     ("stock-order-pending", "stock/order", {"symbol": "000001", "side": "buy"}),
@@ -903,6 +975,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 node_scene(bin_dir, NODE_SCENES.get(name)), \
                 news_ai_scene(client, NEWS_AI.get(name), news["failed"]), \
                 stock_scene(client.app, name, stock_ids), \
+                stock_ai_scene(client.app, name, owner_id), \
                 people_scene(route, name), \
                 morning_scene(client.app.state.settings, name in ("home.morning", "home.birthday")), \
                 home_people_scene(name), \

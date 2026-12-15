@@ -5,6 +5,7 @@
   ② Moonlet 서버 로컬 창구(`rc_local.py`의 `/stock/*`, 127.0.0.1 + 로컬 토큰 — 계산기 calcdesk.py와 같은 길)에 대신 묻는다.
 토스는 엔진이 따로 부르지 않는다. 주문을 보내는 op는 없다 — draft_order는 초안만(확정은 앱 확인 화면 + 지문),
 draft_mandate도 위임장 초안만(서명은 앱 위임장 화면 + 지문, 실행은 서버 실행기 → 검사기).
+관심 종목 넣기·빼기(watchlist_add·remove, LEADER-1356)는 owner_said가 이 대화의 사람 메시지에 있어야 넘긴다.
 """
 
 import asyncio
@@ -12,7 +13,8 @@ import asyncio
 from . import profile
 from . import screen as link
 from .errors import EngineError
-from .stock_mcp import OPS
+from .newsconf import said_recently
+from .stock_mcp import OPS, WRITE_OPS
 
 _KEYS = {"text": 50, "symbol": 20, "side": 4, "order_type": 6, "price": 30, "status": 6,
          # 위임장 초안(draft_mandate) — 서명·고치기·넓히기 op는 없다
@@ -30,6 +32,12 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
         return {"ok": False, "error": "이 대화는 주식 정보를 볼 수 없다"}
     if op not in OPS:
         return {"ok": False, "error": f"op는 {'·'.join(OPS)}다"}
+    if op in WRITE_OPS:  # 관심 종목 넣기·빼기(LEADER-1356) — peopledesk와 같은 확인 꼴
+        said = " ".join(str(args.get("owner_said") or "").split())[:500]
+        if not said:
+            return {"ok": False, "error": "owner_said(이 대화에서 집주인이 한 말, 원문 그대로)를 줘라"}
+        if not said_recently(engine.store, sid, said, recent=None):
+            return {"ok": False, "error": "owner_said가 이 대화의 사람 메시지에 없다 — 실제로 쓴 말을 원문 그대로 넣어라"}
     body = {k: str(args[k])[:n] for k, n in _KEYS.items() if args.get(k) not in (None, "")}
     if "quantity" in args:
         body["quantity"] = str(args["quantity"])[:12]
