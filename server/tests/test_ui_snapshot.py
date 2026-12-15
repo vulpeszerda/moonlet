@@ -88,7 +88,7 @@ STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-l
 STOCK_POWER = {"stock-power": "28400000"}  # 이 장면만 다른 살 수 있는 돈(원) — 10자 값(#920)
 # 홈의 기다리는 줄. wait1·wait3-pc에는 노바가 적은 초안(두 번째 줄 "노바가 적음", UX-334)
 STOCK_WAITING = {"stock-wait1": ("nova",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "nova", "pccancel"),
-                 "stock-mandate-home-both": ("nova",)}
+                 "stock-mandate-home-both": ("nova",), "stock-wait-modify": ("modify",)}  # 노바 가격 정정 초안 줄(LEADER-1354)
 # 홈·주문 내역에 보일 노바 위임장(UX-334 2단계). 그 밖의 장면엔 없다 — 앞선 주식 장면 그림이 그대로다
 STOCK_MANDATES = {"stock-mandate-home-draft": ("m-draft",), "stock-mandate-home-active": ("m-active",),
                   "stock-mandate-home-both": ("m-draft", "m-active"), "stock-mandate-orders": ("m-done",)}
@@ -309,6 +309,8 @@ SNAPSHOTS = [
     ("stock-mandate-active", "stock/mandate", {"id": "{stock-m-active}"}),
     ("stock-mandate-active-pc", "stock/mandate", {"id": "{stock-m-active}"}),
     ("stock-mandate-done", "stock/mandate", {"id": "{stock-m-done}"}),
+    ("stock-mandate-us", "stock/mandate", {"id": "{stock-m-us}"}),  # 미국 종목 위임장 — 달러 한도·미국 장 안내(LEADER-1354)
+    ("stock-wait-modify", "stock", {}),  # 홈 기다리는 줄의 가격 정정 초안(LEADER-1354)
     ("stock-mandate-orders", "stock/orders", {}),
     ("stock-confirm-nova", "stock/confirm", {"id": "{stock-nova}"}),  # 노바가 적은 초안(UX-334) — 휴대폰·PC
     ("stock-confirm-nova-pc", "stock/confirm", {"id": "{stock-nova}"}),

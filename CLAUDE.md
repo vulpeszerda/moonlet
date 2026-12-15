@@ -283,7 +283,11 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   엔진 MCP `moonlet_stock`(`ccengine/stock_mcp.py` → 훅 `/v1/hook/stock` `stockdesk.py` → 서버 로컬 창구 `rc_local.py` `/stock/*` → `ui/screens/stock_nova.py`):
   find_stock · market_status · quote · orderbook · holdings · orders(읽기, 주식 화면과 같은 `stock/service.py` 함수, 칸을 골라 담아 키·토큰·계좌 번호 없음) + draft_order.
   **draft_order는 초안만**: `Orders.draft(made_on="nova")` → 홈 "확인을 기다리는 주문" 줄("노바가 적음")·답의 `stock/confirm` 링크. 나가는 것은 앱 확인 화면의 지문 단추뿐이고,
-  노바 쪽 어디에도 `confirm()`·발송·취소 길이 없다(`tests/test_stock_nova.py`가 글자·동작으로 맞댄다). 맥락(장·보유·기다리는 초안·종목 시세)은 보낼 때만 붙인다(`nova._prompted`).
+  노바 쪽 어디에도 `confirm()`·발송 길이 없다(`tests/test_stock_nova.py`가 글자·동작으로 맞댄다). 맥락(장·보유·기다리는 초안·종목 시세)은 보낼 때만 붙인다(`nova._prompted`).
+  LEADER-1354(UX-430)로 더한 것: draft_cancel·draft_modify(미체결 주문 취소·**가격만** 정정 초안 — 같은 확인 화면·지문, 정정 발송은 토스 `/modify` 한 곳),
+  realized_pnl(`stock/pnl.realized` — 결제일 기준 연도·선입선출·결제일 환율, 해외 250만원 공제 뒤 22% 추정, 산 기록 없는 매도는 '원가 모름'으로 뺌),
+  holdings의 원화 환산(홈 요약 카드와 같은 `krw_total`·`_krw_value`·`pnl.fx_gain` — 환차손익은 남은 덩어리가 보유 수량과 맞을 때만).
+  위임장은 미국 종목도(통화는 새 표 `stock_mandate_currencies`, 줄 없으면 KRW — 서명할 글·digest에 USD만 들어가 국내 위임장 서명은 그대로) — 실행기는 그 시장 정규장 30분 칸.
 - **롤플레이 팩**(LEADER-1210, AR-63 P2, UX-366): 대상 `rp:<그리핀 세션 번호>` — 롤플레이마다 전용 노바 대화, 집주인만. 입구는 롤플레이 세션 앱 바 [노바]:
   서버가 레포 git config `ikran.nova = rp`인 레포의 열린 그리핀 세션 화면 데이터에만 `nova: "rp:<번호>"`를 싣고(`cc_view.nova_of`), 앱은 그 값이 있을 때만 [⋮] 왼쪽에 `NovaButton`을 그린다.
   엔진 MCP `moonlet_rp`(`ccengine/rp_mcp.py` → 훅 `/v1/hook/rp` `rpdesk.py`): read_play · write_file · use_scene — 그 세션 레포 `plays/<번호>/`의 play.md·scenes/·prompts/만.

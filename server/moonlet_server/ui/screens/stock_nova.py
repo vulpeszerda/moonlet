@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from ...stock import StockError
 from ...stock import checks
+from ...stock import pnl as gains
 from ...stock.calc import dec, previous_close
 from ...stock.toss import as_dict
 from . import stock_text as t
@@ -82,7 +84,27 @@ def _held(stock, user_id: int) -> dict[str, Any]:
 
 
 def holdings(stock, user_id: int) -> dict[str, Any]:
-    out = _held(stock, user_id)
+    """보유 + 원화 환산(LEADER-1354 4번): 환율·종목마다 원화 평가액·원화 합계·환차손익 — 주식 홈 요약 카드와 같은 함수로 센다."""
+    from . import stock as ui
+    h = stock.holdings(user_id)
+    out = {"items": [_pick(x, _HELD) for x in h["items"] if as_dict(x).get("symbol")], **_pick(h, _TOTALS)}
+    try:
+        rate = ui._fx(stock.exchange_rate(user_id))
+    except StockError:
+        rate = None
+    out["exchange_rate"] = str(rate) if rate is not None else None
+    for item, x in zip(out["items"], [x for x in h["items"] if as_dict(x).get("symbol")]):
+        krw = ui._krw_value(x, rate)
+        item["market_value_krw"] = str(krw.quantize(Decimal(1))) if krw is not None else None
+    out["total_krw"] = str(ui.krw_total(h, "marketValue.amount", rate).quantize(Decimal(1)))
+    if rate is None and ui._amount(h, "marketValue.amount", "USD"):
+        out["total_krw_note"] = "환율을 못 받아 원화만 더했다"
+    fx = gains.fx_gain(stock, user_id, h["items"], rate)
+    out["fx_gain_krw"] = str(fx.amount.quantize(Decimal(1))) if fx.amount is not None else None
+    if fx.amount is not None:
+        out["fx_buy_rate_avg"] = str(fx.avg_rate.quantize(Decimal("0.01")))
+    else:
+        out["fx_gain_why"] = fx.why
     for currency in ("KRW", "USD"):
         try:
             out[f"buying_power_{currency.lower()}"] = as_dict(stock.buying_power(user_id, currency)).get("cashBuyingPower")
@@ -292,6 +314,32 @@ def draft_order(stock, user_id: int, symbol: str, side: str, quantity: Any, orde
             "note": "초안만 만들었다. 집주인이 확인 화면에서 지문을 대야 나간다. 2분이 지나면 없어진다."}
 
 
+def draft_cancel(stock, user_id: int, order_id: str) -> dict[str, Any]:
+    """미체결 주문 취소 초안(LEADER-1354 6번) — 주문 상세 [주문 취소]와 같은 orders_desk.draft_cancel. 확인 화면·지문 흐름 그대로."""
+    o = stock.orders_desk.draft_cancel(user_id, order_id, made_on=ORIGIN)
+    return {**_draft_view(o), "open": {"route": "stock/confirm", "params": {"id": o.id}},
+            "note": "취소 초안만 만들었다. 집주인이 확인 화면에서 지문을 대야 나간다. 2분이 지나면 없어진다."}
+
+
+def draft_modify(stock, user_id: int, order_id: str, price: Any) -> dict[str, Any]:
+    """미체결 지정가 주문 가격 정정 초안(LEADER-1354 6번) — 가격만. 수량·시장가로 바꾸기는 없다. 확인 화면·지문 흐름은 취소와 같다."""
+    o = stock.orders_desk.draft_modify(user_id, order_id, price, made_on=ORIGIN)
+    return {**_draft_view(o), "open": {"route": "stock/confirm", "params": {"id": o.id}},
+            "note": "정정 초안만 만들었다. 집주인이 확인 화면에서 지문을 대야 나간다. 2분이 지나면 없어진다."}
+
+
+def realized_pnl(stock, user_id: int, year: Any) -> dict[str, Any]:
+    """그 해 실현손익·해외주식 양도세 추정(LEADER-1354 5번, stock/pnl.realized — 2차 '올해 손익' 화면도 같은 함수)."""
+    this_year = _now(stock).astimezone(checks.KST).year
+    try:
+        y = int(year) if year not in (None, "") else this_year
+    except (TypeError, ValueError):
+        y = this_year
+    if not 2000 <= y <= this_year:
+        raise StockError("bad_input", f"연도는 2000~{this_year}년이다")
+    return gains.realized(stock, user_id, y)
+
+
 def mandate_view(m) -> dict[str, Any]:
     return {"id": m.id, "status": m.status, "text": m.text, "sign_by": t.at_ms(m.sign_by_ms).isoformat(timespec="minutes"),
             "used": m.used, "sold": m.sold, "today_count": m.today_count, "last_note": m.last_note}
@@ -318,6 +366,12 @@ def run(stock, user_id: int, op: str, a: dict[str, Any]) -> dict[str, Any]:
             return draft_mandate(stock, user_id, a)
         if op == "orders":
             return orders(stock, user_id, str(a.get("status") or ""), a.get("symbol"))
+        if op == "realized_pnl":
+            return realized_pnl(stock, user_id, a.get("year"))
+        if op == "draft_cancel":
+            return draft_cancel(stock, user_id, str(a.get("order_id") or ""))
+        if op == "draft_modify":
+            return draft_modify(stock, user_id, str(a.get("order_id") or ""), a.get("price"))
         symbol = str(a.get("symbol") or "")
         if op == "quote":
             return quote(stock, user_id, symbol)

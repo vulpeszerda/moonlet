@@ -318,11 +318,14 @@ def test_folder_has_no_fallback_and_one_order_call():
         if name != "import_owner.py":
             for word in ("os.environ", "getenv", "TOSSCTL_", ".toss-invest", "TOSSINVEST", "expanduser", "Path.home", "import_owner import"):
                 assert word not in text, (name, word)
-        for word in ("/modify", "conditional-orders", "orderAmount", ".post(", ".put(", ".delete("):
+        for word in ("conditional-orders", "orderAmount", ".post(", ".put(", ".delete("):
             assert word not in text.replace("self._tokens.put(", ""), (name, word)
+        # 가격 정정(집주인 승인 LEADER-1354 6번)은 토스 정정 한 곳에만 — AR-56의 처음 범위(매수·매도·취소)에 더한 것
+        assert text.count("/modify") == (1 if name == "toss.py" else 0), name
         if name != "toss.py":
-            for word in ('"POST"', "/cancel", "_order_post", "_toss.order(", "_toss.cancel("):
-                assert word not in (text.replace("_toss.order(", "", 1).replace("_toss.cancel(", "", 1) if name == "service.py" else text), (name, word)
+            for word in ('"POST"', "/cancel", "_order_post", "_toss.order(", "_toss.cancel(", "_toss.modify("):
+                kept = text.replace("_toss.order(", "", 1).replace("_toss.cancel(", "", 1).replace("_toss.modify(", "", 1)
+                assert word not in (kept if name == "service.py" else text), (name, word)
         assert text.count(".send_once(") == (1 if name == "orders.py" else 0), name  # 발송을 부르는 자리는 하나
     assert files["toss.py"].count('"POST"') == 2 and '_send("POST", _TOKEN_PATH' in files["toss.py"]
 

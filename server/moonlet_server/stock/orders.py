@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 DRAFT_MS = 120_000
+ON_ORDER = ("cancel", "modify")  # 이미 낸 토스 주문(orig_order_id)에 대한 초안 — 취소, 가격 정정(LEADER-1354)
 # 적은 곳(앱이 보낸 기기 종류, 또는 노바 대화 "nova" — LEADER-1141). 알려 주는 글일 뿐 보안 검사가 아니다
 MADE_ON = ("android", "desktop", "web", "ios", "nova")
 PRICE_MOVE = Decimal("0.02")  # 시장가는 누를 때 현재가가 이보다 더 다르면 새 확인을 만든다
@@ -129,6 +130,55 @@ class Orders:
                 "unfilled": plain(left), "warnings": []} | _made(made_on)
         return self._insert(user_id, "cancel", seq, ver, {}, view, o["symbol"], orig_order_id=toss_order_id)
 
+    def draft_modify(self, user_id: int, toss_order_id: str, price: Any, made_on: str | None = None, high_value_ok: bool = False) -> Order:
+        """가격 정정 초안(집주인 지시 LEADER-1354 6번 — 가격만). 원주문을 조회해 얼린다. 흐름(확인 화면 → 지문 → confirm 한 번)은 취소와 같다.
+
+        정정은 안 채워진 수량 그대로 새 지정가가 된다 — 국내는 토스가 수량을 꼭 받아 안 채워진 수량을 넣고, 미국은 수량을 넣지 않는다(토스 문서).
+        같은 주문의 기다리던 정정 초안은 이것으로 바뀐다. 원화 환산 1억원 이상이면 high_value_ok여야 얼린다(노바는 못 만든다).
+        """
+        if not isinstance(toss_order_id, str) or not _ORDER_ID.fullmatch(toss_order_id):
+            raise StockError("no_order", errors.MSG_NO_ORDER)
+        ver, seq = self._stock.order_key(user_id)
+        try:
+            o = self._open_order(user_id, toss_order_id)
+        except StockError as e:
+            if e.code == "not_open":
+                raise StockError("not_open", errors.MSG_MODIFY_NOT_OPEN) from None
+            raise
+        currency, was, left = str(o.get("currency") or ""), dec(o.get("price")), unfilled(o)
+        if o.get("orderType") != "LIMIT" or was is None:
+            raise StockError("not_limit", errors.MSG_MODIFY_LIMIT_ONLY)
+        if left is None or left <= 0 or currency not in ("KRW", "USD"):
+            raise StockError("bad_response", errors.MSG_UNAVAILABLE)
+        if isinstance(price, bool) or not checks.PRICE.fullmatch(str(price)) or not (new := Decimal(str(price))) or not checks.price_fits(new, currency):
+            raise StockError("bad_price", errors.MSG_PRICE)
+        if new == was:
+            raise StockError("bad_price", errors.MSG_MODIFY_SAME)
+        warnings: list[str] = []
+        if currency == "KRW":
+            limits = checks.price_limits(self._stock, user_id, o["symbol"])
+            if limits is None:
+                warnings.append("limits_unknown")
+            elif (limits[0] is not None and new > limits[0]) or (limits[1] is not None and new < limits[1]):
+                raise StockError("limit", errors.MSG_LIMIT)
+        amount = new * left
+        krw = amount if currency == "KRW" else amount * checks.usd_rate(self._stock, user_id)
+        high = krw >= checks.HIGH_VALUE_KRW
+        if high and high_value_ok is not True:
+            raise StockError("high_value", errors.MSG_MODIFY_HIGH)
+        body: dict[str, Any] = {"orderType": "LIMIT", "price": plain(new)}
+        if currency == "KRW":
+            body["quantity"] = plain(left)
+        if high:
+            body["confirmHighValueOrder"] = True
+        now = datetime.fromtimestamp(self._now() / 1000, UTC)
+        view = {"name": self._name(user_id, o["symbol"]), "currency": currency, "symbol": o["symbol"],
+                "session": checks.session_now(self._stock, user_id, currency, now, fresh=True), "account": self._stock.account_kind(user_id),
+                "ordered_at": str(o.get("orderedAt") or "")[:40], "side": str(o.get("side") or "")[:16], "orderType": "LIMIT",
+                "quantity": str(o.get("quantity") or "")[:30], "price": plain(was), "unfilled": plain(left), "new_price": plain(new),
+                "amount": plain(amount), "krw": plain(krw), "high": high, "warnings": warnings} | _made(made_on)
+        return self._insert(user_id, "modify", seq, ver, body, view, o["symbol"], orig_order_id=toss_order_id)
+
     def look(self, user_id: int, toss_order_id: Any) -> dict[str, Any]:
         """토스 주문 하나를 본다(끝난 것도)."""
         if not isinstance(toss_order_id, str) or not _ORDER_ID.fullmatch(toss_order_id):
@@ -168,8 +218,8 @@ class Orders:
         with self._db.open() as s:
             s.execute(update(StockOrder).where(StockOrder.user_id == user_id, StockOrder.status == "waiting", StockOrder.expires_ms <= now)
                       .values(status="expired", done_ms=now))
-            if kind == "cancel":
-                s.execute(update(StockOrder).where(StockOrder.user_id == user_id, StockOrder.kind == "cancel",
+            if kind in ON_ORDER:
+                s.execute(update(StockOrder).where(StockOrder.user_id == user_id, StockOrder.kind == kind,
                                                    StockOrder.orig_order_id == orig_order_id, StockOrder.status == "waiting")
                           .values(status="canceled", code="replaced", done_ms=now))
             s.add(row)
@@ -221,6 +271,8 @@ class Orders:
     def _order(self, r: StockOrder) -> Order:
         view = as_dict(json.loads(r.view))
         what = view if r.kind == "cancel" else as_dict(json.loads(r.body))
+        if r.kind == "modify":  # 방향·수량은 원주문(안 채워진 수량), 가격은 보낼 새 가격
+            what = view | {"quantity": view.get("unfilled"), "price": what.get("price")}
         status = "expired" if r.status == "waiting" and r.expires_ms <= self._now() else r.status
         return Order(r.id, r.kind, status, r.digest, r.expires_ms, r.created_ms, r.sent_ms, r.symbol, view, approval_title(r), approval_text(r),
                      tuple(errors.ORDER_WARNINGS.get(w, w) for w in view.get("warnings") or ()), r.toss_order_id, r.code,
@@ -259,7 +311,7 @@ class Orders:
 
         if self._stock.order_key(user_id) != (ver, seq):
             raise StockError("key_changed", errors.MSG_CHANGED)
-        if kind == "cancel":
+        if kind in ON_ORDER:
             self._open_order(user_id, orig)
         elif (again := self._recheck(user_id, order_id, kind, body, view)) is not None:
             return again
@@ -294,7 +346,7 @@ class Orders:
                 log.warning("stock order: 보내기 시작을 알리지 못함 %s", type(e).__name__)
         # 여기서부터 한 번 보내고 끝이다. 어떤 결과든 다시 보내지 않는다
         try:
-            sent = self._stock.send_once(user_id, ver, seq, content, client_order_id, orig)
+            sent = self._stock.send_once(user_id, ver, seq, content, client_order_id, orig, modify=kind == "modify")
         except Exception as e:
             log.error("stock order: 보내다 멈춤 %s", type(e).__name__)
             sent = Sent("unknown", "no_answer")
@@ -391,7 +443,7 @@ class Orders:
             used = set(s.scalars(select(StockOrder.toss_order_id).where(StockOrder.user_id == user_id, StockOrder.toss_order_id.is_not(None))))
         if self._stock.order_key(user_id) != (row.cred_ver, row.account_seq):
             raise StockError("key_changed", errors.MSG_CHANGED)
-        if row.kind == "cancel":
+        if row.kind in ON_ORDER:
             return [self._stock.order(user_id, row.orig_order_id)]
         body, at = json.loads(row.body), datetime.fromtimestamp((row.sent_ms or row.created_ms) / 1000, UTC)
         since, until = ((at + d).astimezone(checks.KST).date() for d in (-_BEFORE, _AFTER))
@@ -409,7 +461,7 @@ class Orders:
             values: dict[str, Any] = {"status": "closed", "done_ms": self._now()}
         else:
             found = self.candidates(user_id, order_id)
-            if self.get(user_id, order_id).kind == "cancel" or toss_order_id not in {o.get("orderId") for o in found}:
+            if self.get(user_id, order_id).kind in ON_ORDER or toss_order_id not in {o.get("orderId") for o in found}:
                 raise StockError("not_candidate", errors.MSG_NOT_CANDIDATE)
             values = {"status": "accepted", "toss_order_id": toss_order_id, "done_ms": self._now()}
         other = aliased(StockOrder)

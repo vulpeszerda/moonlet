@@ -42,11 +42,11 @@ class StockOrder(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     # ---- 얼린 칸(digest에 들어간다) ----
-    kind: Mapped[str] = mapped_column(String(8))  # buy | sell | cancel
+    kind: Mapped[str] = mapped_column(String(8))  # buy | sell | cancel | modify(가격 정정, LEADER-1354)
     account_seq: Mapped[int] = mapped_column(BigInteger)
     cred_ver: Mapped[int] = mapped_column(BigInteger)
     client_order_id: Mapped[str | None] = mapped_column(String(36))  # 토스의 멱등 키. 취소에는 없다
-    orig_order_id: Mapped[str | None] = mapped_column(String(200))  # 취소할 토스 주문 번호
+    orig_order_id: Mapped[str | None] = mapped_column(String(200))  # 취소·정정할 토스 주문 번호
     body: Mapped[str] = mapped_column(Text)  # 토스에 보낼 JSON 글자 그대로
     view: Mapped[str] = mapped_column(Text)  # 확인할 때 보일 값(이름·통화·예상 금액·경고) JSON
     nonce: Mapped[str] = mapped_column(String(64))  # 취소에도 있다 — 없으면 취소 서명을 다시 쓸 수 있다(AR-57)
@@ -123,6 +123,16 @@ class StockMandate(Base):
     sig: Mapped[str | None] = mapped_column(String(200))
     last_slot: Mapped[str | None] = mapped_column(String(20))  # 실행기가 마지막으로 깨운 30분 칸(KST "2026-11-27T09:30")
     last_note: Mapped[str | None] = mapped_column(Text)  # 마지막 판단 한 줄(쉼 이유·검사기 거절)
+
+
+class StockMandateCurrency(Base):
+    """위임장의 통화(미국 종목 위임장, 집주인 지시 LEADER-1354 7번). 줄이 없으면 KRW — 그 전에 만든 위임장은 모두 국내라
+    stock_mandates 표에 열을 더하지 않고 새 표에 둔다(재시작 때 빈 표만 생긴다, UP-76). 만들 때 함께 적고 고치지 않는다(얼린 칸 — 서명할 글에 들어간다)."""
+
+    __tablename__ = "stock_mandate_currencies"
+
+    mandate_id: Mapped[int] = mapped_column(ForeignKey("stock_mandates.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    currency: Mapped[str] = mapped_column(String(8))  # USD(국내 KRW는 줄을 두지 않는다)
 
 
 class StockMandateOrder(Base):
