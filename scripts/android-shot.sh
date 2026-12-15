@@ -80,19 +80,32 @@ want = sys.argv[1]
 raw = sys.stdin.read()
 raw = raw[raw.find("<?xml"):raw.rfind(">") + 1]
 plain = lambda s: (s or "").replace("⁠", "")
-hit = next((n for n in ET.fromstring(raw).iter("node")
+try:
+    root = ET.fromstring(raw)
+except ET.ParseError:  # 빈 덤프(시스템 창이 가리는 중 등) — 못 찾음으로 치고 부른 쪽이 다시 읽는다(#1052)
+    sys.exit(0)
+hit = next((n for n in root.iter("node")
             if want in (plain(n.get("text")), plain(n.get("content-desc")), n.get("class"))), None)
 if hit is not None:
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", hit.get("bounds")))
     print((x1 + x2) // 2, (y1 + y2) // 2)
 ' "$1"
 }
+# 에뮬레이터의 시스템 "… isn't responding"(ANR) 창이 앞에 있으면 [Wait]로 닫는다 — 이 창이 가리면 덤프가 비어 찍기가 멈춘다(#1052)
+dismiss_anr() {
+    # grep -q는 일찍 끝나 pipefail에서 dumpsys가 SIGPIPE로 실패한 것처럼 보인다 — 끝까지 읽는다
+    a shell dumpsys window 2>/dev/null | grep "mCurrentFocus=.*Application Not Responding" >/dev/null || return 1
+    echo "  (시스템 '응답 없음' 창이 떠서 [Wait]로 닫음)" >&2
+    local xy; xy="$(find_xy Wait || true)"
+    if [ -n "$xy" ]; then a shell input tap $xy; else a shell input keyevent KEYCODE_BACK; fi  # 창이 초점을 쥐고 있어 뒤로가기는 창만 닫는다
+    sleep 2
+}
 wait_xy() {  # 나타날 때까지 최대 $2초
     local xy="" i
     for ((i = 0; i < ${2:-30}; i++)); do
         xy="$(find_xy "$1" || true)"
         [ -n "$xy" ] && { echo "$xy"; return 0; }
-        sleep 1
+        dismiss_anr || sleep 1
     done
     echo "화면에서 '$1'을(를) 못 찾음" >&2
     a exec-out screencap -p > "$OUT/_not-found.png" || true
@@ -155,6 +168,7 @@ a shell input keycombination 113 29  # Ctrl+A
 a shell input keyevent KEYCODE_DEL
 a shell input text "$LOGIN"
 sleep 1
+dismiss_anr || true
 got="$(a exec-out uiautomator dump /dev/tty 2>/dev/null | grep -o "text=\"[^\"]*@[^\"]*\"" | head -1)"
 [ "$got" = "text=\"$LOGIN\"" ] || { echo "이메일 칸 값이 다름: $got" >&2; exit 1; }
 tap "이메일로 로그인"
