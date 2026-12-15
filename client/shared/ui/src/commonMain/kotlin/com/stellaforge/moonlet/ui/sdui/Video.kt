@@ -37,6 +37,13 @@ internal interface VideoPlayer {
  */
 internal expect val platformVideoPlayer: VideoPlayer?
 
+/**
+ * 파일 메뉴 앱 안 재생기(미리보기 그림을 눌러 재생, LEADER-1361 6번 — 결정 UP-413 C). Android는 [platformVideoPlayer],
+ * 데스크톱은 시스템 웹뷰가 재생 링크를 바로 연다. iOS·웹은 null — [받아서 열기]만.
+ * SDUI video 노드는 이것을 쓰지 않는다(컴퓨터는 브라우저로 재생 — UP-111 A 그대로).
+ */
+internal expect val fileVideoPlayer: VideoPlayer?
+
 /** video 노드의 영상·포스터 주소. "/"로 시작하면 서버 주소 기준(image와 같은 규칙). */
 internal fun videoUrls(node: JsonObject, baseUrl: String): Pair<String, String?>? {
     val url = node.str("url") ?: return null

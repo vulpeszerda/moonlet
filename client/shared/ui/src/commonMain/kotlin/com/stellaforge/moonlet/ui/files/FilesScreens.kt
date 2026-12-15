@@ -2,6 +2,7 @@ package com.stellaforge.moonlet.ui.files
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -150,6 +151,7 @@ import com.stellaforge.moonlet.ui.sdui.PickedImage
 import com.stellaforge.moonlet.ui.sdui.ScreenSearch
 import com.stellaforge.moonlet.ui.sdui.ScreenSearchState
 import com.stellaforge.moonlet.ui.sdui.SheetFrame
+import com.stellaforge.moonlet.ui.sdui.fileVideoPlayer
 import com.stellaforge.moonlet.ui.sdui.rememberImagePicker
 import com.stellaforge.moonlet.ui.sdui.searchBottom
 import com.stellaforge.moonlet.ui.theme.Inset
@@ -181,6 +183,8 @@ internal val FilesScreens = NativeScreens { route, params ->
         FILES_DIR -> DirKind
         FILES_VIEW -> ViewKind
         FILES_STORAGE -> StorageKind
+        FILES_PDF -> PdfKind
+        FILES_PLAY -> PlayKind
         else -> chatNative(route, params)
     }
 }
@@ -1176,7 +1180,8 @@ internal fun FolderBody(
     }
     @Composable
     fun Picture(e: FileEntry, size: Dp) {
-        if (e.isImage) {
+        // 그림·PDF 첫 장·동영상 한 장면(LEADER-1361 6번) — 못 만들면 아이콘
+        if (e.hasPicture) {
             val bytes by produceState(s.thumbs[e.path], e.path) {
                 if (!s.thumbs.containsKey(e.path)) {
                     s.thumbs[e.path] = null
@@ -1185,7 +1190,10 @@ internal fun FolderBody(
                 }
             }
             if (bytes != null) {
-                AsyncImage(bytes, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(RoundedCornerShape(if (size > 48.dp) 12.dp else 6.dp)))
+                Box(contentAlignment = Alignment.Center) {
+                    AsyncImage(bytes, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(RoundedCornerShape(if (size > 48.dp) 12.dp else 6.dp)))
+                    if (e.isVideo) PlayBadge(if (size > 48.dp) 40.dp else 20.dp)
+                }
                 return
             }
         }
@@ -1239,11 +1247,11 @@ internal fun FolderBody(
                                 supporting = if (supporting != null) supporting(e) else if (wide) null else e.supporting(),
                                 // 고른 줄은 앞 아이콘 자리에 키 컬러 체크(바탕 accentSoft만으론 3:1이 안 남, 격자 FileTile과 같은 표시)
                                 leading = {
-                                    if (on) Box(Modifier.size(if (e.isImage) 40.dp else 24.dp), contentAlignment = Alignment.Center) {
+                                    if (on) Box(Modifier.size(if (e.hasPicture) 40.dp else 24.dp), contentAlignment = Alignment.Center) {
                                         Box(Modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(c.accentFill), contentAlignment = Alignment.Center) {
                                             Icon(MoonletIcons.Check, contentDescription = "선택됨", tint = c.onAccent, modifier = Modifier.size(16.dp))
                                         }
-                                    } else Picture(e, if (e.isImage) 40.dp else 24.dp)
+                                    } else Picture(e, if (e.hasPicture) 40.dp else 24.dp)
                                 },
                                 trailing = if (wide) ({
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1364,7 +1372,7 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                 val e = host.core.files.stat(target, path)
                 entry = e
                 when {
-                    e.isImage -> thumb = runCatching { host.core.files.thumb(target, path) }.getOrNull()
+                    e.hasPicture -> thumb = runCatching { host.core.files.thumb(target, path) }.getOrNull()
                     e.isText -> text = runCatching { host.core.files.text(target, path) }.getOrNull()
                 }
             } catch (x: ApiException) {
@@ -1382,6 +1390,8 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
         var renaming by remember { mutableStateOf(false) }
         var trashing by remember { mutableStateOf(false) }
         var sending by remember { mutableStateOf(false) }
+        var askBig by remember { mutableStateOf(false) }
+        val metered = rememberMeteredCheck()
         val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
         val clipboard = LocalClipboardManager.current
         val name = entry?.name ?: path.substringAfterLast(sep.first())
@@ -1407,41 +1417,20 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                 },
             ) {
                 val e = entry
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insetPadding(LocalTopBarInset.current,
-                    bottom = LocalBottomBarInset.current + Space.LG)), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
-                    if (e != null) {
-                        val t = text
-                        val img = thumb
+                if (e != null) PreviewBody(e, target, targetName, thumb, text, opensInApp(e, target, fileVideoPlayer != null),
+                    onOpen = {
+                        val params = mediaParams(target, targetName, e.path, sep, e.name)
                         when {
-                            img != null -> AsyncImage(img, contentDescription = displayName(e.name), contentScale = ContentScale.FillWidth,
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("preview-image"))
-                            t != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface).padding(Space.MD)) {
-                                // 코드 파일은 기존 색 토큰으로 하이라이트(UX-434 6번) — 그 밖 글 파일은 한 색 그대로
-                                val code = remember(t.text, e.name, c) { highlightCode(t.text, e.name, c) }
-                                SelectionContainer {
-                                    Text(code ?: AnnotatedString(t.text), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = c.text,
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()).testTag("preview-text"))
-                                }
-                                if (t.truncated) Text("앞 64KB만 보여요", color = c.textMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = Space.SM))
-                            }
-                            else -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                                Icon(e.icon(), contentDescription = null, tint = c.textMuted, modifier = Modifier.size(72.dp))
-                            }
+                            e.isPdf -> host.push(FILES_PDF, params)
+                            e.size > ASK_VIDEO_BYTES && metered() -> askBig = true
+                            else -> host.push(FILES_PLAY, params)
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
-                            Info("크기", sizeText(e.size))
-                            Info("수정일", stampText(e.mtime))
-                            Info("경로", "$targetName · ${e.path}")
-                        }
-                        // 이 기기 파일은 이미 여기 있다 — 받기 없음
-                        if (target != LOCAL_TARGET) MoonletButton("받기", {
-                            host.core.fileTransfers.download(target, targetName, e)
-                            // 파일 메뉴에서 받은 파일은 최근 목록에(LEADER-1361 5번) — 서재 폴더에서 연 미리보기(ro)는 빼고
-                            if (!isReadingOnly(host.link)) recordRecent(host, target, e.path, e.name)
-                        },
-                            Modifier.fillMaxWidth().testTag("preview-download"), icon = MoonletIcons.ArrowDown)
-                    }
-                }
+                    },
+                    onDownload = {
+                        host.core.fileTransfers.download(target, targetName, e)
+                        // 파일 메뉴에서 받은 파일은 최근 목록에(LEADER-1361 5번) — 서재 폴더에서 연 미리보기(ro)는 빼고
+                        if (!isReadingOnly(host.link)) recordRecent(host, target, e.path, e.name)
+                    })
             }
         }
         if (sending) entry?.let { f -> SendFlow(host, target, targetName, listOf(f)) { sending = false } }
@@ -1450,6 +1439,18 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                 try { entry = host.core.files.rename(target, path, to); host.toast("이름을 바꿨어요") }
                 catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
             }
+        }
+        // 모바일 데이터에서 100MB 넘는 동영상: 한 번 묻는다(LEADER-1361 6번)
+        entry?.takeIf { askBig }?.let { e ->
+            AlertDialog(
+                onDismissRequest = { askBig = false },
+                text = { Text(bigVideoQuestion(e.size)) },
+                confirmButton = {
+                    TextButton(onClick = { askBig = false; host.push(FILES_PLAY, mediaParams(target, targetName, e.path, sep, e.name)) },
+                        Modifier.testTag("big-video-play")) { Text("재생") }
+                },
+                dismissButton = { TextButton(onClick = { askBig = false }) { Text("취소") } },
+            )
         }
         if (trashing) AlertDialog(
             onDismissRequest = { trashing = false },
@@ -1467,6 +1468,49 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
             },
             dismissButton = { TextButton(onClick = { trashing = false }) { Text("취소") } },
         )
+    }
+}
+
+/**
+ * 미리보기 본문: 큰 그림(그림·PDF 첫 장·동영상 장면 + ▶) 또는 글 · 정보 줄 · [받기]/[받아서 열기].
+ * [inApp]이면 큰 그림을 누르면 [onOpen](PDF 쪽 보기·재생 — LEADER-1361 6번)이고 그림 아래 "눌러서 보기" 한 줄.
+ */
+@Composable
+internal fun PreviewBody(e: FileEntry, target: String, targetName: String, img: ByteArray?, t: FileText?, inApp: Boolean,
+                         onOpen: () -> Unit, onDownload: () -> Unit) {
+    val c = MoonletTheme.colors
+    val tap = if (inApp) Modifier.clickable(onClickLabel = "앱에서 보기", onClick = onOpen).testTag("preview-open") else Modifier
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(insetPadding(LocalTopBarInset.current,
+        bottom = LocalBottomBarInset.current + Space.LG)), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
+        when {
+            img != null -> Box(Modifier.fillMaxWidth().then(tap), contentAlignment = Alignment.Center) {
+                AsyncImage(img, contentDescription = displayName(e.name), contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("preview-image"))
+                if (e.isVideo) PlayBadge(56.dp)
+            }
+            t != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface).padding(Space.MD)) {
+                // 코드 파일은 기존 색 토큰으로 하이라이트(UX-434 6번) — 그 밖 글 파일은 한 색 그대로
+                val code = remember(t.text, e.name, c) { highlightCode(t.text, e.name, c) }
+                SelectionContainer {
+                    Text(code ?: AnnotatedString(t.text), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = c.text,
+                        modifier = Modifier.horizontalScroll(rememberScrollState()).testTag("preview-text"))
+                }
+                if (t.truncated) Text("앞 64KB만 보여요", color = c.textMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = Space.SM))
+            }
+            else -> Box(Modifier.fillMaxWidth().height(160.dp).then(tap), contentAlignment = Alignment.Center) {
+                Icon(e.icon(), contentDescription = null, tint = c.textMuted, modifier = Modifier.size(72.dp))
+            }
+        }
+        if (inApp) Text("눌러서 보기", color = c.textMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("preview-hint"))
+        Column(verticalArrangement = Arrangement.spacedBy(Space.XS)) {
+            Info("크기", sizeText(e.size))
+            Info("수정일", stampText(e.mtime))
+            Info("경로", "$targetName · ${e.path}")
+        }
+        // 이 기기 파일은 이미 여기 있다 — 받기 없음.
+        // PDF·동영상은 [받아서 열기](받은 뒤 기기 기본 앱으로 — 앱 안 보기와 가르려고), 그 밖은 [받기]. 자리는 같다
+        if (target != LOCAL_TARGET) MoonletButton(if (e.isPdf || e.isVideo) "받아서 열기" else "받기", onDownload,
+            Modifier.fillMaxWidth().testTag("preview-download"), icon = MoonletIcons.ArrowDown)
     }
 }
 

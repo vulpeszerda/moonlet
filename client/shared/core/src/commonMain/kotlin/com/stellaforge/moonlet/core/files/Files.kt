@@ -154,6 +154,10 @@ data class FileList(
 @Serializable
 data class FileText(val text: String = "", val bytes: Long = 0, val truncated: Boolean = false, val encoding: String = "utf-8")
 
+/** `preview?kind=pages` — PDF 쪽 수(LEADER-1361 6번). */
+@Serializable
+data class FilePages(val pages: Int = 0)
+
 @Serializable
 data class TrashFailure(val path: String = "", val code: String = "failed", val message: String = "")
 
@@ -173,6 +177,8 @@ data class Xfer(
     val received: Long = 0,
     val delivered: Long = 0,
     val url: String? = null,
+    /** 앱 안 재생 링크(받기, 서명 6~7시간·Range) — 기기 조각이 아직 오는 중이어도 온 데까지 재생된다(LEADER-1361 6번). */
+    val stream: String? = null,
     val error: String? = null,
     val detail: String? = null,
     /** 보내기(dir = "copy")만: 받는 대상과 받는 쪽 경로(끝나면 실제로 쓴 경로). */

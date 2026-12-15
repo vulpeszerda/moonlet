@@ -22,12 +22,13 @@ from pathlib import Path
 from typing import Any
 
 from . import files_storage
-from .files import (LIST_MAX, SEARCH_MAX, SEARCH_SECONDS, TEXT_MAX, THUMB_SIDE, FilesError, Transfers, Xfer, check_name,
-                    check_path, check_query, is_within, numbered, search_skip)
+from .files import (LIST_MAX, PAGE_SIDE, PDF_EXT, SEARCH_MAX, SEARCH_SECONDS, TEXT_MAX, THUMB_SIDE, VIDEO_EXT, FilesError,
+                    Transfers, Xfer, check_name, check_path, check_query, is_within, numbered, search_skip)
 
 PROTECTED = Path.home() / "srv" / "moonlet"
 TRASH_BIN = "/usr/bin/trash"
 SIPS = "/usr/bin/sips"
+QLMANAGE = "/usr/bin/qlmanage"
 MDFIND = "/usr/bin/mdfind"
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".bmp", ".tif", ".tiff"}
 UF_HIDDEN = getattr(statmod, "UF_HIDDEN", 0x8000)
@@ -51,6 +52,58 @@ def sips_thumb(path: Path, side: int) -> bytes:
         if result.returncode != 0 or not out.exists():
             raise FilesError("not_image")
         return out.read_bytes()
+
+
+def ql_thumb(path: Path, side: int) -> bytes:
+    """macOS Quick Look(`qlmanage -t`)으로 동영상 한 장면 그림 → `sips`로 JPEG. 못 만들면 not_image(앱은 아이콘)."""
+    if not Path(QLMANAGE).exists():
+        raise FilesError("not_image")
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            subprocess.run([QLMANAGE, "-t", "-s", str(side), "-o", tmp, str(path)], capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            raise FilesError("not_image") from None
+        made = next(Path(tmp).glob("*.png"), None)
+        if made is None:
+            raise FilesError("not_image")
+        return sips_thumb(made, side)
+
+
+def pdf_page(path: Path, n: int, side: int) -> tuple[bytes, int]:
+    """PDF [n]쪽(1부터)을 긴 변 [side]px JPEG로(PDFium). (그림, 전체 쪽 수). 쪽이 없으면 not_found, 못 읽으면 not_image."""
+    import io
+
+    import pypdfium2 as pdfium
+
+    try:
+        doc = pdfium.PdfDocument(str(path))
+    except (pdfium.PdfiumError, OSError):
+        raise FilesError("not_image", "PDF를 열 수 없어요") from None
+    try:
+        pages = len(doc)
+        if not 1 <= n <= pages:
+            raise FilesError("not_found", "그 쪽이 없어요")
+        page = doc[n - 1]
+        w, h = page.get_size()
+        image = page.render(scale=side / max(w, h, 1), fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")
+        buf = io.BytesIO()
+        image.save(buf, "JPEG", quality=85)
+        return buf.getvalue(), pages
+    finally:
+        doc.close()
+
+
+def pdf_pages(path: Path) -> int:
+    import pypdfium2 as pdfium
+
+    try:
+        doc = pdfium.PdfDocument(str(path))
+    except (pdfium.PdfiumError, OSError):
+        raise FilesError("not_image", "PDF를 열 수 없어요") from None
+    try:
+        return len(doc)
+    finally:
+        doc.close()
 
 
 def spotlight(q: str, root: Path, seconds: float) -> tuple[list[str], bool] | None:
@@ -163,6 +216,8 @@ class LocalFiles:
         self.protected = Path(os.path.realpath(protected))
         self.trash_fn = trash
         self.thumb_fn = thumb
+        self.video_thumb_fn = ql_thumb
+        self.pdf_fn = pdf_page
         self.spotlight_fn = spotlight
         self.home = home or Path.home()
         self.volumes = Path("/Volumes")
@@ -230,16 +285,26 @@ class LocalFiles:
         p = self._abs(path)
         return await self._run(entry, p)
 
-    async def preview(self, path: str, kind: str) -> dict[str, Any] | bytes:
+    async def preview(self, path: str, kind: str, n: int = 1) -> dict[str, Any] | bytes:
+        """kind: text(앞 64KB) · thumb(그림·PDF 첫 장·동영상 한 장면 — LEADER-1361 6번) · page(PDF n쪽 큰 그림) · pages(PDF 쪽 수)."""
         p = self._abs(path)
 
         def go():
             if not p.is_file():
                 raise FilesError("not_found") if not p.exists() else FilesError("is_dir", "폴더는 미리 볼 수 없어요")
+            ext = p.suffix.lower()
             if kind == "thumb":
-                if p.suffix.lower() not in IMAGE_EXT:
+                if ext in PDF_EXT:
+                    return self.pdf_fn(p, 1, THUMB_SIDE)[0]
+                if ext in VIDEO_EXT:
+                    return self.video_thumb_fn(p, THUMB_SIDE)
+                if ext not in IMAGE_EXT:
                     raise FilesError("not_image")
                 return self.thumb_fn(p, THUMB_SIDE)
+            if kind in ("page", "pages"):
+                if ext not in PDF_EXT:
+                    raise FilesError("not_image", "PDF가 아니에요")
+                return self.pdf_fn(p, n, PAGE_SIDE)[0] if kind == "page" else {"pages": pdf_pages(p)}
             size = p.stat().st_size
             with p.open("rb") as f:
                 raw = f.read(TEXT_MAX)

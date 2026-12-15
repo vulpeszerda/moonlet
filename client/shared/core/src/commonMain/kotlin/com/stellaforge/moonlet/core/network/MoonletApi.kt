@@ -54,6 +54,7 @@ import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FilesHome
 import com.stellaforge.moonlet.core.files.RecentBody
 import com.stellaforge.moonlet.core.files.FileList
+import com.stellaforge.moonlet.core.files.FilePages
 import com.stellaforge.moonlet.core.files.FileSearch
 import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
@@ -388,9 +389,16 @@ class MoonletApi(
     internal suspend fun fileText(target: String, path: String): FileText =
         call(HttpMethod.Get, "${filesPath(target)}/preview?kind=text&path=${path.encodeURLParameter()}")
 
-    /** 그림 미리보기(긴 변 320px JPEG 바이트). */
+    /** 그림 미리보기(긴 변 320px JPEG 바이트) — 그림·PDF 첫 장·동영상 한 장면(LEADER-1361 6번). */
     internal suspend fun fileThumb(target: String, path: String): ByteArray =
         bytes("${filesPath(target)}/preview?kind=thumb&path=${path.encodeURLParameter()}")
+
+    /** PDF [n]쪽(1부터) 큰 그림(긴 변 1600px JPEG). */
+    internal suspend fun filePage(target: String, path: String, n: Int): ByteArray =
+        bytes("${filesPath(target)}/preview?kind=page&n=$n&path=${path.encodeURLParameter()}")
+
+    internal suspend fun filePages(target: String, path: String): FilePages =
+        call(HttpMethod.Get, "${filesPath(target)}/preview?kind=pages&path=${path.encodeURLParameter()}")
 
     internal suspend fun fileMkdir(target: String, path: String): FileEntry =
         call(HttpMethod.Post, "${filesPath(target)}/mkdir") { setBody(PathBody(path)) }

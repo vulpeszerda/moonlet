@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -244,7 +245,7 @@ private fun HitsCard(
 private fun HitPicture(target: String, e: FileEntry, s: AllSearch, thumb: suspend (String, String) -> ByteArray?) {
     val c = MoonletTheme.colors
     val key = "$target|${e.path}"
-    if (e.isImage) {
+    if (e.hasPicture) { // 폴더 목록과 같은 그림(그림·PDF 첫 장·동영상 장면 + ▶, LEADER-1361 6번)
         val bytes by produceState(s.thumbs[key], key) {
             if (!s.thumbs.containsKey(key)) {
                 s.thumbs[key] = null
@@ -253,7 +254,10 @@ private fun HitPicture(target: String, e: FileEntry, s: AllSearch, thumb: suspen
             }
         }
         bytes?.let {
-            AsyncImage(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)))
+            Box(contentAlignment = Alignment.Center) {
+                AsyncImage(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)))
+                if (e.isVideo) PlayBadge(20.dp)
+            }
             return
         }
     }

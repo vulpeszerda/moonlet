@@ -77,6 +77,9 @@ interface RemoteFilesHost {
     suspend fun readText(path: String, maxBytes: Int): Pair<ByteArray, Long>
     /** 그림을 긴 변 [maxSide]px JPEG로. 그림이 아니면 RemoteError("not_image"). */
     suspend fun thumb(path: String, maxSide: Int): ByteArray
+    /** PDF [n]쪽(1부터)을 긴 변 [maxSide]px JPEG로 + 전체 쪽 수(LEADER-1361 6번). 못 그리는 플랫폼·파일은 RemoteError("not_image"). */
+    suspend fun pdfPage(path: String, n: Int, maxSide: Int): Pair<ByteArray, Int> = throw RemoteError("not_image", "PDF를 그릴 수 없어요")
+    suspend fun pdfPages(path: String): Int = throw RemoteError("not_image", "PDF를 그릴 수 없어요")
     suspend fun mkdir(path: String): RemoteFileEntry
     suspend fun rename(path: String, name: String): RemoteFileEntry
     /** 같은 기기 안 다른 폴더 [toDir]로 옮기기(파일 노바, LEADER-1361). 같은 이름이 있으면 덮지 않고 `exists`. 못 하는 플랫폼은 `failed`. */

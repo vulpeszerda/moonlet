@@ -1,6 +1,7 @@
 """파일 탐색기 API(`files`, 설계 AR-51 2-1절) — 맥미니(`server`)와 데스크톱 기기(기기 id)를 같은 모양으로.
 
-모든 길은 로그인 토큰 + 집주인 검사. 로그인 헤더 없는 길은 서명 링크 `/api/files/dl` 하나(HMAC·10분·받을 때 집주인 재확인).
+모든 길은 로그인 토큰 + 집주인 검사. 로그인 헤더 없는 길은 서명 링크 둘 — 받기 `/api/files/dl`(HMAC·10분)과
+앱 안 재생 `/api/files/stream`(목적이 다른 HMAC·6~7시간, LEADER-1361 6번). 둘 다 부를 때마다 집주인을 다시 본다.
 기기가 부르는 길(받기 조각 PUT·올리기 data·finish)은 기기의 로그인 토큰(집주인) + xfer 토큰(`X-Moonlet-Xfer`)을 함께 본다.
 실패는 모두 `{"error": 코드, "detail": "한국어 한 줄"}`(files.FilesError) — 화면이 detail을 그대로 쓴다.
 """
@@ -8,20 +9,21 @@
 import asyncio
 import hmac
 import logging
+import mimetypes
 import re
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
 from .. import wake
 from ..deps import CurrentUser, SessionDep
-from ..files import CHUNK, ERRORS, FilesError, Transfers, Xfer, check_link
+from ..files import CHUNK, ERRORS, STREAM_WAIT, FilesError, Transfers, Xfer, check_link, check_stream
 from ..models import FileDeviceName, FileDeviceWake, FileDirCache, FileFavorite, FileRecent, User, UserStatus
 
 log = logging.getLogger(__name__)
@@ -507,6 +509,78 @@ def download_link(x: str, u: int, exp: int, sig: str, request: Request, session:
     return FileResponse(file, filename=xfer.name, content_disposition_type="attachment")
 
 
+STREAM_POLL = 0.2
+
+
+@router.get("/stream")
+async def stream_link(x: str, u: int, exp: int, sig: str, request: Request, session: SessionDep,
+                      range_header: Annotated[str | None, Header(alias="Range")] = None) -> Response:
+    """앱 안 동영상 재생(LEADER-1361 6번) — 서명 링크(files-stream, 6~7시간) + 집주인 재확인. 보이는 그대로(inline), Range로 끊어 받는다.
+
+    맥미니는 원본을 바로(FileResponse가 Range를 받는다). 기기는 받기 조각이 서버에 오는 대로 넘긴다 — 아직 안 온 바이트는
+    STREAM_WAIT까지 기다리고, 그래도 안 오면(기기 끊김) 거기서 끝낸다. 앱 휴대폰에는 파일이 남지 않는다.
+    """
+    transfers = _transfers(request)
+    if not check_stream(request.app.state.settings.jwt_secret, u, x, exp, sig):
+        raise FilesError("bad_link")
+    user = session.get(User, u)
+    if user is None or user.status == UserStatus.DISABLED or not user.is_owner:
+        raise FilesError("not_owner")
+    xfer = transfers.items.get(x)
+    if xfer is None or xfer.user_id != u or xfer.dir != "down" or xfer.state not in ("receiving", "ready"):
+        raise FilesError("not_found", "재생할 파일이 없어요(시간이 지났어요) — 다시 눌러 주세요")
+    if xfer.state == "ready":
+        xfer.touched = transfers.clock()  # 보는 동안은 임시 파일을 지우지 않는다(READY_KEEP은 마지막 요청부터)
+    media = mimetypes.guess_type(xfer.name)[0] or "application/octet-stream"
+    if xfer.source is not None:
+        if not xfer.source.exists():
+            raise FilesError("not_found")
+        return FileResponse(xfer.source, media_type=media, filename=xfer.name, content_disposition_type="inline")
+    if xfer.sized is not None and not xfer.sized.is_set():
+        try:
+            await asyncio.wait_for(xfer.sized.wait(), SIZED_WAIT)
+        except TimeoutError:
+            raise FilesError("bad_state") from None
+    size, path = xfer.size, xfer.tmp
+    if path is None or xfer.state not in ("receiving", "ready"):
+        raise FilesError("not_found")
+    start, end, status = 0, size - 1, 200
+    if range_header and (m := re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())) and (m.group(1) or m.group(2)):
+        if m.group(1):
+            start = int(m.group(1))
+            end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+        else:  # 끝에서 N바이트(mp4 moov 찾기)
+            start = max(0, size - int(m.group(2)))
+        status = 206
+        if start > end or start >= size:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+
+    async def stream() -> AsyncIterator[bytes]:
+        position = start
+        waited = 0.0
+        with path.open("rb") as f:
+            while position <= end and xfer.state in ("receiving", "ready"):
+                have = size if xfer.state == "ready" else xfer.received
+                if position >= have:
+                    if waited >= STREAM_WAIT:
+                        break
+                    await asyncio.sleep(STREAM_POLL)
+                    waited += STREAM_POLL
+                    continue
+                waited = 0.0
+                f.seek(position)
+                block = await asyncio.to_thread(f.read, min(READ_BLOCK, end - position + 1, have - position))
+                if not block:
+                    break
+                position += len(block)
+                yield block
+
+    headers = {"Content-Length": str(max(0, end - start + 1)), "Accept-Ranges": "bytes", "Content-Disposition": "inline"}
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return StreamingResponse(stream(), status_code=status, headers=headers, media_type=media)
+
+
 # ---- 대상(맥미니·기기) ----
 
 @router.get("/{target}/list")
@@ -590,9 +664,12 @@ async def stat(target: str, path: str, user: CurrentUser, request: Request) -> d
 
 
 @router.get("/{target}/preview")
-async def preview(target: str, path: str, user: CurrentUser, request: Request, kind: Literal["text", "thumb"] = "text"):
-    result = await _do(request, user, target, "preview", {"path": path, "kind": kind},
-                       lambda f: f.preview(path, kind), lambda f, d: f.preview(d, path, kind))
+async def preview(target: str, path: str, user: CurrentUser, request: Request,
+                  kind: Literal["text", "thumb", "page", "pages"] = "text", n: Annotated[int, Query(ge=1, le=100_000)] = 1):
+    """text(앞 64KB) · thumb(그림·PDF 첫 장·동영상 한 장면) · page(PDF n쪽 큰 그림) · pages(PDF 쪽 수) — LEADER-1361 6번."""
+    log = {"path": path, "kind": kind, **({"n": n} if kind == "page" else {})}
+    result = await _do(request, user, target, "preview", log,
+                       lambda f: f.preview(path, kind, n), lambda f, d: f.preview(d, path, kind, n=n))
     if isinstance(result, bytes):
         return Response(result, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
     return result

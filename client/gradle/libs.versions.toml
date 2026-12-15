@@ -28,6 +28,8 @@ wrywebview = "1.0.0-beta-02"
 sentry = "8.64.0"
 # 휴대폰 자동 백업: 하루 한 번, 충전 중 + 와이파이(LEADER-1361 8번)
 androidx-work = "2.10.0"
+# 연결된 PC의 파일 미리보기 PDF 첫 장·쪽 그림(Apache-2.0, LEADER-1361 6번) — 쓰는 곳은 apps/desktop JvmFilesHost 하나
+pdfbox = "3.0.5"
 
 android-compileSdk = "37"
 android-targetSdk = "36"
@@ -47,6 +49,7 @@ kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 jbr-api = { module = "org.jetbrains.runtime:jbr-api", version.ref = "jbr-api" }
 wrywebview = { module = "io.github.kdroidfilter:wrywebview", version.ref = "wrywebview" }
+pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }

@@ -67,6 +67,18 @@ class FilesRepository internal constructor(private val api: MoonletApi, private 
         else api.fileText(target, path)
     suspend fun thumb(target: String, path: String): ByteArray =
         if (target == LOCAL_TARGET) onLocal {it.thumb(path, LOCAL_THUMB) } else api.fileThumb(target, path)
+    /** PDF [n]쪽(1부터) 큰 그림 — 서버가 쪽마다 그려 준다(앱에 PDF 엔진 없음, LEADER-1361 6번). 이 기기 파일은 안 됨. */
+    suspend fun page(target: String, path: String, n: Int): ByteArray = api.filePage(target, path, n)
+    suspend fun pages(target: String, path: String): Int = api.filePages(target, path).pages
+
+    /**
+     * 앱 안 재생 주소(동영상) — 받기를 시작하고 그 재생 링크(Range)를 바깥 주소로. 휴대폰에는 파일을 받지 않는다.
+     * 연결된 PC 파일은 PC가 서버로 조각을 올리는 대로 재생된다.
+     */
+    suspend fun playUrl(target: String, path: String): String {
+        val x = api.fileDownload(target, path)
+        return x.stream?.let(api::publicUrl) ?: throw ApiException(0, x.detail ?: "재생할 수 없어요", x.error ?: "no_stream")
+    }
     suspend fun mkdir(target: String, path: String): FileEntry =
         if (target == LOCAL_TARGET) onLocal {it.mkdir(path).toEntry() } else api.fileMkdir(target, path)
     suspend fun rename(target: String, path: String, name: String): FileEntry =

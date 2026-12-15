@@ -200,8 +200,13 @@ def validate_fs(op: str, args: dict[str, Any]) -> dict[str, Any]:
             return {"path": need_path("path")}
         case "fs_preview":
             kind = args.get("kind")
-            if kind not in ("text", "thumb"):
-                raise RcError(400, "bad_args", "kind는 text|thumb입니다")
+            if kind not in ("text", "thumb", "page", "pages"):
+                raise RcError(400, "bad_args", "kind는 text|thumb|page|pages입니다")
+            if kind == "page":  # PDF n쪽 큰 그림(LEADER-1361 6번)
+                n = args.get("n")
+                if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 100_000:
+                    raise RcError(400, "bad_args", "n은 1부터의 쪽 번호입니다")
+                return {"path": need_path("path"), "kind": kind, "n": n, "max_side": 1600}
             side = args.get("max_side", 320)  # 파일 노바 그림 읽기는 1024(LEADER-1360), 파일 화면은 320
             if isinstance(side, bool) or not isinstance(side, int) or not 16 <= side <= 1024:
                 raise RcError(400, "bad_args", "max_side는 16~1024입니다")

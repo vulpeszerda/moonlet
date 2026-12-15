@@ -25,6 +25,8 @@ dependencies {
     // Windows에서 OS 제목 표시줄을 없애고 끌기·스냅·창 버튼은 OS에 맡긴다(JetBrains Runtime에서만 동작, DV-658).
     implementation(libs.jbr.api)
     implementation(libs.sentry.jvm)
+    // 파일 메뉴에서 이 PC의 PDF 첫 장·쪽 그림(LEADER-1361 6번)
+    implementation(libs.pdfbox)
     testImplementation(kotlin("test"))
 }
 
@@ -133,7 +135,8 @@ compose.desktop {
             packageVersion = appVersionName
             // jdk.unsupported: JNA(원격 조종 창 기능)가 쓸 수 있다 — 없어도 앱은 뜨고 그 기능만 "unsupported"가 된다.
             // jdk.crypto.ec: 업데이트 서명(Ed25519) 확인(issue #826). JDK 21은 Ed25519가 이 모듈(SunEC)에 있다 — 빠지면 모든 업데이트가 거절된다.
-            modules("jdk.httpserver", "java.net.http", "jdk.unsupported", "jdk.crypto.ec")
+            // java.logging: PDFBox(commons-logging)가 JUL로 기록한다 — 빠지면 PDF 그림을 그릴 때 클래스를 못 찾는다
+            modules("jdk.httpserver", "java.net.http", "jdk.unsupported", "jdk.crypto.ec", "java.logging")
             macOS {
                 bundleID = "com.stellaforge.moonlet.desktop"
                 iconFile.set(moonletIcons.map { it.outputDir.file("moonlet.icns").get() })
