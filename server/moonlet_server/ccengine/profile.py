@@ -6,7 +6,7 @@
 
 | 칸 | 뜻 |
 |---|---|
-| context | 맥락 층. 공통(`common.md`) → 집주인 공통(`<worker>/common.md`, 모든 프로필, LEADER-949) → 프로필(그리핀 `worker/context.md` · 하네스 소속은 서버가 준 프롬프트) → 사용자(`<worker>/context.md`, user_context일 때) |
+| context | 맥락 층. 공통(`common.md` + 답 꾸미기: skills에 package면 스킬 `moonlet-ui` 안내 한 줄, 아니면 그 스킬의 규격 전문) → 집주인 공통(`<worker>/common.md`, 모든 프로필, LEADER-949) → 프로필(그리핀 `worker/context.md` · 하네스 소속은 서버가 준 프롬프트) → 사용자(`<worker>/context.md`, user_context일 때) |
 | mcp | 붙이는 엔진 MCP 서버 이름. 하네스 소속은 실은 도구가 그 서버 것일 때만 붙인다 |
 | user_mcp | 사용자 MCP(`<worker>/mcp/*.json`·`MOONLET_CC_MCP_CONFIG`·레포 `.mcp.json`)도 붙이나 |
 | skills | 스킬·플러그인 묶음: "package"(엔진 그리핀 스킬) · "user"(`<worker>/skills`·`plugins/*`) |
@@ -43,6 +43,13 @@ from .ui_mcp import TOOLS as UI_TOOLS
 log = logging.getLogger(__name__)
 
 COMMON = Path(__file__).with_name("common.md")  # 공통 맥락 층 — 사용자 설정을 안 읽는 에이전트에도 들어간다
+# 답 꾸미기 상세 규격의 원본 — 그리핀 패키지 스킬 `moonlet-ui`(LEADER-1364). 공통 층에는 언제 쓰나·검사·5개 제한만 두고,
+# 스킬을 받는 프로필(skills에 "package" — 그리핀, 다섯 백엔드 모두)은 스킬을 부르라는 한 줄만, 스킬을 못 받는 프로필(노바·tf 모듈 대화)은
+# 같은 파일을 읽어 공통 층 뒤에 그대로 붙인다(지금까지와 같은 규격을 받는다)
+UI_SKILL = worker.PACKAGE_DIR / "skills" / "moonlet-ui"
+UI_REFERENCES = ("chart.md", "canvas.md", "freeform.md")
+UI_SKILL_NOTE = ("- 블록을 쓰기 전에 `moonlet-ui` 스킬을 먼저 읽고 그 작성법(템플릿·차트·그림·자유형 규격)대로 씁니다. "
+                 f"스킬이 안 보이면 `{UI_SKILL / 'SKILL.md'}`를 Read로 엽니다.")
 # 집주인 공통 층 — 레포 밖 `<worker>/common.md`(운영 ~/srv/moonlet/data/cc/worker/common.md). 집주인 지침(말투 등)을 격리된
 # 노바·tf 모듈 대화까지 모든 프로필에 붙인다(LEADER-949). 내용은 레포에 두지 않는다
 OWNER_COMMON = "common.md"
@@ -236,10 +243,30 @@ def _read(path: Path, what: str) -> str:
         return ""
 
 
+def ui_spec() -> str:
+    """스킬을 못 받는 프로필에 붙일 답 꾸미기 상세 규격 — 스킬 `moonlet-ui`의 본문(앞머리·제목·"더 읽을 것" 절 뺌) + references 전부."""
+    body = _read(UI_SKILL / "SKILL.md", "답 꾸미기 스킬")
+    if body.startswith("---"):
+        body = body.split("\n---", 1)[-1].strip()
+    body = body.split("\n## 더 읽을 것", 1)[0]
+    body = "\n".join(ln for ln in body.splitlines() if not ln.startswith("# ")).strip()
+    return "\n\n".join(x for x in (body, *(_read(UI_SKILL / "references" / r, "답 꾸미기 규격") for r in UI_REFERENCES)) if x)
+
+
+def common(p: AgentProfile) -> str:
+    """공통 층: `common.md` + 답 꾸미기 규격(스킬을 받으면 스킬 안내 한 줄, 못 받으면 규격 전문). 백엔드와 상관없이 프로필로만 가른다."""
+    base = _read(COMMON, "공통 맥락")
+    if not base:
+        return ""
+    if "package" in p.skills:  # "## 답 꾸미기" 목록의 마지막 줄로 잇는다
+        return f"{base}\n{UI_SKILL_NOTE}"
+    return "\n\n".join(x for x in (base, ui_spec()) if x)
+
+
 def context(p: AgentProfile, worker_dir: Path) -> str:
     """맥락 층을 앞에서부터 쌓는다: 공통 → 집주인 공통 → 프로필 → 사용자. 빈 층(파일 없음 포함)은 건너뛴다.
     매번 새로 읽어, 고치면 다음 턴부터 바뀐다."""
-    layers = [_read(COMMON, "공통 맥락"),
+    layers = [common(p),
               _read(worker_dir / OWNER_COMMON, "집주인 공통 맥락"),
               _read(p.prompt, "프로필 맥락") if isinstance(p.prompt, Path) else p.prompt.strip()]
     if p.user_context:
