@@ -75,8 +75,9 @@ def spotlight(q: str, root: Path, seconds: float) -> tuple[list[str], bool] | No
     return [line for line in out.decode("utf-8", errors="replace").splitlines() if line], timed_out
 
 
-def walk_names(q: str, roots: list[Path], max_count: int, deadline: float) -> tuple[list[Path], bool, bool]:
-    """이름에 [q]가 든 것을 폭 우선으로(Spotlight가 없을 때). (찾은 경로, 넘침, 시간 넘김)."""
+def walk_names(q: str, roots: list[Path], max_count: int, deadline: float,
+               skip: Path | None = None) -> tuple[list[Path], bool, bool]:
+    """이름에 [q]가 든 것을 폭 우선으로(Spotlight가 없을 때). (찾은 경로, 넘침, 시간 넘김). [skip] 아래는 보지 않는다."""
     low = q.casefold()
     queue, seen, found = list(roots), {str(r) for r in roots}, []
     while queue:
@@ -88,7 +89,7 @@ def walk_names(q: str, roots: list[Path], max_count: int, deadline: float) -> tu
         except OSError:
             continue
         for it in items:
-            if it.name.startswith("."):
+            if it.name.startswith(".") or (skip is not None and is_within(it.path, skip)):
                 continue
             if low in it.name.casefold():
                 if len(found) >= max_count:
@@ -246,7 +247,8 @@ class LocalFiles:
 
     async def search(self, q: str) -> dict[str, Any]:
         """홈과 바깥 드라이브(/Volumes) 아래에서 이름 + 글 내용(Spotlight)으로 찾는다(UX-434 4번). 50개·10초까지.
-        Spotlight가 없으면 이름만 직접. 줄마다 match = name(이름에 듦) | content(내용으로만 맞음)."""
+        Spotlight가 없으면 이름만 직접. 줄마다 match = name(이름에 듦) | content(내용으로만 맞음).
+        숨김(`~/.ssh` 등)·`~/Library`(Keychains 등)는 search_skip이, `~/srv/moonlet/`(운영 데이터·비밀 값)은 protected로 뺀다(UX-435)."""
         q = check_query(q)
 
         def go():
@@ -265,7 +267,7 @@ class LocalFiles:
                     break
                 got = self.spotlight_fn(q, root, left)
                 if got is None:  # Spotlight 없음 — 남은 곳은 이름만
-                    found, truncated, timed_out = walk_names(q, roots[i:], SEARCH_MAX + 1 - len(paths), deadline)
+                    found, truncated, timed_out = walk_names(q, roots[i:], SEARCH_MAX + 1 - len(paths), deadline, self.protected)
                     paths += found
                     break
                 lines, late = got
@@ -276,7 +278,7 @@ class LocalFiles:
                         rel = p.relative_to(root).parts
                     except ValueError:
                         continue
-                    if rel and not any(search_skip(part) for part in rel):
+                    if rel and not any(search_skip(part) for part in rel) and not is_within(p, self.protected):
                         paths.append(p)
                 if late:
                     break

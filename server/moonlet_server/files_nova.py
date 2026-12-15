@@ -9,15 +9,127 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+from datetime import date, datetime
 from typing import Any
 
 from fastapi import FastAPI
 
-from .files import ERRORS, FilesError, check_name, check_path
+from .files import ERRORS, FilesError, check_name, check_path, check_query
 from .rc import FS_PATHS_MAX
 from .routers.files import SERVER, perform
 
-READ_OPS = ("list_dir", "stat")
+# find(이름을 몰라도 모든 기기에서 찾기, LEADER-1362 1번 1단계, 명세 UX-435): 파일 첫 화면 찾기(routers/files.search)와 같은 길을
+# 기기마다 나란히 부른다 — 기기마다 50개·10초 한도 그대로. 내용은 보내지 않는다(이름·경로·크기·날짜와 내용으로 맞았는지만).
+FIND_KINDS: dict[str, frozenset[str]] = {
+    "document": frozenset({"pdf", "hwp", "hwpx", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md"}),
+    "image": frozenset({"jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tif", "tiff", "raw", "dng", "svg"}),
+    "video": frozenset({"mp4", "mov", "m4v", "avi", "mkv", "wmv", "webm", "3gp", "mts"}),
+    "archive": frozenset({"zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "alz", "egg", "dmg", "iso"}),
+}
+LOCAL_SKIP = "이 기기 파일은 아직 노바가 못 찾아요"
+SERVER_LABEL = "맥미니"
+
+
+def _never_shown(path: str) -> bool:
+    """어느 기기에서 왔든 노바에게 내지 않는 곳: 숨김 폴더(.ssh·.git 등)·node_modules·Keychains·`srv/moonlet`(운영 데이터·비밀 값).
+    기기 쪽 찾기(search_skip·protected)가 이미 빼지만 노바 결과는 한 번 더 거른다."""
+    parts = [p.lower() for p in re.split(r"[\\/]+", path) if p]
+    if any(p.startswith(".") or p in ("node_modules", "keychains") for p in parts):
+        return True
+    return any(a == "srv" and b == "moonlet" for a, b in zip(parts, parts[1:]))
+
+
+def _day(value: Any, name: str) -> date | None:
+    if value in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        raise FilesError("bad_args", f"{name}는 YYYY-MM-DD 날짜다") from None
+
+
+def _find_targets(app: FastAPI, devices: Any) -> tuple[list[tuple[str, str]], list[dict]]:
+    """찾을 기기 [(id, 이름)]와 건너뛴 기기 [{device, reason}]. 집주인 계정 기기만(not_owner는 아예 안 보인다 — 가족 기기)."""
+    want = None
+    if devices not in (None, [], ""):
+        if not isinstance(devices, list) or not all(isinstance(d, str) for d in devices):
+            raise FilesError("bad_args", "devices는 기기 id 목록이다(맥미니 \"server\")")
+        want = set(devices)
+    targets: list[tuple[str, str]] = []
+    skipped: list[dict] = []
+    if want is None or SERVER in want:
+        targets.append((SERVER, SERVER_LABEL))
+    if want is None or LOCAL in want:
+        skipped.append({"device": "이 휴대폰/이 PC", "reason": LOCAL_SKIP})
+    known = {SERVER, LOCAL}
+    for d in app.state.rc.devices():
+        if d["reason"] == "not_owner":
+            continue
+        known.add(d["id"])
+        if want is not None and d["id"] not in want:
+            continue
+        name = d.get("alias") or d.get("host") or f"기기 {d['id'][:8]}"
+        reason = None if d["reason"] == "files_only" else d["reason"]
+        if reason is None and "fs_search" not in (d.get("ops") or ()):
+            reason = "needs_update"
+        if reason is None:
+            targets.append((d["id"], name))
+        else:
+            msg = NEEDS_UPDATE if reason in ("needs_update", "unsupported") else ERRORS.get(reason, (0, "준비되지 않았어요"))[1]
+            skipped.append({"device": name, "reason": msg})
+    for d in sorted((want or set()) - known):
+        skipped.append({"device": d, "reason": "그런 기기가 없어요(집주인 계정 기기만 찾는다)"})
+    return targets, skipped
+
+
+async def _find(app: FastAPI, user_id: int, args: dict[str, Any]) -> dict[str, Any]:
+    q = check_query(args.get("query"))
+    kind = str(args.get("kind") or "any")
+    if kind != "any" and kind not in FIND_KINDS:
+        raise FilesError("bad_args", f"kind는 {'·'.join(FIND_KINDS)}·any다")
+    after, before = _day(args.get("modified_after"), "modified_after"), _day(args.get("modified_before"), "modified_before")
+    targets, skipped = _find_targets(app, args.get("devices"))
+
+    async def one(target: str):
+        try:
+            return await perform(app, user_id, target, "search", {"q": q[:100], "by": "nova"},
+                                 lambda f: f.search(q), lambda f, d: f.search(d, q))
+        except FilesError as e:
+            return e
+
+    found = await asyncio.gather(*(one(t) for t, _ in targets))
+    results, notes = [], []
+    for (target, name), r in zip(targets, found):
+        if isinstance(r, FilesError):
+            skipped.append({"device": name, "reason": _message(r)})
+            continue
+        if r.get("truncated"):
+            notes.append(f"{name}: 50개가 넘어 앞 50개만 봤다 — 낱말을 좁혀 다시 찾아라")
+        if r.get("timed_out"):
+            notes.append(f"{name}: 10초 안에 다 못 찾았다")
+        for e in r.get("entries") or []:
+            path = str(e.get("path") or "")
+            if not path or _never_shown(path):
+                continue
+            ext = str(e.get("name") or "").rpartition(".")[2].lower() if "." in str(e.get("name") or "") else ""
+            if kind != "any" and (e.get("kind") == "dir" or ext not in FIND_KINDS[kind]):
+                continue
+            mtime = e.get("mtime")
+            day = datetime.fromtimestamp(mtime / 1000).date() if isinstance(mtime, (int, float)) else None
+            if (after and (day is None or day < after)) or (before and (day is None or day > before)):
+                continue
+            results.append({"device": name, "target": target, "name": e.get("name"), "path": path, "kind": e.get("kind"),
+                            "size": e.get("size"), "modified": day.isoformat() if day else None,
+                            "content_match": e.get("match") == "content"})
+    out: dict[str, Any] = {"ok": True, "query": q, "count": len(results), "results": results, "skipped": skipped}
+    if notes:
+        out["notes"] = notes
+    return out
+
+
+READ_OPS = ("find", "list_dir", "stat")
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
 OPS = READ_OPS + WRITE_OPS
 LOCAL = "local"
@@ -56,6 +168,11 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any]) -> dict
     """도구 하나. 결과는 늘 {ok, …} — 실패는 {ok: False, error}(노바가 그대로 전한다)."""
     if op not in OPS:
         return {"ok": False, "error": f"op는 {'·'.join(OPS)}다"}
+    if op == "find":  # 기기를 고르지 않는다 — 켜진 모든 기기(또는 devices)
+        try:
+            return await _find(app, user_id, args)
+        except FilesError as e:
+            return {"ok": False, "error": _message(e), "code": e.code}
     target = str(args.get("target") or "")
     if target == LOCAL:
         return {"ok": False, "error": LOCAL_ERROR}

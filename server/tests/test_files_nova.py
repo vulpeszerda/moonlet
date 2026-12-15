@@ -31,7 +31,12 @@ def test_pack_tools_match_engine_and_library_stays_read_only():
     # 계획 → 확인 말 → 도구, 진짜 지우기 없음, 이 휴대폰 파일은 아직 못 바꿈
     for phrase in ("정리 계획 —", "owner_said", "확인 말 없이 부르지 마라", "진짜로 지우는 도구는 없다", "이 휴대폰 파일은 아직 바꿀 수 없어요"):
         assert phrase in files.prompt, phrase
-    assert nova_packs.greeting(files).split("\n")[0] == "보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요."
+    assert nova_packs.greeting(files).split("\n")[0] == \
+        "이름을 몰라도 물어보면 찾아요. 보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요."
+    # 찾기 규칙(UX-435): find로 찾고, 위치 꼴, 꺼진 기기 알림, 내용은 아직 못 읽음
+    for phrase in ("find로 찾는다", "<기기> · <폴더 경로> · <이름> (<날짜>)", "3개까지 번호로", "꺼져 있어 거기는 못 봤어요", "파일을 열어 보세요"):
+        assert phrase in files.prompt, phrase
+    assert "find" not in " ".join(library.own_tools)  # 서재 노바엔 없다
 
 
 def _h(home, tools):
@@ -205,3 +210,104 @@ def test_remote_move_uses_fs_move_and_old_app_needs_update(client):  # noqa: F81
     finally:
         ws.__exit__(None, None, None)
     assert [r["by"] for r in logs(client) if r["op"] == "move"] == ["nova", "nova"]
+
+
+# ---- find: 이름을 몰라도 모든 기기에서 찾기(LEADER-1362 1번 1단계, UX-435) ----
+
+def _at(path, day):
+    import os
+    from datetime import datetime
+    t = datetime.fromisoformat(day).timestamp()
+    os.utime(path, (t, t))
+
+
+def test_find_on_mac_mini_filters_and_never_shows_secrets(client, tmp_path):  # noqa: F811
+    login(client, OWNER)
+    local_files = client.app.state.files_local
+    local_files.volumes = tmp_path / "no-volumes"
+    docs = tmp_path / "문서" / "보험"
+    docs.mkdir(parents=True)
+    policy, old, photo = docs / "2025_자동차보험_증권.pdf", docs / "2019_보험.hwp", docs / "보험카드.jpg"
+    memo = docs / "memo.txt"
+    for p, day in ((policy, "2025-03-04"), (old, "2019-05-01"), (photo, "2025-06-01"), (memo, "2025-04-01")):
+        p.write_text("x")
+        _at(p, day)
+    secret = tmp_path / "srv" / "moonlet" / "server.env"
+    secret.parent.mkdir(parents=True)
+    secret.write_text("x")
+    ssh = tmp_path / ".ssh" / "보험_key"
+    ssh.parent.mkdir()
+    ssh.write_text("x")
+    # Spotlight가 비밀 자리까지 내도(이름·내용) 노바 결과에는 없다
+    local_files.spotlight_fn = lambda q, root, s: ([str(secret), str(ssh), str(tmp_path / "srv" / "moonlet"), str(policy), str(old),
+                                                    str(photo), str(memo)], False)
+    run = lambda **args: _local(client).post("/files/find", json={"target": "files:dir:server:/x", "args": args}, headers=AUTH).json()["data"]
+    got = run(query="보험")
+    assert got["ok"] and got["query"] == "보험"
+    names = [r["name"] for r in got["results"]]
+    assert names == ["2025_자동차보험_증권.pdf", "2019_보험.hwp", "보험카드.jpg", "memo.txt"]  # 이름에 든 것 먼저
+    assert not any("srv" in r["path"] or ".ssh" in r["path"] for r in got["results"])
+    first = got["results"][0]
+    assert first == {"device": "맥미니", "target": "server", "name": "2025_자동차보험_증권.pdf", "path": str(policy), "kind": "file",
+                     "size": 1, "modified": "2025-03-04", "content_match": False}
+    assert got["results"][3]["content_match"] is True  # memo.txt는 내용으로만 맞음
+    # 이 휴대폰/이 PC는 1단계에서 못 찾는다(skipped)
+    assert {"device": "이 휴대폰/이 PC", "reason": files_nova.LOCAL_SKIP} in got["skipped"]
+    # 종류·날짜로 좁히기(작년 서류)
+    got = run(query="보험", kind="document", modified_after="2025-01-01", modified_before="2025-12-31")
+    assert [r["name"] for r in got["results"]] == ["2025_자동차보험_증권.pdf", "memo.txt"]
+    assert [r["name"] for r in run(query="보험", kind="image")["results"]] == ["보험카드.jpg"]
+    # 맥미니만 고르면 이 휴대폰 줄도 없다
+    assert run(query="보험", devices=["server"])["skipped"] == []
+    for bad in ({"query": "보"}, {"query": "보험", "kind": "music"}, {"query": "보험", "modified_after": "작년"}):
+        assert run(**bad)["ok"] is False, bad
+    # files_log: 파일 화면 찾기와 같은 줄(op search), by nova
+    rows = [r for r in logs(client) if r["op"] == "search"]
+    assert rows and all(r["by"] == "nova" and r["target"] == "server" for r in rows)
+
+
+def test_find_reaches_owner_pcs_and_reports_skipped(client, monkeypatch):  # noqa: F811
+    owner = login(client, OWNER)
+    uid = _owner_id(client.app)
+    client.app.state.files_local.spotlight_fn = lambda q, root, s: ([], False)
+    rc = client.app.state.rc
+    real = rc.devices
+    # 가족 계정 기기(not_owner)는 대상에도 skipped에도 없다
+    monkeypatch.setattr(rc, "devices", lambda: [*real(), {"id": "family-1", "host": "가족 PC", "reason": "not_owner", "ops": FS_OPS}])
+    find = lambda **args: client.portal.start_task_soon(files_nova.run, client.app, uid, "find", {"query": "보험", **args})
+    ws, conn = connect(client, owner)
+    try:
+        fs_state(conn)  # fs_search를 모르는 옛 앱 — 기기에 묻지 않고 skipped
+        got = find().result(5)
+        assert {"device": "STELLA-PC", "reason": files_nova.NEEDS_UPDATE} in got["skipped"]
+        fs_state(conn, ops=["shot", "info", *FS_OPS, "fs_search"])
+        pending = find()
+        frame = answer(conn, {"entries": [{"name": "KB손해보험_가입안내.pdf", "path": "C:\\Users\\s\\Downloads\\KB손해보험_가입안내.pdf",
+                                           "kind": "file", "size": 9, "mtime": 1740614400000},
+                                          {"name": "id_보험", "path": "C:\\Users\\s\\.ssh\\id_보험", "kind": "file", "size": 1}],
+                              "truncated": True, "timed_out": False})
+        assert (frame["op"], frame["args"]["q"]) == ("fs_search", "보험")
+        got = pending.result(5)
+        assert [(r["device"], r["target"], r["name"]) for r in got["results"]] == [("STELLA-PC", DEVICE, "KB손해보험_가입안내.pdf")]
+        assert got["notes"] == ["STELLA-PC: 50개가 넘어 앞 50개만 봤다 — 낱말을 좁혀 다시 찾아라"]
+        assert not any(s["device"] in ("가족 PC", "family-1") for s in got["skipped"])
+    finally:
+        ws.__exit__(None, None, None)
+    # 꺼진 PC는 skipped에 이유와 함께(노바가 "꺼져 있어 못 봤어요"라고 전한다)
+    got = find().result(5)
+    assert {"device": "STELLA-PC", "reason": "기기가 꺼져 있어요"} in got["skipped"]
+    # 가족 기기를 콕 집어도 닿지 않는다
+    got = find(devices=["family-1"]).result(5)
+    assert got["results"] == [] and got["skipped"][0]["device"] == "family-1"
+
+
+def test_engine_hook_allows_five_finds_per_answer(cfg, monkeypatch):  # noqa: F811
+    e = _bare_engine(cfg)
+    e._live_turn = lambda s, t: SimpleNamespace(session_id=s, id=t)
+    calls = []
+    monkeypatch.setattr(filesdesk.link, "request", lambda url, tf, method, path, body=None: calls.append(path) or {"ok": True, "data": {"ok": True}})
+    sid = e.store.add_session(0, "노바", "claude-sonnet-5", None, "claude", scope="nova", target="files")["id"]
+    got = [asyncio.run(filesdesk.call(e, sid, 7, "find", {"query": f"낱말{i}"}))["ok"] for i in range(6)]
+    assert got == [True] * 5 + [False] and calls == ["/files/find"] * 5
+    assert asyncio.run(filesdesk.call(e, sid, 8, "find", {"query": "다음 답"}))["ok"]  # 다음 답은 다시 5번
+    assert asyncio.run(filesdesk.call(e, sid, 7, "list_dir", {"target": "server"}))["ok"]  # 다른 읽기 도구는 세지 않는다
