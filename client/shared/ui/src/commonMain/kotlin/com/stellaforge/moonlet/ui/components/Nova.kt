@@ -73,6 +73,9 @@ const val NOVA_CONTEXT_PARAM = "ctx"
  */
 const val NOVA_AUTO_PARAM = "auto"
 
+/** 새 대화 입력창에 미리 채울 첫 질문(서버 nova.new가 composer.value로 돌려준다 — 보내기는 사람이 누른다, LEADER-1360). */
+const val NOVA_PROMPT_PARAM = "p"
+
 /** 노바 새 대화의 params. [context]가 있으면 '보던 화면' 글을 함께. */
 fun novaParams(menu: String, context: String? = null): Map<String, String> =
     mapOf("scope" to "nova", "target" to menu) + (context?.takeIf { it.isNotBlank() }?.let { mapOf(NOVA_CONTEXT_PARAM to it) } ?: emptyMap())

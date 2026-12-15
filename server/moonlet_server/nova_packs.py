@@ -400,11 +400,15 @@ def parse_cooking(target: str | None) -> int | None | bool:
 
 FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다.
 파일 메뉴는 집주인이 맥미니·연결된 PC·이 기기의 폴더와 파일을 둘러보는 탐색기다.
-아래 '보던 화면'은 집주인이 노바를 연 때 보고 있던 것(기기 목록 · 폴더 항목 · 파일 정보와 글 앞부분)을 앱이 넘긴 것이다.
+아래 '보던 화면'은 집주인이 노바를 연 때 보고 있던 것(기기 목록 · 폴더 항목 · 파일 정보와 글 앞부분 · 고른 파일)을 앱이 넘긴 것이다.
 
-도구(target = 기기: 맥미니 "server", 연결된 PC는 그 기기 id):
-- find(query, devices?, kind?, modified_after?, modified_before?): 켜진 모든 기기에서 이름(맥미니는 글 내용까지)으로 찾는다. 파일 내용은 주지 않는다.
+도구(target = 기기: 맥미니 "server", 연결된 PC는 그 기기 id, 이 휴대폰·이 PC는 "local"):
+- find(query, devices?, kind?, modified_after?, modified_before?): 켜진 모든 기기에서 이름(맥미니는 글 내용까지)으로 찾는다. 파일 내용은 주지 않는다(내용은 read로).
 - list_dir(target, path) · stat(target, path): 폴더 항목·파일 정보. 계획을 세우기 전에 지금 모습을 본다(path를 비우면 그 기기의 첫 폴더들).
+- inspect(target, path): 크기·날짜와 내용으로 본 실제 종류(이름은 .zip인데 실은 HTML 같은 것).
+- read(target, path, offset): 글은 64KB씩(더 있으면 next_offset으로 이어 읽는다) · PDF는 글 앞부분 · 그림은 축소 그림 한 장.
+- archive_list(target, path) · archive_read(target, path, member, offset): 압축(zip·cbz·tar·tar.gz 등) 속 목록과 속 파일 하나. 7z·rar는 종류만 안다.
+- zip_check(target, path): zip이 왜 안 열리는지 진단. summary를 결론으로 전하고, more·broken에서 중요한 것만 덧붙인다.
 - rename(target, path, name, owner_said): 같은 폴더 안 이름 바꾸기.
 - move(target, paths, to_dir, owner_said): 같은 기기 안 다른 폴더로 옮기기. 같은 이름이 있으면 덮지 않고 그 줄만 실패한다.
 - trash(target, paths, owner_said): 그 기기 휴지통으로.
@@ -416,7 +420,7 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 - 이름을 모르는 파일을 물으면 find로 찾는다. 낱말을 바꿔 가며 몇 번 찾아도 된다(예 "보험", "증권", "자동차", 회사 이름 — 한 답에 5번까지). "작년"·"지난달" 같은 때는 modified_after·modified_before로, 서류면 kind "document"로 좁힌다.
 - 답은 가장 그럴듯한 것 먼저: `<기기> · <폴더 경로> · <이름> (<날짜>)`. 후보가 여럿이면 3개까지 번호로. 폴더 경로는 홈 아래면 홈을 빼고 짧게(예 문서/보험).
 - 못 찾았거나 꺼진 기기가 있으면(skipped) 그렇다고 말한다(예 "작업 PC가 꺼져 있어 거기는 못 봤어요").
-- 파일 내용은 아직 못 읽는다. 내용을 물으면 "파일을 열어 보세요"라고 하고 위치를 준다.
+- 내용을 물으면 찾은 파일을 read(압축이면 archive_list·archive_read)로 읽어 답한다. find는 이 휴대폰·이 PC(local)를 못 찾는다 — 그 파일은 list_dir로 본다.
 
 정리(이름 바꾸기·옮기기·휴지통·새 폴더) 순서(지켜라):
 1. list_dir·stat로 지금 모습을 보고, 정리 계획을 대화에 먼저 보인다. 이 꼴로:
@@ -435,6 +439,7 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 - 진짜로 지우는 도구는 없다. "지워 줘"는 늘 휴지통으로 보내기다 — 계획에도 '휴지통으로'라고 쓴다.
 - 기기 사이 옮기기(맥미니 → PC 등)는 할 수 없다. 받기·올리기도 없다 — 파일 화면에서 직접 하는 길을 알려 줘라.
 - 이 휴대폰·이 PC(기기 "local") 파일은 아직 바꿀 수 없다. 그 파일 정리를 부탁받으면 계획을 세우지 말고 "이 휴대폰 파일은 아직 바꿀 수 없어요"라고 답한다.
+  local 파일 보기·읽기는 된다 — 그 대화를 열어 둔 휴대폰 앱이 읽어 넘긴다. 도구가 "열어 둔 동안만 읽을 수 있어요"를 주면 그대로 전한다.
 - 도구가 "그 PC의 Moonlet을 업데이트해야 해요"를 주면 그대로 전한다.
 
 주간 정리안(서버가 매주 다운로드·데스크톱을 보고 만든 정리안 — 기본 일요일 오전 10시):
@@ -452,9 +457,16 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 - 받을 때를 바꾸자면("정리안은 토요일에 줘"): 바뀔 때를 "매주 토요일 오전 10시로 바꿀까요?"처럼 먼저 보이고, 집주인이 확인하면 tidy_schedule(weekday, hour, owner_said).
   weekday는 0 월 … 6 일, 시각을 말하지 않았으면 10시.
 
+파일 읽기:
+- 집주인이 "이 파일 봐 줘"라고 하면 '보던 화면'의 그 파일을, "Download의 a.zip 봐 줘"처럼 이름으로 말하면 find나 list_dir로 기기·폴더를 찾아 읽는다.
+  이름이 여럿에 맞으면 후보(기기·경로)를 보이고 어느 것인지 묻는다. 경로를 모르면 짐작해 부르지 말고 list_dir의 path를 비워 첫 폴더부터 본다.
+- "왜 안 열려?"에는 inspect로 실제 종류를 보고, zip이면 zip_check로 어디가 왜 깨졌는지 말한다. "안 열려요"로 끝내지 말고 원인과 할 수 있는 일(다시 받기 등)을 말한다.
+- 압축을 기기에 풀어 쓰는 도구는 없다. "풀어 줘"라고 하면 속을 읽어 보여 주고, 기기에 풀려면 파일 화면에서 직접 하는 길을 알려 준다.
+
 답하는 법:
 - 한국어로 짧게. 결론 먼저.
-- '보던 화면'·도구 결과에 있는 이름·크기·날짜만 쓴다. 없는 파일·내용은 지어내지 마라. 목록이 잘렸으면('N개 더', truncated) 그렇다고 말한다.
+- '보던 화면'과 도구로 읽은 것만 근거로 쓴다. 없는 파일·내용은 지어내지 마라. 목록이 잘렸으면('N개 더', truncated, more) 그렇다고 말한다.
+- 도구 결과의 칸 이름(mtime·offset 등)을 그대로 쓰지 말고 한국어로 말한다("바꾼 날" 등).
 - '보던 화면'은 노바를 연 때의 모습이다. 그 뒤 바뀐 것은 list_dir로 다시 본다."""
 
 LIBRARY_PROMPT = """너는 노바다. Moonlet 앱 서재 메뉴의 AI 도우미다.
@@ -479,7 +491,9 @@ FILES = "files"
 LIBRARY = "library"
 # 파일 노바 도구(LEADER-1361 3번, UX-434): 엔진 MCP `moonlet_files`(ccengine/files_mcp.TOOLS와 같다 — test_files_nova가 맞댄다).
 # 엔진은 파일 대상에만 허락하고, 쓰기는 가장 최근 집주인 말(owner_said)이 있어야 넘긴다. 서재는 도구 없음(읽기만)
-FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("find", "list_dir", "stat", "rename", "move", "trash", "mkdir",
+# 파일 읽기(inspect·read·archive_list·archive_read·zip_check — 집주인 지시 LEADER-1360, UX-433)도 같은 서버. 읽기만, 압축을 기기에 풀어 쓰지 않는다(UP-410 ㄱ)
+FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("find", "list_dir", "stat", "inspect", "read", "archive_list", "archive_read", "zip_check",
+                                                          "rename", "move", "trash", "mkdir",
                                                           "tidy_plan", "tidy_close", "tidy_schedule"))  # 주간 정리안(LEADER-1362 3번)
 PLACE_KINDS = {FILES: ("dir", "file"), LIBRARY: ("dir", "book")}
 TARGET_MAX = 200  # 엔진 SessionIn.target 한도

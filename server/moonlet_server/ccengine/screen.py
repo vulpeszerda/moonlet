@@ -46,12 +46,12 @@ def _token(path: Path) -> str:
         raise EngineError("no_token", "Moonlet 서버 로컬 창구 토큰을 못 읽어요 — 서버에서 로컬 창구가 꺼져 있을 수 있어요", 503) from None
 
 
-def request(url: str, token_file: Path, method: str, path: str, body: dict | None = None) -> object:
+def request(url: str, token_file: Path, method: str, path: str, body: dict | None = None, timeout: float = TIMEOUT) -> object:
     """서버 로컬 창구 호출(동기 — worker 스레드에서). 서버가 준 실패는 EngineError(코드·한국어 한 줄)."""
     req = urllib.request.Request(url.rstrip("/") + path, method=method, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Authorization": f"Bearer {_token(token_file)}", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:

@@ -149,7 +149,14 @@ class RemoteFilesTest {
         agent.onFrame(rc("6", "fs_move", """{"path":"/Users/s/a.bin","to_dir":"/Users/s/문서"}"""))  // 파일 노바 옮기기(LEADER-1361)
         agent.onFrame(rc("7", "fs_move", """{"path":"/Users/s/none","to_dir":"/Users/s/문서"}"""))
         agent.onFrame(rc("5", "fs_stat", """{"path":"/nope"}"""))
+        // 파일 노바 읽기(LEADER-1360): 바이트 범위만 base64로 — 해석은 서버가 한다
+        agent.onFrame(rc("8", "fs_read", """{"path":"/Users/s/a.bin","offset":20,"length":100}"""))
+        agent.onFrame(rc("9", "fs_read", """{"path":"/Users/s/a.bin","offset":0,"length":0}"""))
         runCurrent()
+        assertEquals(listOf<Byte>(20, 21, 22, 23, 24),
+            java.util.Base64.getDecoder().decode(result("8").data()["data_b64"]!!.jsonPrimitive.content).toList())
+        assertEquals("bad_args", result("9").code())
+        assertTrue("fs_read" in RemoteControlAgent.FS_OPS)
         assertEquals("a.bin", result("6").data()["name"]!!.jsonPrimitive.content)
         assertEquals(listOf("/Users/s/a.bin" to "/Users/s/문서"), files.moved)
         assertEquals("not_found", result("7").code())
@@ -161,7 +168,7 @@ class RemoteFilesTest {
         assertEquals(listOf("/Users/s/a.bin"), trash["done"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("no_trash", trash["failed"]!!.jsonArray[0].jsonObject["code"]!!.jsonPrimitive.content)
         assertEquals("not_found", result("5").code())
-        assertEquals("fs_stat", agent.status.value.lastOp)
+        assertEquals("fs_read", agent.status.value.lastOp)
     }
 
     @Test

@@ -76,6 +76,10 @@ def test_list_new_and_start_open_nova_with_griffin_read_pack(env):
     assert (chip["type"], chip["model"], chip["effort"], chip["op"]) == ("model", "claude-sonnet-5", "", "draft")
     assert [c["id"] for c in chip["choices"]] == ["claude-sonnet-5", "opus", "sonnet", "haiku"] and "max" in chip["efforts"]
     assert {"attach", "plus"}.isdisjoint(d["composer"])  # 첨부·[+]는 그대로 없다
+    assert "value" not in d["composer"]
+    # 첫 질문 미리 채우기 p(뷰어 열기 실패 [노바에게 묻기], LEADER-1360 UX-433 ①'): 입력창에만 — 보내기는 사람이
+    pre = client.get("/api/cc/new", params={**P, "p": "이 파일이 왜 안 열리는지 봐 줘"}, headers=owner).json()
+    assert pre["composer"]["value"] == "이 파일이 왜 안 열리는지 봐 줘" and pre["start"] == P
     # 앱 바 [⋮]: 보내기 전에도 '이전 대화' 한 줄(새 대화 줄은 뺀다 — LEADER-952 · UX-253)
     assert d["menu"] == [{"icon": "history", "title": "이전 대화", "note": "이 메뉴에서 노바와 나눈 대화를 봐요",
                           "do": {"route": "admin.cc", "params": P}}]

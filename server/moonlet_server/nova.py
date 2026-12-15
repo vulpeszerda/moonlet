@@ -27,6 +27,7 @@ from .ui.screens import cc as ui
 
 SCOPE = nova_packs.NOVA
 TOPIC = scope_topic(SCOPE)
+PREFILL_MAX = 500  # 새 대화 입력창에 미리 채우는 글(p) 한도
 
 
 def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
@@ -389,7 +390,9 @@ def new(ctx: UiContext, target: str | None) -> dict:
         "agent": d["b"],
         "draft": True,
         "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": nova_packs.greeting(p)},
-        "composer": {"placeholder": "메시지를 적어요", "tools": [t for t in (_model_tool(d, rows),) if t] or None},
+        # p: 입력창에 미리 채울 첫 질문(보내기는 집주인이 누른다) — 만화 뷰어 열기 실패의 [노바에게 묻기](LEADER-1360, UX-433 ①')
+        "composer": {"placeholder": "메시지를 적어요", "tools": [t for t in (_model_tool(d, rows),) if t] or None,
+                     **({"value": str(ctx.params["p"])[:PREFILL_MAX]} if ctx.params.get("p") else {})},
         "start": params(p),
         # 앱 바 [⋮] — 보내기 전에도 지난 대화로(LEADER-952 · UX-253). 이미 새 대화 화면이라 '새 대화' 줄은 뺀다.
         "menu": [m for m in nova_packs.menu({"target": p.menu}) if m["icon"] == "history"],

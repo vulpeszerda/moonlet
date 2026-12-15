@@ -3,20 +3,30 @@
 엔진 훅 `/v1/hook/files`(ccengine/filesdesk.py)이 세션 대상과 쓰기의 확인 말(owner_said)을 본 뒤 넘긴다. 여기는 파일 화면과 같은 길
 (routers/files.perform — 맥미니 files_local · 연결된 PC files_remote, files_log 한 줄)로 집주인 몫으로 부른다. 쓰기 기록에는 `by: "nova"`.
 - 진짜로 지우는 도구는 없다 — 지우기는 늘 휴지통(trash).
-- 이 휴대폰·이 PC(`local`) 파일은 서버가 만질 수 없다(앱 안 파일) — 거절하고 그대로 알리게 한다.
+- 이 휴대폰·이 PC(`local`) 파일은 서버가 만질 수 없다(앱 안 파일) — 바꾸기는 거절하고 그대로 알리게 한다.
+  읽기(폴더 보기·파일 읽기)는 그 대화를 열어 둔 앱이 읽어 넘긴다(files_bridge.py, LEADER-1360).
 - 기기 사이 옮기기는 없다(같은 기기 안만).
+
+파일 읽기 도구(집주인 지시 LEADER-1360, 설계 UX-433 — inspect·read·archive_list·archive_read·zip_check): 기기마다 바이트 범위 읽기만
+(맥미니 직접 · 연결된 PC rc `fs_read` · local 앱)하고, 해석은 files_read.py 한 곳에서 한다. 압축을 기기에 풀어 쓰지 않는다(UP-410 ㄱ).
+맥미니의 보호 폴더(도는 서버 ~/srv/moonlet — 설정·비밀)는 읽지 않는다(읽은 내용이 노바 백엔드로 가므로).
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import time
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 
-from .files import ERRORS, FilesError, check_name, check_path, check_query
+from . import files_read
+from .files import ERRORS, FilesError, check_name, check_path, check_query, is_within
+from .files_local import entry as local_entry
 from .rc import FS_PATHS_MAX
 from .routers.files import SERVER, perform
 
@@ -129,12 +139,14 @@ async def _find(app: FastAPI, user_id: int, args: dict[str, Any]) -> dict[str, A
     return out
 
 
-READ_OPS = ("find", "list_dir", "stat")
+FILE_OPS = ("inspect", "read", "archive_list", "archive_read", "zip_check")
+READ_OPS = ("find", "list_dir", "stat") + FILE_OPS
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
 # 주간 정리안(LEADER-1362 3번, files_tidy.py): 정리안 보기·끝내기·때 바꾸기(tidy_schedule은 엔진이 owner_said를 본다)
 TIDY_OPS = ("tidy_plan", "tidy_close", "tidy_schedule")
 OPS = READ_OPS + WRITE_OPS + TIDY_OPS
 LOCAL = "local"
+SERVER_BUDGET = 512 * 1024 * 1024  # 맥미니는 디스크라 한 호출에 많이 읽어도 싸다(zip 진단 CRC). 기기는 files_read.Source 기본(64MB)
 TOPIC = "files"  # 쓰기 뒤 집주인 앱에 보내는 ui 알림 주제(앱 FilesNova.TOPIC — 열린 폴더 화면이 다시 읽는다)
 LIST_SHOW = 300  # 노바에게 보이는 폴더 항목 수(긴 목록이 대화 맥락을 다 먹지 않게) — 넘으면 truncated
 LOCAL_ERROR = "이 휴대폰·이 PC 파일은 아직 바꿀 수 없어요 — 계획을 세우지 말고 그대로 알려라"
@@ -166,8 +178,108 @@ def _entry(e: dict) -> dict:
     return out
 
 
-async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any]) -> dict[str, Any]:
-    """도구 하나. 결과는 늘 {ok, …} — 실패는 {ok: False, error}(노바가 그대로 전한다)."""
+def _file_entry(e: dict, path: str) -> dict:
+    kind = e.get("kind")
+    if kind == "dir" or (kind == "link" and (e.get("link") or {}).get("kind") == "dir") or e.get("link_kind") == "dir":
+        raise FilesError("is_dir", "폴더예요 — 폴더는 list_dir로 본다")
+    if e.get("readable") is False:
+        raise FilesError("permission", "이 파일을 읽을 권한이 없어요")
+    return {"name": str(e.get("name") or path), "size": int(e.get("size") or 0), "mtime": e.get("mtime")}
+
+
+async def _server_source(f, path: str) -> files_read.Source:
+    p = Path(check_path(path))
+    if not p.is_absolute():
+        raise FilesError("bad_args", "절대 경로여야 해요")
+    real = Path(os.path.realpath(p))
+    if real == f.protected or is_within(real, f.protected):
+        raise FilesError("protected", "Moonlet 서버가 쓰는 폴더(설정·비밀)라 노바가 읽지 않아요")
+    try:
+        e = _file_entry(await asyncio.to_thread(local_entry, p), path)
+    except OSError:
+        raise FilesError("not_found") from None
+
+    def pread(offset: int, n: int) -> bytes:
+        with open(p, "rb") as fh:
+            fh.seek(offset)
+            return fh.read(n)
+
+    async def read(offset: int, n: int) -> bytes:
+        try:
+            return await asyncio.to_thread(pread, offset, n)
+        except OSError:
+            raise FilesError("failed", "파일을 읽다 실패했어요") from None
+
+    async def thumb(side: int) -> bytes:
+        return await asyncio.to_thread(f.thumb_fn, p, side)
+
+    return files_read.Source(e["name"], str(p), e["size"], e["mtime"], read, thumb, budget=SERVER_BUDGET)
+
+
+async def _remote_source(f, device_id: str, path: str) -> files_read.Source:
+    e = _file_entry(await f.stat(device_id, path), path)
+    return files_read.Source(e["name"], path, e["size"], e["mtime"],
+                             lambda o, n: f.read(device_id, path, o, n),
+                             lambda side: f.preview(device_id, path, "thumb", side))
+
+
+async def _local_source(bridge, session: int | None, path: str) -> files_read.Source:
+    e = _file_entry(await bridge.call(session, "stat", {"path": path}), path)
+    return files_read.Source(e["name"], path, e["size"], e["mtime"],
+                             lambda o, n: bridge.read(session, path, o, n),
+                             lambda side: bridge.thumb(session, path, side))
+
+
+async def _read_file(app: FastAPI, user_id: int, target: str, op: str, args: dict, session: int | None) -> dict[str, Any]:
+    """읽기 도구(FILE_OPS) — 기기에 맞는 Source를 만들어 files_read에 넘긴다. 결과와 상관없이 files_log 한 줄(by nova)."""
+    path = check_path(args.get("path"))
+    log = {"path": path, "by": "nova"} | ({"member": str(args.get("member"))[:300]} if args.get("member") else {})
+    if target == LOCAL:
+        return await _local_logged(app, user_id, op, log, lambda: _local_file(app, session, path, op, args))
+    return await perform(app, user_id, target, op, log,
+                         lambda f: _then(_server_source(f, path), op, args),
+                         lambda f, d: _then(_remote_source(f, d, path), op, args))
+
+
+async def _then(source, op: str, args: dict) -> dict[str, Any]:
+    return await files_read.run(await source, op, args)
+
+
+async def _local_file(app: FastAPI, session: int | None, path: str, op: str, args: dict) -> dict[str, Any]:
+    return await files_read.run(await _local_source(app.state.files_bridge, session, path), op, args)
+
+
+async def _local_logged(app: FastAPI, user_id: int, op: str, log: dict, call) -> dict[str, Any]:
+    """local 읽기도 파일 화면 기록(files_log)에 한 줄 — host는 '이 기기'."""
+    started, error = time.monotonic(), None
+    try:
+        return await call()
+    except FilesError as e:
+        error = e.code
+        raise
+    finally:
+        app.state.files.record({"op": op, "target": LOCAL, "host": "이 기기", **log, "ok": error is None, "error": error,
+                                "ms": int((time.monotonic() - started) * 1000)}, user_id=user_id)
+
+
+async def _local_dir(app: FastAPI, user_id: int, op: str, args: dict, session: int | None) -> dict[str, Any]:
+    bridge = app.state.files_bridge
+    path = str(args.get("path") or "")
+    log = {"path": path, "by": "nova"}
+    if op == "stat":
+        r = await _local_logged(app, user_id, "stat", log, lambda: bridge.call(session, "stat", {"path": check_path(path)}))
+        return {"ok": True, **_entry(r)}
+    if not path:
+        r = await _local_logged(app, user_id, "roots", log, lambda: bridge.call(session, "roots", {}))
+        return {"ok": True, **r}
+    r = await _local_logged(app, user_id, "list", log, lambda: bridge.call(session, "list", {"path": check_path(path)}))
+    entries = r.get("entries") or []
+    return {"ok": True, "path": r.get("path"), "parent": r.get("parent"), "total": r.get("total"),
+            "truncated": bool(r.get("truncated")) or len(entries) > LIST_SHOW, "entries": [_entry(e) for e in entries[:LIST_SHOW]]}
+
+
+async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session: int | None = None) -> dict[str, Any]:
+    """도구 하나. 결과는 늘 {ok, …} — 실패는 {ok: False, error}(노바가 그대로 전한다). session은 엔진 대화 번호(local 읽기가 그 대화를 연 기기를 찾는다)."""
     if op not in OPS:
         return {"ok": False, "error": f"op는 {'·'.join(OPS)}다"}
     if op == "find":  # 기기를 고르지 않는다 — 켜진 모든 기기(또는 devices)
@@ -179,12 +291,16 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any]) -> dict
         from . import files_tidy
         return await asyncio.to_thread(files_tidy.tool, app.state.db, user_id, op, args)
     target = str(args.get("target") or "")
-    if target == LOCAL:
+    if target == LOCAL and op in WRITE_OPS:
         return {"ok": False, "error": LOCAL_ERROR}
     if not target:
-        return {"ok": False, "error": "target(기기 — 맥미니는 server, 연결된 PC는 그 기기 id)을 줘라"}
+        return {"ok": False, "error": "target(기기 — 맥미니는 server, 연결된 PC는 그 기기 id, 이 휴대폰·이 PC는 local)을 줘라"}
     by = {"by": "nova"}
     try:
+        if op in FILE_OPS:
+            return await _read_file(app, user_id, target, op, args, session)
+        if target == LOCAL:
+            return await _local_dir(app, user_id, op, args, session)
         match op:
             case "list_dir":
                 path = str(args.get("path") or "")

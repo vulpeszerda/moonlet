@@ -50,6 +50,15 @@ internal fun dirNova(targetName: String, path: String, entries: List<FileEntry>,
     if (entries.size > NOVA_ENTRIES) appendLine("…${entries.size - NOVA_ENTRIES}개 더")
 }.trimEnd()
 
+/** 여러 개 고른 상태의 [⋮] "노바에게 묻기"(LEADER-1360, UX-433 ③): '보던 화면' 맨 앞에 고른 파일 경로(앞에서 [NOVA_ENTRIES]개 + "N개 더"). */
+internal fun chosenNova(paths: List<String>, dir: String): String = buildString {
+    append("고른 파일: ")
+    append(paths.take(NOVA_ENTRIES).joinToString(", "))
+    if (paths.size > NOVA_ENTRIES) append(" …${paths.size - NOVA_ENTRIES}개 더")
+    appendLine()
+    append(dir)
+}
+
 /** 파일 보기: 기기 · 경로 · 이름 · 크기 · 바뀐 날 · 글 파일이면 앞부분([NOVA_TEXT]자까지). */
 internal fun fileNova(targetName: String, path: String, entry: FileEntry?, text: String?): String = buildString {
     appendLine("화면: 파일 보기")

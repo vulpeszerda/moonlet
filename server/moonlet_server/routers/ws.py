@@ -10,6 +10,7 @@
                      {"type":"ui","topics":[...]}   (서버 정의 화면 갱신 알림, ack 없음)
   원격 조종(데스크톱): rc_state·rc_result(기기 → 서버), rc·rc_off(서버 → 기기) — 형식은 rc.py.
   그리핀 화면 보기: screen_hello·screen_state·screen_snap·screen_result(기기 → 서버), screen_req(서버 → 기기) — 형식은 screen.py.
+  파일 노바가 이 휴대폰 파일 읽기: files_open·files_result(기기 → 서버), files_req(서버 → 기기) — 형식은 files_bridge.py.
 토큰을 URL에 싣지 않으려고 인증은 첫 프레임으로 한다(브라우저 WebSocket은 헤더를 못 붙인다).
 
 연결 수명(issue #588): 연결은 첫 프레임의 사용자·기기·토큰에 묶인다.
@@ -142,12 +143,15 @@ async def realtime(websocket: WebSocket) -> None:
                     app.state.rc.on_result(connection, frame, len(raw))
                 case "screen_hello" | "screen_state" | "screen_snap" | "screen_result":
                     app.state.screen.on_frame(connection, frame, len(raw))
+                case "files_open" | "files_result":
+                    app.state.files_bridge.on_frame(connection, frame, len(raw))
     except (WebSocketDisconnect, ValueError, RuntimeError, ConnectionError):
         pass
     finally:
         hub.unregister(connection)
         app.state.rc.on_disconnect(connection)
         app.state.screen.on_disconnect(connection)
+        app.state.files_bridge.on_disconnect(connection)
         log.info("웹소켓 종료(%s) user=%s device=%s", why[1], user_id, device_id)
         await _close(websocket, *why)
 

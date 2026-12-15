@@ -75,12 +75,13 @@ internal fun ReaderDialog(
     log: ReadingLog = READING_LOG,
     keepRecord: Boolean = true,
     onNova: ((String) -> Unit)? = null,
+    onAskFiles: ((ReadRequest, String) -> Unit)? = null,
 ) {
     com.stellaforge.moonlet.ui.common.CoversWeb()
     // 데스크톱 만화는 Esc를 뷰어가 단계로 받는다(메뉴 → 전체화면 → 닫기, UX-410 A4 · UX-416 F). 휴대폰 뒤로·텍스트 뷰어는 그대로
     val comicKeys = LocalDesktopViewer.current != null && req.kind == KIND_COMIC
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !comicKeys)) {
-        ReaderSession(req, shelf, onInfo, onOpen, onClose, log, keepRecord, onNova)
+        ReaderSession(req, shelf, onInfo, onOpen, onClose, log, keepRecord, onNova, onAskFiles)
     }
 }
 
@@ -90,6 +91,8 @@ internal fun readerNovaHead(req: ReadRequest): String =
 
 /**
  * 불러오기 → 뷰어. [keepRecord]가 false면(웹 끌어다 놓기 — 브라우저는 다시 열 경로가 없다) 이어 읽기 목록에 남기지 않는다.
+ * [onAskFiles]가 있으면(파일 메뉴에서 연 뷰어만) 열기 실패 화면의 [다시] 아래에 [노바에게 묻기] — 파일 노바가 (책, 오류 글)을 받는다(LEADER-1360, UX-433 ①').
+ * 위 막대 [노바]([onNova])는 지금처럼 서재 노바다 — 실패 화면만 "파일이 안 열린 일"이라 파일 노바로 간다.
  */
 @Composable
 internal fun ReaderSession(
@@ -101,6 +104,7 @@ internal fun ReaderSession(
     log: ReadingLog = READING_LOG,
     keepRecord: Boolean = true,
     onNova: ((String) -> Unit)? = null,
+    onAskFiles: ((ReadRequest, String) -> Unit)? = null,
 ) {
     // 위 막대 [노바](UX-397): 뷰어가 읽는 위치를 붙여 부른다 — 머리(책·기기·경로)는 여기서
     val nova = onNova?.let { f -> { seen: String -> f(readerNovaHead(req) + "\n" + seen) } }
@@ -160,12 +164,13 @@ internal fun ReaderSession(
             onNext = { o.next?.let(onOpen) }, onPrev = o.prev?.let { p -> { onOpen(p) } }, onRecord = ::keep, onClose = onClose, onNova = nova,
             onInfo = { i -> onInfo(if (req.folder) req.copy(path = com.stellaforge.moonlet.ui.files.child(req.path, o.pages.names[i], req.sep), folder = false) else req) },
             onCover = { bmp -> if (keepRecord && log.cover(req.key) == null) encodePng(bmp, 144)?.let { log.putCover(req.key, it.png) } })
-        null -> Loading(displayName(req.name), wait, error, onRetry = { tries++ }, onClose = onClose)
+        null -> Loading(displayName(req.name), wait, error, onRetry = { tries++ }, onClose = onClose,
+            onAsk = onAskFiles?.let { ask -> { error?.let { ask(req, it) } } })
     }
 }
 
 @Composable
-private fun Loading(name: String, wait: Float?, error: String?, onRetry: () -> Unit, onClose: () -> Unit) {
+internal fun Loading(name: String, wait: Float?, error: String?, onRetry: () -> Unit, onClose: () -> Unit, onAsk: (() -> Unit)? = null) {
     val c = MoonletTheme.colors
     // 데스크톱: 만화 Dialog가 Esc로 닫히지 않게 해 두었으니(뷰어가 단계로 받는다) 불러오는 동안은 여기서 Esc = 닫기
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -183,6 +188,8 @@ private fun Loading(name: String, wait: Float?, error: String?, onRetry: () -> U
                 error != null -> {
                     Text(error, style = MaterialTheme.typography.bodyMedium, color = c.danger, modifier = Modifier.testTag("reader-error"))
                     MoonletButton("다시", onRetry, variant = ButtonVariant.TONAL)
+                    // 파일 메뉴에서 연 뷰어만 — 파일 노바가 그 파일을 읽어 왜 안 열리는지 본다(UX-433 ①', 간격은 위와 같은 Space.MD)
+                    onAsk?.let { MoonletButton("노바에게 묻기", it, Modifier.testTag("reader-ask-nova"), variant = ButtonVariant.TONAL) }
                 }
                 wait != null -> {
                     Text("PC에서 맥미니로 옮기는 중 ${(wait * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = c.textMuted)

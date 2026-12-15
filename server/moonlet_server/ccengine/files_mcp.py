@@ -2,7 +2,8 @@
 
 생일·기념일(`people_mcp.py`)과 같은 꼴의 얇은 중계다: 엔진 `/v1/hook/files`(filesdesk.py)이 세션 대상(`files` · `files:dir|file:<기기>:<경로>`)을
 보고, 쓰기는 owner_said(집주인이 계획을 보고 확인한 말)가 실제로 있는지 맞댄 뒤 Moonlet 서버 로컬 창구(`rc_local.py`의 `/files/*`)에 넘긴다.
-진짜로 지우는 도구는 없다 — 지우기는 늘 휴지통(trash). 파일 내용·zip 속 읽기 도구는 이 서버에 더한다(UX-433 — 도구 목록이 하나가 되게).
+진짜로 지우는 도구는 없다 — 지우기는 늘 휴지통(trash). 파일 내용·zip 속 읽기 도구(inspect·read·archive_list·archive_read·zip_check,
+LEADER-1360·UX-433)도 이 서버에 있다 — 읽기만 하고, 압축을 기기에 풀어 쓰는 도구는 없다(집주인 결정 UP-410 ㄱ).
 """
 
 import json
@@ -12,7 +13,8 @@ import sys
 from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_files"
-READ_OPS = ("find", "list_dir", "stat")
+FILE_OPS = ("inspect", "read", "archive_list", "archive_read", "zip_check")
+READ_OPS = ("find", "list_dir", "stat") + FILE_OPS
 FIND_PER_TURN = 5  # 한 답에서 find를 부를 수 있는 횟수(UX-435) — filesdesk가 센다
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
 # 주간 정리안(LEADER-1362 3번, 서버 files_tidy.py): 보기·끝내기 + 때 바꾸기(owner_said — 엔진이 맞댄다)
@@ -24,9 +26,11 @@ PATHS_MAX = 100  # 한 계획 건수 한도(휴지통 API 한도와 같다)
 
 _OWNER_SAID = {"type": "string", "description": "정리 계획을 보인 뒤 집주인이 확인한 말, 원문 그대로(예: \"이대로 해\") — 엔진이 그 말이 "
                                                "이 대화의 가장 최근 집주인 메시지에 있는지 맞대 보고 없으면 거절한다"}
-_TARGET = {"type": "string", "description": "기기: 맥미니는 \"server\", 연결된 PC는 그 기기 id('보던 화면'·list_dir 결과에 있는 값). "
-                                           "이 휴대폰·이 PC(\"local\")는 다룰 수 없다"}
+_TARGET = {"type": "string", "description": "기기: 맥미니는 \"server\", 연결된 PC는 그 기기 id('보던 화면'·list_dir 결과에 있는 값), "
+                                           "이 휴대폰·이 PC는 \"local\"(보기·읽기만 — 바꾸기 도구는 local을 다룰 수 없다)"}
 _PATH = {"type": "string", "description": "절대 경로(그 기기의 구분자 그대로)"}
+_FILE = {"type": "string", "description": "파일의 절대 경로(그 기기의 구분자 그대로)"}
+_OFFSET = {"type": "integer", "minimum": 0, "description": "이어 읽을 바이트 자리(앞 결과의 next_offset). 처음이면 비운다"}
 _PATHS = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": PATHS_MAX, "description": f"절대 경로 목록({PATHS_MAX}개까지)"}
 _TOOLS = [
     {"name": "find", "description": "이름을 모르는 파일 찾기 — 켜진 모든 기기(맥미니·연결된 PC, 집주인 기기만)에서 이름(맥미니는 글 내용까지)으로 찾는다. "
@@ -45,6 +49,22 @@ _TOOLS = [
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH}, "required": ["target"]}},
     {"name": "stat", "description": "파일·폴더 하나의 정보.",
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH}, "required": ["target", "path"]}},
+    {"name": "inspect", "description": "파일 하나의 크기·바꾼 때와, 앞 바이트 서명으로 본 실제 종류(kind_label). 이름과 내용이 다르면 note "
+                                      "(예: 이름은 .zip인데 실은 HTML).",
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE}, "required": ["target", "path"]}},
+    {"name": "read", "description": "파일 내용 읽기. 글이면 offset부터 64KB(인코딩 짐작, 더 있으면 next_offset) · PDF면 글 앞부분(글 없는 스캔이면 note) · "
+                                   "그림이면 축소 그림 한 장 · 압축·바이너리는 종류만(속은 archive_list·zip_check).",
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "offset": _OFFSET}, "required": ["target", "path"]}},
+    {"name": "archive_list", "description": "압축 속 목록(zip·cbz·jar·apk 등 zip 꼴, tar·tar.gz): 이름·크기·압축 방식, 1,000줄까지(넘으면 more). "
+                                           "7z·rar는 속을 못 본다.",
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE}, "required": ["target", "path"]}},
+    {"name": "archive_read", "description": "압축 속 파일 하나를 read와 같은 꼴로(offset부터 64KB). 서버 메모리에서만 풀고 기기에 풀어 쓰지 않는다.",
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE,
+                                                      "member": {"type": "string", "description": "압축 속 이름(archive_list의 name 그대로)"},
+                                                      "offset": _OFFSET}, "required": ["target", "path", "member"]}},
+    {"name": "zip_check", "description": "zip이 왜 안 열리는지 진단: 끝 목록(EOCD)·가운데 목록 잘림, 머리(local header) 깨짐, 압축 방식, 암호, zip64, "
+                                        "항목별 CRC. summary(결론 한 줄)·more·broken을 한국어로 준다. 큰 zip도 필요한 자리만 읽는다.",
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE}, "required": ["target", "path"]}},
     {"name": "rename", "description": "같은 폴더 안에서 이름 바꾸기(name은 새 이름만 — 경로 아님). 같은 이름이 있으면 실패. 확인받은 계획에 있는 줄만.",
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH, "name": {"type": "string"}, "owner_said": _OWNER_SAID},
                      "required": ["target", "path", "name", "owner_said"]}},
@@ -73,14 +93,19 @@ _TOOLS = [
 ]
 
 
-def call(op: str, args: dict, env: dict) -> tuple[str, bool]:
+def call(op: str, args: dict, env: dict) -> dict:
+    """도구 결과(MCP content). 그림 읽기(read의 image_b64)는 그림 한 장 + 나머지 정보 글."""
     try:
         resp = _post("/v1/hook/files", {"op": op, "args": args}, env)
     except ValueError as e:
-        return f"파일 도구 오류: {e}", True
+        return _text(f"파일 도구 오류: {e}", True)
     except OSError:
-        return "세션 엔진에 닿지 않아 파일을 다룰 수 없다. 그대로 알려라.", True
-    return json.dumps(resp, ensure_ascii=False), not resp.get("ok", False)
+        return _text("세션 엔진에 닿지 않아 파일을 다룰 수 없다. 그대로 알려라.", True)
+    image = resp.pop("image_b64", None) if isinstance(resp, dict) else None
+    out = _text(json.dumps(resp, ensure_ascii=False), not resp.get("ok", False))
+    if image:
+        out["content"].insert(0, {"type": "image", "data": image, "mimeType": resp.get("mime") or "image/jpeg"})
+    return out
 
 
 def handle(req: dict, env: dict | None = None) -> dict | None:
@@ -97,7 +122,7 @@ def handle(req: dict, env: dict | None = None) -> dict | None:
         params = req.get("params") or {}
         if params.get("name") not in OPS:
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unknown tool"}}
-        result = _text(*call(params["name"], params.get("arguments") or {}, env))
+        result = call(params["name"], params.get("arguments") or {}, env)
     elif method == "ping":
         result = {}
     else:

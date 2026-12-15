@@ -12,10 +12,11 @@ import asyncio
 from . import profile
 from . import screen as link
 from .errors import EngineError
-from .files_mcp import FIND_PER_TURN, OPS, PATHS_MAX, SAID_OPS
+from .files_mcp import FILE_OPS, FIND_PER_TURN, OPS, PATHS_MAX, SAID_OPS
 from .newsconf import said_recently
 
 ARGS_MAX = 600_000  # 도구 인자 글자 수 한도(경로 4096자 × 100개 + 여유)
+READ_WAIT = 150.0  # 파일 읽기(zip 진단 등)는 서버가 90초까지 읽는다 — 그보다 넉넉히
 _finds: dict[tuple[int, int], int] = {}  # (세션, 턴) → 이 답에서 부른 find 수(UX-435 — 한 답에 5번까지)
 _FINDS_KEEP = 500
 
@@ -58,9 +59,11 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
         return {"ok": False, "error": bad}
     if op == "find" and _find_spent(sid, turn_id):
         return {"ok": False, "error": f"한 답에서 find는 {FIND_PER_TURN}번까지다 — 지금까지 찾은 것으로 답하고, 못 찾았으면 그렇다고 말해라"}
-    body = {"target": s["scope_target"], "args": args}
+    # session: 이 휴대폰 파일(local) 읽기는 이 대화를 열어 둔 앱이 읽어 넘긴다 — 서버가 그 기기를 찾는다(LEADER-1360)
+    body = {"target": s["scope_target"], "args": args, "session": sid}
+    wait = READ_WAIT if op in FILE_OPS else link.TIMEOUT
     try:
-        out = await asyncio.to_thread(link.request, engine.cfg.rc_url, engine.cfg.rc_token_file, "POST", f"/files/{op}", body)
+        out = await asyncio.to_thread(link.request, engine.cfg.rc_url, engine.cfg.rc_token_file, "POST", f"/files/{op}", body, wait)
     except EngineError as e:
         return {"ok": False, "error": f"Moonlet 서버에 묻지 못했다 — {e.detail}. 그대로 알려라"}
     data = (out or {}).get("data") or {}

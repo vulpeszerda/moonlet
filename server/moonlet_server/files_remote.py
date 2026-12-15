@@ -55,8 +55,17 @@ class RemoteFiles:
     async def stat(self, device_id: str, path: str) -> dict[str, Any]:
         return await self._call(device_id, "fs_stat", {"path": check_path(path)})
 
-    async def preview(self, device_id: str, path: str, kind: str) -> dict[str, Any] | bytes:
-        data = await self._call(device_id, "fs_preview", {"path": check_path(path), "kind": kind})
+    async def read(self, device_id: str, path: str, offset: int, length: int) -> bytes:
+        """바이트 범위 읽기(`fs_read` — 파일 노바가 파일·zip 속을 읽는다, LEADER-1360). 끝이면 짧거나 빈 바이트."""
+        data = await self._call(device_id, "fs_read", {"path": check_path(path), "offset": offset, "length": length})
+        try:
+            return base64.b64decode(data.get("data_b64") or "")
+        except ValueError:
+            raise FilesError("failed", "기기가 보낸 내용이 올바르지 않아요") from None
+
+    async def preview(self, device_id: str, path: str, kind: str, side: int | None = None) -> dict[str, Any] | bytes:
+        args = {"path": check_path(path), "kind": kind} | ({"max_side": side} if side else {})
+        data = await self._call(device_id, "fs_preview", args)
         if kind == "thumb":
             try:
                 return base64.b64decode(data.get("jpeg_b64") or "")

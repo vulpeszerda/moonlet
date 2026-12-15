@@ -229,6 +229,10 @@ class FilesSnapshotTest {
             "files-send-devices" to { SendSheet("어느 기기로 보낼까요") { SendDevicesBody(cards) {} } },
             "files-send-picker" to { FolderPickBody("맥미니", "/Users/stella/Downloads", "/", "/", entries, null, {}, {}, {}) },
             "files-send-dock" to { SendDock() },
+            // 파일 메뉴 뷰어 열기 실패(LEADER-1360, UX-433 ①'): 오류 글 → [다시] → [노바에게 묻기](TONAL, 간격 Space.MD)
+            "files-reader-error-ask" to {
+                com.stellaforge.moonlet.ui.reader.Loading("가족여행 사진.zip", null, "묶음을 열 수 없어요 — zip 끝부분이 없어요", {}, {}, onAsk = {})
+            },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
