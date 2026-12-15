@@ -102,7 +102,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.decodeToImageBitmap
 import kotlin.math.abs
 
 /*
@@ -130,7 +129,7 @@ internal class PageCache(private val pages: ComicPages, preloaded: Map<Int, Imag
             if (k !in pages.names.indices || k in images || k in loading) continue
             loading += k
             try {
-                val bitmap = withContext(Dispatchers.Default) { pages.load(k).decodeToImageBitmap() }
+                val bitmap = withContext(Dispatchers.Default) { decodePage(pages.load(k)) }
                 images[k] = bitmap
                 sizes[k] = IntSize(bitmap.width, bitmap.height)
                 failed.remove(k)
