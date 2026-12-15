@@ -85,7 +85,7 @@ def test_pesto_moved_once_on_owner_first_open(client, ai):
     a2 = page["fab"]["action"]
     assert [r["headline"] for r in rows({"body": a2["body"]})] == ["레시피 넣기", "냉장고 사진으로 메뉴 찾기"]
     assert "🧊" not in json.dumps(a2, ensure_ascii=False) and "📖" not in json.dumps(a2, ensure_ascii=False)
-    assert not page["actions"]  # ⋮ 없음(이번 범위에 항목 없음)
+    assert [a["glyph"] for a in page["actions"]] == ["nova"]  # ⋮ 없음, 노바만(LEADER-1358 — test_cooking_nova)
 
 
 # ---- 넣기 ----

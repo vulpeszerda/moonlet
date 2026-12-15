@@ -174,6 +174,118 @@ def clean_recipe(d: Any) -> dict:
             "ingredients": ings[:60], "steps": steps[:40], "notes": notes[:20]}
 
 
+# ── 장보기(화면 [할 일에 n개 넣기]와 노바 add_shopping이 함께 쓰는 길, LEADER-1358) ──────────
+
+WEEK = 7 * 24 * 3600  # '이번 주에 해 먹을 것'에 남는 기간(초)
+
+
+def planned(d: dict) -> bool:
+    """레시피가 '이번 주에 해 먹을 것'에 있나(마지막 장보기가 7일 안)."""
+    from datetime import UTC, datetime
+    try:
+        return (datetime.now(UTC) - datetime.fromisoformat((d.get("plan") or {})["at"])).total_seconds() < WEEK
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def shopping_line(name: str, ing: dict) -> dict:
+    """'할 일'에 넣을 줄 하나: text "<재료> <양>", memo "장보기 · <레시피>"."""
+    return {"text": f"{ing['name']} {amount_text(ing)}".strip()[:200], "done": False, "memo": f"장보기 · {name}"[:1000]}
+
+
+def put_shopping(session, rec, picked: list[dict], user_id: int | None) -> list[int]:
+    """재료마다 '할 일' 줄 하나를 넣고 레시피 plan(이번 주에 해 먹을 것)을 갱신한다 → 넣은 줄 id. 알림은 보내지 않는다(UP-395 3)."""
+    from datetime import UTC, datetime
+
+    from .ui import store
+    ids = [store.add(session, CHECKLIST, shopping_line(rec.data["name"], x), created_by_id=user_id).id for x in picked]
+    old = (rec.data.get("plan") or {}) if planned(rec.data) else {}
+    store.update(session, rec, plan={"at": datetime.now(UTC).isoformat(), "items": [*(old.get("items") or []), *ids]})
+    return ids
+
+
+# ── 노바 도구(엔진 MCP moonlet_cooking → 엔진 훅 /v1/hook/cooking → 서버 로컬 창구 /cooking/<op>, LEADER-1358) ──
+
+NOVA_OPS = ("find_recipes", "read_recipe", "add_shopping")
+MAX_SERVINGS = 100
+
+
+def ready_recipe(session, rid: Any):
+    """번호의 정리된 레시피 Record(없거나 정리 중이면 None)."""
+    from .ui import store
+    try:
+        rec = store.get(session, COLLECTION, int(rid))
+    except (TypeError, ValueError):
+        return None
+    return rec if rec is not None and rec.data.get("status", "ready") == "ready" else None
+
+
+def _servings(d: dict, args: dict) -> tuple[float, list[dict]]:
+    """args의 servings(없으면 레시피 그대로) → (인분, 그 인분의 재료). 화면 인분 칩과 같은 계산(scaled)."""
+    base = float(d.get("servings") or 2)
+    raw = args.get("servings")
+    if raw in (None, ""):
+        return base, list(d["ingredients"])
+    try:
+        s = float(raw)
+    except (TypeError, ValueError):
+        raise CookError("servings는 숫자로 줘라") from None
+    if not 0 < s <= MAX_SERVINGS:
+        raise CookError(f"servings는 0보다 크고 {MAX_SERVINGS} 이하로 줘라")
+    return s, scaled(d["ingredients"], s / base)
+
+
+def _summary(rec) -> dict:
+    d = rec.data
+    return {"id": rec.id, "name": d["name"], "servings": fmt_qty(float(d.get("servings") or 2)),
+            "ingredient_count": len(d["ingredients"]), "this_week": planned(d)}
+
+
+def nova(session, owner_id: int | None, op: str, args: dict) -> dict:
+    """노바 요리 도구 하나. 거절은 {ok: False, error}(노바가 그대로 전한다). 쓰기의 확인 말은 엔진이 봤다."""
+    from .ui import store
+    if op not in NOVA_OPS:
+        return {"ok": False, "error": f"op는 {'·'.join(NOVA_OPS)}다"}
+    try:
+        if op == "find_recipes":
+            words = str(args.get("query") or "").lower().split()
+            out = []
+            for rec in reversed(store.records(session, COLLECTION)):
+                d = rec.data
+                if d.get("status", "ready") != "ready":
+                    continue
+                hay = " ".join([d["name"], *(x["name"] for x in d["ingredients"])]).lower()
+                if all(w in hay for w in words):
+                    out.append(_summary(rec))
+            return {"ok": True, "recipes": out, "count": len(out)}
+        rec = ready_recipe(session, args.get("id"))
+        if rec is None:
+            return {"ok": False, "error": "그 번호의 레시피가 없다(지워졌거나 아직 정리 중) — find_recipes로 다시 찾아라"}
+        d = rec.data
+        servings, ings = _servings(d, args)
+        if op == "read_recipe":
+            return {"ok": True, **_summary(rec), "base_servings": fmt_qty(float(d.get("servings") or 2)), "servings": fmt_qty(servings),
+                    "time": d.get("time") or "", "url": d.get("url") or "",
+                    "ingredients": [{"name": x["name"], "amount": amount_text(x), "line": shopping_line(d["name"], x)["text"]} for x in ings],
+                    "memo": shopping_line(d["name"], ings[0])["memo"] if ings else f"장보기 · {d['name']}",
+                    "steps": d.get("steps") or [], "notes": d.get("notes") or []}
+        names = args.get("names")
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) and n.strip() for n in names):
+            return {"ok": False, "error": "names(넣을 재료 이름 목록)를 줘라"}
+        by_name = {x["name"]: x for x in ings}
+        wanted = list(dict.fromkeys(" ".join(n.split()) for n in names))
+        unknown = [n for n in wanted if n not in by_name]
+        if unknown:
+            return {"ok": False, "error": f"이 레시피 재료가 아니라 넣지 않았다: {', '.join(unknown)}. 레시피 밖 물건은 넣을 수 없다 — "
+                                          f"레시피 재료는 {', '.join(by_name)}"}
+        picked = [by_name[n] for n in wanted]
+        ids = put_shopping(session, rec, picked, owner_id)
+        lines = [shopping_line(d["name"], x) for x in picked]
+        return {"ok": True, "added": len(ids), "lines": [x["text"] for x in lines], "memo": lines[0]["memo"], "recipe": d["name"]}
+    except CookError as e:
+        return {"ok": False, "error": str(e)}
+
+
 # ── AI ──────────────────────────────────────────────────────────────
 
 RECIPE_SHAPE = """{"ok": true, "name": "요리 이름", "servings": 인분(수), "time": "30분"(모르면 ""),

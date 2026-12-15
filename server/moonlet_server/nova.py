@@ -63,6 +63,21 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if not str(target).startswith(f"{nova_packs.CALC}:") or slug not in FORMS:
             raise UiError("노바가 없는 메뉴예요")
         return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{calc_ui.nova_context(ctx.user.id, slug)}")
+    if p.menu == nova_packs.COOKING:
+        # 요리(LEADER-1358, UX-432): 집주인만(요리 메뉴가 가족에게 켜져 있어도). 대상은 `cooking` 또는 `cooking:<있는 레시피 번호>` —
+        # 레시피에서 연 대화는 프롬프트에 그 레시피 번호·이름을 붙인다(계산기 `calc:<slug>`처럼)
+        from . import cooking
+        ui._owner_only(ctx)
+        n = nova_packs.parse_cooking(target)
+        if n is False:
+            raise UiError("노바가 없는 메뉴예요")
+        if n is None:
+            return p
+        rec = cooking.ready_recipe(ctx.session, n)
+        if rec is None:
+            raise UiError("지워졌거나 아직 정리 중인 레시피예요")
+        return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n## 이 대화의 레시피(서버가 넣는다)\n집주인은 레시피 화면에서 이 대화를 열었다. "
+                                                   f"'이 레시피'는 id {rec.id} 「{rec.data['name']}」이다 — read_recipe(id={rec.id})로 읽는다.")
     if p.menu == nova_packs.STOCK:
         # 주식(LEADER-1141, UX-334): 집주인만(도구가 집주인 계좌를 본다). 대상은 `stock` 또는 `stock:<종목 코드>`.
         # 맥락(장·보유 — 토스 조회)은 여기서 붙이지 않는다 — 새 대화·목록 화면도 resolve를 부른다. 보낼 때만 _prompted가 붙인다

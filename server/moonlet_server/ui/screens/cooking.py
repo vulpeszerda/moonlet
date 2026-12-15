@@ -17,11 +17,12 @@ import hashlib
 import hmac
 import os
 import time
-from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
 from ... import cooking
 from ...cooking import COLLECTION, CookError
+from ...nova_packs import COOKING, NOVA
+from ..compat import GLYPH_RENDERER
 from ..nodes import (
     FORM_WIDTH, back, button, call, card, checkbox, chips, column, composer, disclosure, empty_state, icon, icon_button, icon_item,
     image, image_picker, list_group, list_item, navigate, open_url, progress, reload, row, screen, section, sheet, swipe_action, text, text_field,
@@ -33,7 +34,6 @@ from .. import store
 HOME = "cooking"
 SERVING_CHIPS = (2, 4, 6, 8)
 FOLD_AFTER = 5  # 재료가 이보다 많으면 앞 5개 + "… 외 n" 접기 줄
-WEEK = timedelta(days=7)  # '이번 주에 해 먹을 것'에 남는 기간
 CHUNK = 8 * 1024 * 1024
 
 _VIEWS: dict[tuple[int, str], dict] = {}  # (사람, 레시피 key) → {"factor"?, "pins"?, "ai"?} — 바꾼 양(저장 전)
@@ -115,6 +115,14 @@ def _amount(ing: dict) -> str:
     return cooking.amount_text(ing) or "-"
 
 
+def _nova_button(ctx: UiContext, target: str) -> list[dict]:
+    """앱 바 [노바](LEADER-1358, UX-432 — 부동산 계산기 calc._nova_button과 같은 꼴) — 늘 새 대화. 집주인만(요리 메뉴가 역할로 가족에게
+    켜져 있어도), 노바 문양을 그리는 렌더러만. 없으면 빈 목록."""
+    if not ctx.user.is_owner or ctx.client_version < GLYPH_RENDERER:
+        return []
+    return [icon_button("chat", navigate("chat/new", scope=NOVA, target=target), description="노바에게 묻기", glyph="nova")]
+
+
 # ── A1 첫 화면 ──────────────────────────────────────────────────────
 
 def _left(ctx: UiContext, plan: dict) -> int:
@@ -125,11 +133,7 @@ def _left(ctx: UiContext, plan: dict) -> int:
     return n
 
 
-def _planned(d: dict) -> bool:
-    try:
-        return datetime.now(UTC) - datetime.fromisoformat((d.get("plan") or {})["at"]) < WEEK
-    except (KeyError, TypeError, ValueError):
-        return False
+_planned = cooking.planned
 
 
 def _working_row(r) -> dict:
@@ -189,6 +193,7 @@ def home(ctx: UiContext) -> dict:
         rows and list_group(*rows),
         not rows and empty_state("restaurant", "레시피 사진·유튜브 링크·글을 주면 AI가 정리해 드려요"),
         fab=button("넣기", _add_sheet(), icon="add"),
+        actions=_nova_button(ctx, COOKING) or None,  # ⋮ 없는 화면이라 맨 오른쪽
         topics=[HOME, "checklist"],
         **({"refresh": 5} if alive else {}),
     )
@@ -417,7 +422,9 @@ def recipe_screen(ctx: UiContext) -> dict:
         steps and column(*steps, spacing="sm"),
         notes and section("메모"),
         notes and column(*[text(f"· {n}", style="body_medium", color="text_muted") for n in notes], spacing="xs"),
-        actions=[icon_button("more_vert", _menu_sheet(ctx, d, rec, changed), description="메뉴")],
+        # [노바]는 ⋮ 바로 왼쪽(UX-432). 냉장고 추천 새 메뉴(저장 전, rec 없음)는 레시피 번호가 없어 노바 도구가 읽을 수 없으니 달지 않는다
+        actions=[*(_nova_button(ctx, f"{COOKING}:{rec.id}") if rec is not None else []),
+                 icon_button("more_vert", _menu_sheet(ctx, d, rec, changed), description="메뉴")],
         topics=[HOME, f"cooking:{key}"],
     )
 
@@ -556,13 +563,7 @@ def shop(ctx: UiContext) -> list:
         return [toast("체크한 재료가 없어요"), _buy_sheet(key, d, shown, checked, gen + 1)]
     if rec is None:  # 냉장고 추천 새 메뉴는 레시피북에 먼저 넣는다('이번 주에 해 먹을 것'이 레시피를 가리킨다)
         rec = _save_draft(ctx, d)
-    ids = []
-    for x in picked:
-        item = store.add(ctx.session, cooking.CHECKLIST, {"text": f"{x['name']} {cooking.amount_text(x)}".strip()[:200], "done": False,
-                                                         "memo": f"장보기 · {d['name']}"[:1000]}, created_by_id=ctx.user.id)
-        ids.append(item.id)
-    old = (rec.data.get("plan") or {}) if _planned(rec.data) else {}
-    store.update(ctx.session, rec, plan={"at": datetime.now(UTC).isoformat(), "items": [*(old.get("items") or []), *ids]})
+    ids = cooking.put_shopping(ctx.session, rec, picked, ctx.user.id)  # 노바 add_shopping과 같은 길(LEADER-1358)
     ctx.invalidate(HOME, "checklist")
     return [toast(f"할 일에 {len(ids)}개 넣었어요"), *([back(), navigate("cooking/recipe", id=rec.id)] if ctx.params.get("j") else [reload()])]
 

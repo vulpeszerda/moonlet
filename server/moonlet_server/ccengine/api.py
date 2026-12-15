@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import VERSION, calcdesk, menus, newsconf, peopledesk, rpdesk, stockdesk
+from . import VERSION, calcdesk, cookingdesk, menus, newsconf, peopledesk, rpdesk, stockdesk
 from . import files as filestore
 from .backends import BACKENDS
 from .backends import view as backends_view
@@ -650,6 +650,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def hook_people(request: Request, body: TfHookIn):
         """생일·기념일 도구(people_mcp.py → peopledesk.py → 서버 로컬 창구 /people/*, LEADER-1344) — 노바 생일·기념일 대화만, 쓰기는 owner_said."""
         return await peopledesk.call(eng(request), body.session, body.turn, body.op, body.args)
+
+    @app.post("/v1/hook/cooking")
+    async def hook_cooking(request: Request, body: TfHookIn):
+        """요리 도구(cooking_mcp.py → cookingdesk.py → 서버 로컬 창구 /cooking/*, LEADER-1358) — 노바 요리 대화만, 장보기 넣기는 owner_said."""
+        return await cookingdesk.call(eng(request), body.session, body.turn, body.op, body.args)
 
     @app.post("/v1/hook/share")
     async def hook_share(request: Request, body: TfHookIn):

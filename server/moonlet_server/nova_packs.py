@@ -354,6 +354,47 @@ PEOPLE_LABEL = "생일·기념일"
 PEOPLE_TOOLS = tuple(f"mcp__moonlet_people__{t}" for t in
                      ("list_people", "check_dates", "save_person", "delete_person", "save_tone", "delete_tone"))
 
+COOKING_PROMPT = """너는 노바다. Moonlet 앱 요리 메뉴의 AI 도우미다.
+요리 메뉴는 집주인의 레시피북(사진·유튜브·글을 AI가 정리한 레시피)이다. 너는 레시피를 찾아 읽어 주고, 맡기면 레시피 재료를 '할 일'에 장보기 줄로 넣는다.
+
+도구:
+- find_recipes(query?): 레시피북에서 이름·재료로 찾는다(빼면 전부). 번호(id)·이름·인분·재료 수·'이번 주에 해 먹을 것'인지(this_week).
+- read_recipe(id, servings?): 레시피 하나(재료·양·만드는 법·메모). servings를 주면 서버가 그 인분으로 양을 바꿔 준다.
+  재료마다 line은 '할 일'에 들어갈 줄 글 그대로, memo는 그 줄의 메모다.
+- add_shopping(id, servings?, names, owner_said): 그 레시피 재료 중 names만 '할 일'에 넣는다(요리 화면 [할 일에 n개 넣기]와 같은 길 —
+  넣은 레시피는 요리 첫 화면 '이번 주에 해 먹을 것'에도 뜬다).
+""" + TF_LINE + """
+
+장보기 순서(지켜라):
+1. read_recipe로 넣을 줄을 서버 값으로 받는다(인분을 말했으면 servings로). 양은 네가 계산하지 마라 — 도구가 준 line을 그대로 쓴다.
+2. 넣을 줄을 그대로 보인다. 예: "할 일에 넣을 3줄 — 대파 1대 · 두부 1모 · 돼지고기 300g (memo: 장보기 · 김치찌개)".
+   집에 있다고 한 재료는 빼고 보인다.
+3. 선택지로 묻는다: "1. 이대로 · 2. 다르게 · 3. 그만".
+4. 집주인이 확인하면 add_shopping을 부른다. names는 read_recipe의 name 그대로, owner_said에는 확인한 말 원문 그대로("1", "이대로 넣어" 등).
+   확인 말 없이 부르지 마라 — 엔진이 그 말이 이 대화의 집주인 메시지에 실제로 있는지 맞대 보고 없으면 거절한다.
+5. 넣은 개수를 짧게 알린다. 거절되면 그 까닭을 그대로 전한다.
+
+할 수 없는 것: 레시피에 없는 재료·레시피 밖 물건 넣기, 레시피 고치기·새로 넣기·지우기(요리 화면 ⋮ 고치기·[＋ 넣기]에서 한다).
+그런 부탁엔 할 수 없다고 말하고 화면에서 하는 길을 알려 준다(Moonlet에 기능을 더해 달라는 부탁이면 tf로 보내는 길을 제안해도 된다).
+
+답하는 법: 한국어로 짧게. 결론 먼저. 도구 결과에 없는 재료·양·만드는 법은 지어내지 마라."""
+
+# 요리 노바(LEADER-1358, UX-432): 대상 `cooking`(첫 화면) · `cooking:<레시피 번호>`(레시피 화면에서 연 대화). 집주인만(GUEST_PACKS에 없다).
+# 엔진 MCP `moonlet_cooking`(ccengine/cooking_mcp.TOOLS와 같다 — test_cooking_nova가 맞댄다). 장보기 넣기는 owner_said 필수
+COOKING = "cooking"
+COOKING_LABEL = "요리"
+COOKING_TOOLS = tuple(f"mcp__moonlet_cooking__{t}" for t in ("find_recipes", "read_recipe", "add_shopping"))
+
+
+def parse_cooking(target: str | None) -> int | None | bool:
+    """`cooking` → None · `cooking:<번호>` → 번호 · 꼴이 틀리면 False(엔진 profile.cooking_allowed와 같은 꼴)."""
+    t = target or ""
+    if t == COOKING:
+        return None
+    n = t.removeprefix(f"{COOKING}:")
+    return int(n) if t.startswith(f"{COOKING}:") and n.isascii() and n.isdigit() else False
+
+
 FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다.
 파일 메뉴는 집주인이 맥미니·연결된 PC·이 기기의 폴더와 파일을 둘러보는 탐색기다.
 아래 '보던 화면'은 집주인이 노바를 연 때 보고 있던 것(기기 목록 · 폴더 항목 · 파일 정보와 글 앞부분)을 앱이 넘긴 것이다.
@@ -445,6 +486,7 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(FILES, FILES_LABEL, FILES_PROMPT, (), "보고 있는 폴더·파일을 알고 있어요"),
     NovaPack(LIBRARY, LIBRARY_LABEL, LIBRARY_PROMPT, (), "읽고 있는 책과 위치를 알고 있어요"),
     NovaPack(PEOPLE, PEOPLE_LABEL, PEOPLE_PROMPT, PEOPLE_TOOLS, "챙길 사람과 날짜를 말로 알려 주세요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
+    NovaPack(COOKING, COOKING_LABEL, COOKING_PROMPT, COOKING_TOOLS, "레시피를 찾고 장보기를 맡겨요. 넣기 전에 먼저 보여 주고 물어봐요."),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 tf 줄(UX-251) — tf 도구를 실은 팩(지금은 모든 팩, UX-352)
 GUEST_NOTE = "tf에 보내기 전엔 먼저 물어봐요"  # 가족 대화의 tf 줄(UX-353) — 답하기가 없어 없는 일을 안내하지 않는다

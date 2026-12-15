@@ -167,10 +167,35 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
                 log.warning("people: 갱신 알림을 보내지 못함")
         return {"ok": True, "data": data}
 
+    # 요리 노바 도구(LEADER-1358, UX-432) — 엔진 훅 `/v1/hook/cooking`(ccengine/cookingdesk.py)이 부른다. 요리 노바는 집주인만이라
+    # 집주인 몫으로 든다. 장보기는 요리 화면 [할 일에 n개 넣기]와 같은 함수(cooking.put_shopping), 갱신 알림도 버튼과 같은 길(audience.announce)
+    @app.post("/cooking/{op}")
+    async def cooking_op(op: str, body: PeopleRequest):
+        from . import cooking
+        from .nova_packs import COOKING, parse_cooking
+        from .ui import audience
+        if parse_cooking(body.target) is False:
+            return {"ok": True, "data": {"ok": False, "error": "이 대화는 레시피북을 볼 수 없다"}}
+        owner = _owner_id(public_app)
+        if owner is None:
+            return JSONResponse({"error": "no_owner", "detail": "집주인 계정이 없어요"}, status_code=409)
+
+        def run() -> dict:
+            with public_app.state.db.open() as s:
+                return cooking.nova(s, owner, op, body.args)
+
+        data = await asyncio.to_thread(run)
+        if data.get("ok") and op == "add_shopping":
+            try:
+                await audience.announce(public_app, {COOKING, "checklist"}, COOKING)
+            except Exception:  # 화면 갱신 알림은 덤 — 실패해도 도구 결과는 그대로
+                log.warning("cooking: 갱신 알림을 보내지 못함")
+        return {"ok": True, "data": data}
+
     return app
 
 
-class PeopleRequest(BaseModel):
+class PeopleRequest(BaseModel):  # 생일·기념일·요리 노바 도구 — 세션 대상과 도구 인자
     target: str = Field(default="", max_length=60)
     args: dict[str, Any] = {}
 
