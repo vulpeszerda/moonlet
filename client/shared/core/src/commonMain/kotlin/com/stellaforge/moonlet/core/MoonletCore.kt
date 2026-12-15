@@ -42,6 +42,7 @@ import com.stellaforge.moonlet.core.files.ApiTransfers
 import com.stellaforge.moonlet.core.files.FileTransfers
 import com.stellaforge.moonlet.core.files.FilesRepository
 import com.stellaforge.moonlet.core.files.LocalFilesBridge
+import com.stellaforge.moonlet.core.files.LocalTrashBook
 import com.stellaforge.moonlet.core.ui.FoldStore
 import com.stellaforge.moonlet.core.ui.LayoutStore
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
@@ -187,7 +188,7 @@ class MoonletCore(private val platform: PlatformServices) {
     )
     /** 원격 조종. 허용은 이 기기에서만 켠다(데스크톱 창 메뉴). 호스트가 없는 플랫폼은 null. */
     /** 파일 탐색기 데이터(앱 화면용, AR-51). 집주인만 서버가 받아 준다. */
-    val files = FilesRepository(api, platform.localFiles)
+    val files = FilesRepository(api, platform.localFiles, platform.localFiles?.let { LocalTrashBook(Settings()) })
     /**
      * 파일 노바가 이 기기 파일을 읽는 길(LEADER-1360): 열린 대화 번호를 서버에 알리고, 서버가 부탁하면 이 기기 파일을 읽어 넘긴다.
      * 집주인으로 로그인했을 때만 — 화면 보기와 같은 기준.

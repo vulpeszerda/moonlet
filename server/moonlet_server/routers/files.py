@@ -13,18 +13,19 @@ import mimetypes
 import re
 import time
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from .. import wake
 from ..deps import CurrentUser, SessionDep
-from ..files import CHUNK, ERRORS, STREAM_WAIT, FilesError, Transfers, Xfer, check_link, check_stream
-from ..models import FileDeviceName, FileDeviceWake, FileDirCache, FileFavorite, FileRecent, User, UserStatus
+from ..files import CHUNK, ERRORS, LOG_COLLECTION, STREAM_WAIT, FilesError, Transfers, Xfer, check_link, check_stream
+from ..models import FileDeviceName, FileDeviceWake, FileDirCache, FileFavorite, FileRecent, FileTrash, Record, User, UserStatus
+from ..ui import store
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/files", tags=["files"])
@@ -35,6 +36,10 @@ SERVER_NAME = "맥미니"
 ALIAS_MAX = 40
 SIZED_WAIT = 15.0  # 기기 받기: fs_send 답이 늦게 처리될 때 첫 조각이 기다리는 시간
 READ_BLOCK = 1024 * 1024
+UNDOABLE = ("rename", "move", "trash", "mkdir")  # 되돌릴 수 있는 쓰기(LEADER-1361 9번)
+TRASH_DAYS = 30  # 휴지통 목록에 보이는 날 수(지난 줄은 목록에서만 뺀다)
+NOVA_UNDO_MINUTES = 15  # 노바가 바꾼 묶음을 [되돌리기] 스낵바로 알릴 시간
+NEEDS_UPDATE = "그 PC의 Moonlet을 업데이트해야 해요"
 
 
 class PathBody(BaseModel):
@@ -102,11 +107,13 @@ async def _do(request: Request, user: User, target: str, op: str, log: dict, loc
 
 
 async def perform(app, user_id: int, target: str, op: str, log: dict, local_call, remote_call):
-    """대상에 따라 맥미니·기기로 나눠 부르고, 결과와 상관없이 files_log에 한 줄. 파일 화면과 파일 노바 쓰기 도구(files_nova.py)가 함께 쓴다."""
+    """대상에 따라 맥미니·기기로 나눠 부르고, 결과와 상관없이 files_log에 한 줄. 파일 화면과 파일 노바 쓰기 도구(files_nova.py)가 함께 쓴다.
+    되돌릴 수 있는 쓰기(UNDOABLE)는 결과에 그 줄 id `log_id`를 붙이고, 휴지통은 file_trash에 원래 자리를 남긴다(LEADER-1361 9번)."""
     started = time.monotonic()
     transfers: Transfers = app.state.files
     host = "맥미니" if target == SERVER else ""
     error = None
+    result = None
     try:
         if target == SERVER:
             result = await local_call(app.state.files_local)
@@ -130,8 +137,13 @@ async def perform(app, user_id: int, target: str, op: str, log: dict, local_call
         error = e.code
         raise
     finally:
-        transfers.record({"op": op, "target": target, "host": host, **log, "ok": error is None, "error": error,
-                          "ms": int((time.monotonic() - started) * 1000)}, user_id=user_id)
+        log_id = transfers.record({"op": op, "target": target, "host": host, **log, "ok": error is None, "error": error,
+                                   "ms": int((time.monotonic() - started) * 1000)}, user_id=user_id)
+        if error is None and isinstance(result, dict) and op in UNDOABLE:
+            if op == "trash":
+                _remember_trash(app.state.db, target, log_id, str(log.get("by") or "owner"), result.get("items") or [])
+            if log_id is not None:
+                result["log_id"] = log_id
 
 
 # ---- 대상 목록 ----
@@ -579,6 +591,211 @@ async def stream_link(x: str, u: int, exp: int, sig: str, request: Request, sess
     if status == 206:
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     return StreamingResponse(stream(), status_code=status, headers=headers, media_type=media)
+
+
+# ---- 휴지통·되돌리기(LEADER-1361 9번, UX-434, UP-416 = C) ----
+
+def _remember_trash(db, target: str, log_id: int | None, by: str, items: list) -> None:
+    """휴지통으로 보낸 줄마다 원래 자리·휴지통 안 자리. 실패해도 휴지통 보내기 결과는 그대로."""
+    try:
+        with db.open() as session:
+            for i in items:
+                if isinstance(i, dict) and i.get("path"):
+                    session.add(FileTrash(target=target, orig_path=str(i["path"]), trash_path=i.get("trash_path") or None,
+                                          by=by[:16], log_id=log_id))
+            session.commit()
+    except Exception:
+        log.exception("휴지통 기록 실패 target=%s", target)
+
+
+def _base(path: str) -> str:
+    return re.split(r"[\\/]", path.rstrip("\\/"))[-1] or path
+
+
+def _parent(path: str) -> str:
+    p = path.rstrip("\\/")
+    cut = max(p.rfind("/"), p.rfind("\\"))
+    if cut <= 0:
+        return p[:cut + 1] or "/"
+    head = p[:cut]
+    return head + "\\" if re.fullmatch(r"[A-Za-z]:", head) else head  # C:\a → C:\
+
+
+def _join(dir: str, name: str) -> str:
+    sep = "\\" if "\\" in dir or re.match(r"^[A-Za-z]:", dir) else "/"
+    return dir.rstrip(sep) + sep + name
+
+
+def _since() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None) - timedelta(days=TRASH_DAYS)
+
+
+def _trash_row(r: FileTrash) -> dict:
+    return {"id": r.id, "target": r.target, "name": _base(r.orig_path), "orig_path": r.orig_path, "by": r.by,
+            "trashed_at": _iso(r.trashed_at), "restorable": r.trash_path is not None}
+
+
+@router.get("/trash")
+def trash_counts(user: CurrentUser, session: SessionDep) -> dict:
+    """기기 카드 "휴지통" 줄의 개수 — Moonlet에서 지운 것이 30일 안에 있는 기기만."""
+    _owner(user)
+    rows = session.execute(select(FileTrash.target, func.count()).where(FileTrash.trashed_at >= _since()).group_by(FileTrash.target))
+    return {"counts": {t: n for t, n in rows}}
+
+
+@router.get("/{target}/trash")
+def trash_list(target: str, user: CurrentUser, session: SessionDep) -> dict:
+    """그 기기 휴지통 목록(Moonlet에서 지운 것만, 30일까지, 최근 것부터)."""
+    _owner(user)
+    rows = session.scalars(select(FileTrash).where(FileTrash.target == target, FileTrash.trashed_at >= _since())
+                           .order_by(FileTrash.trashed_at.desc(), FileTrash.id.desc()).limit(500))
+    return {"items": [_trash_row(r) for r in rows]}
+
+
+async def _restore(app, user_id: int, row: FileTrash, of: int | None = None) -> dict:
+    """줄 하나를 원래 자리로. 성공하면 줄을 지운다. 돌려준 entry의 path가 실제로 놓인 자리(같은 이름이면 "이름 (2)")."""
+    if row.trash_path is None:
+        raise FilesError("needs_update", NEEDS_UPDATE if row.target != SERVER else "휴지통 안 자리를 몰라 되살릴 수 없어요")
+    tp, op_ = row.trash_path, row.orig_path
+    try:
+        out = await perform(app, user_id, row.target, "restore", {"path": op_, "from": tp, "of": of},
+                            lambda f: f.restore(tp, op_), lambda f, d: f.restore(d, tp, op_))
+    except FilesError as e:
+        if e.code == "needs_update":
+            raise FilesError("needs_update", NEEDS_UPDATE) from None
+        raise
+    with app.state.db.open() as session:
+        session.execute(delete(FileTrash).where(FileTrash.id == row.id))
+        session.commit()
+    return out
+
+
+@router.post("/{target}/trash/{row_id}/restore")
+async def trash_restore(target: str, row_id: int, user: CurrentUser, request: Request) -> dict:
+    """휴지통 줄 하나 되살리기. 같은 이름이 있으면 "이름 (2)", 원래 폴더가 없으면 만든다."""
+    _owner(user)
+    with request.app.state.db.open() as session:
+        row = session.get(FileTrash, row_id)
+        if row is None or row.target != target:
+            raise FilesError("not_found", "휴지통 목록에 없어요")
+        session.expunge(row)
+    entry = await _restore(request.app, user.id, row)
+    return {"entry": entry, "path": entry.get("path") or row.orig_path}
+
+
+class UndoBody(BaseModel):
+    log_id: int
+
+
+def _log_rows(session, log_id: int) -> list[Record]:
+    """되돌릴 기록 줄들 — 노바 묶음(batch)이면 그 묶음 전부(최근 것부터), 아니면 그 줄 하나."""
+    first = session.get(Record, log_id)
+    if first is None or first.collection != LOG_COLLECTION:
+        raise FilesError("not_found", "되돌릴 기록이 없어요")
+    batch = first.data.get("batch")
+    if not batch:
+        return [first]
+    recent = session.scalars(select(Record).where(Record.collection == LOG_COLLECTION, Record.id >= log_id - 2000)
+                             .order_by(Record.id.desc()).limit(3000))
+    return [r for r in recent if r.data.get("batch") == batch]
+
+
+async def _undo_one(app, user_id: int, d: dict, log_id: int) -> tuple[int, list[dict]]:
+    """기록 한 줄을 반대로. (되돌린 건수, 실패 줄)."""
+    target, op = str(d.get("target") or ""), d.get("op")
+
+    async def call(local_fn, remote_fn):
+        if target == SERVER:
+            return await local_fn(app.state.files_local)
+        return await remote_fn(app.state.files_remote, device_of(app, target))
+
+    if op == "rename":
+        old, to = str(d["path"]), str(d["to"])
+        new = _join(_parent(old), to)
+        name = _base(old)
+        await call(lambda f: f.rename(new, name), lambda f, dv: f.rename(dv, new, name))
+        return 1, []
+    if op == "move":
+        by_dir: dict[str, list[str]] = {}
+        for p in d.get("paths") or []:
+            by_dir.setdefault(_parent(p), []).append(_join(str(d["to_dir"]), _base(p)))
+        done, failed = 0, []
+        for back, paths in by_dir.items():
+            r = await call(lambda f, b=back, ps=paths: f.move(ps, b), lambda f, dv, b=back, ps=paths: f.move(dv, ps, b))
+            done += len(r.get("done") or [])
+            failed += r.get("failed") or []
+        return done, failed
+    if op == "trash":
+        with app.state.db.open() as session:
+            rows = list(session.scalars(select(FileTrash).where(FileTrash.log_id == log_id)))
+            for r in rows:
+                session.expunge(r)
+        done, failed = 0, []
+        for r in rows:
+            try:
+                await _restore(app, user_id, r, of=log_id)
+                done += 1
+            except FilesError as e:
+                failed.append({"path": r.orig_path, "code": e.code, "message": e.detail})
+        return done, failed
+    if op == "mkdir":
+        path = str(d["path"])
+        listed = await call(lambda f: f.list(path), lambda f, dv: f.list(dv, path))
+        if listed.get("total") or listed.get("entries"):
+            return 0, [{"path": path, "code": "not_empty", "message": "새 폴더에 무언가 들어 있어 그대로 뒀어요"}]
+        r = await call(lambda f: f.trash([path]), lambda f, dv: f.trash(dv, [path]))
+        return len(r.get("done") or []), r.get("failed") or []
+    return 0, []
+
+
+@router.post("/undo")
+async def undo(body: UndoBody, user: CurrentUser, request: Request) -> dict:
+    """[되돌리기]: 이름 바꾸기·옮기기는 반대로, 휴지통은 되살리기, 새 폴더는 비어 있을 때만 휴지통으로.
+    노바 묶음(한 번 확인에 여러 건)은 묶음 전부를 최근 것부터. 되돌린 것도 files_log에 op=undo 한 줄. 이미 되돌렸으면 already."""
+    _owner(user)
+    app = request.app
+    started = time.monotonic()
+    with app.state.db.open() as session:
+        rows = _log_rows(session, body.log_id)
+        todo = [(r.id, dict(r.data)) for r in rows if r.data.get("op") in UNDOABLE and r.data.get("ok") and not r.data.get("undone")
+                and r.data.get("target") != "local"]
+    if not todo:
+        return {"done": 0, "failed": [], "already": True}
+    done, failed = 0, []
+    for rid, d in todo:
+        try:
+            n, f = await _undo_one(app, user.id, d, rid)
+        except FilesError as e:
+            n, f = 0, [{"path": d.get("path") or (d.get("paths") or [""])[0], "code": e.code, "message": e.detail}]
+        done += n
+        failed += f
+        with app.state.db.open() as session:
+            if (rec := session.get(Record, rid)) is not None:
+                store.update(session, rec, undone=True)
+    target = todo[0][1].get("target")
+    app.state.files.record({"op": "undo", "target": target, "of": body.log_id, "batch": todo[0][1].get("batch"),
+                            "count": done, "failed": len(failed) or None, "ok": True, "error": None,
+                            "ms": int((time.monotonic() - started) * 1000)}, user_id=user.id)
+    return {"done": done, "failed": failed[:20], "already": False}
+
+
+@router.get("/undo/nova")
+def nova_last(user: CurrentUser, session: SessionDep) -> dict:
+    """노바가 마지막으로 파일을 바꾼 묶음(15분 안) — 폴더 화면이 "노바가 14개를 바꿨어요" + [되돌리기]를 띄운다. 없으면 last: null."""
+    _owner(user)
+    since = (datetime.now(UTC) - timedelta(minutes=NOVA_UNDO_MINUTES)).isoformat(timespec="seconds")
+    rows = list(session.scalars(select(Record).where(Record.collection == LOG_COLLECTION).order_by(Record.id.desc()).limit(300)))
+    # 이 휴대폰(target "local") 줄은 그 휴대폰 앱이 한 일이라 서버가 되돌릴 수 없다 — 스낵바에 올리지 않는다
+    last = next((r for r in rows if r.data.get("by") == "nova" and r.data.get("op") in UNDOABLE and r.data.get("ok")
+                 and r.data.get("target") != "local" and str(r.data.get("at") or "") >= since), None)
+    if last is None:
+        return {"last": None}
+    batch = last.data.get("batch")
+    group = [r for r in rows if r.data.get("op") in UNDOABLE and r.data.get("ok") and
+             (r.id == last.id or (batch and r.data.get("batch") == batch))]
+    count = sum(int(r.data.get("count") or 1) - int(r.data.get("failed") or 0) for r in group)
+    return {"last": {"log_id": last.id, "count": max(count, 1), "at": last.data.get("at"),
+                     "undone": any(r.data.get("undone") for r in group)}}
 
 
 # ---- 대상(맥미니·기기) ----

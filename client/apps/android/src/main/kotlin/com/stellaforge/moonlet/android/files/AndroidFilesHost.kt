@@ -33,7 +33,7 @@ import java.security.MessageDigest
 /**
  * '파일'·뷰어의 "이 휴대폰"(UX-304 3절) — 내장 저장소를 `java.io.File`로 바로 읽는다(서버를 거치지 않음).
  * "모든 파일 접근"([AndroidFileAccess])을 받아야 다운로드·문서의 txt·zip이 보인다.
- * 지우기는 휴지통이 없어 `no_trash`로 거절한다(영구 삭제 없음 — 파일 탐색기 규칙과 같다). 쓰기는 다른 기기에서 보내기 받는 쪽만([openWrite]).
+ * 지우기는 Moonlet 숨은 휴지통 폴더(`.moonlet-trash`)로 옮긴다(영구 삭제 없음, LEADER-1361 9번). 쓰기는 다른 기기에서 보내기 받는 쪽·이름 바꾸기·새 폴더.
  */
 class AndroidFilesHost : RemoteFilesHost {
     override val hostName: String = Build.MODEL ?: "휴대폰"
@@ -164,8 +164,35 @@ class AndroidFilesHost : RemoteFilesHost {
         entry(to)
     }
 
-    override suspend fun trash(path: String) {
-        throw RemoteError("no_trash", "휴대폰에는 휴지통이 없어 지우지 않아요")
+    override suspend fun trash(path: String) { trashTo(path) }
+
+    /**
+     * 휴대폰에는 시스템 휴지통 길이 없어 Moonlet 숨은 휴지통 폴더(내장 저장소 `.moonlet-trash/`)로 옮긴다(LEADER-1361 9번).
+     * 이름 앞에 시각을 붙여 같은 이름끼리 겹치지 않게. 저절로 비우지 않는다(진짜로 지우는 길 없음).
+     */
+    override suspend fun trashTo(path: String): String = io {
+        val f = file(path)
+        if (!f.exists()) throw RemoteError("not_found", "파일이 없어요")
+        val bin = File(home, TRASH_DIR)
+        if (f.canonicalPath == bin.canonicalPath || f.canonicalPath.startsWith(bin.canonicalPath + "/")) throw RemoteError("no_trash", "휴지통 안은 지울 수 없어요")
+        if (!bin.isDirectory && !bin.mkdirs()) throw RemoteError("no_trash", "휴지통 폴더를 만들 수 없어 지우지 않았어요")
+        var to = File(bin, "${System.currentTimeMillis()}-${f.name}")
+        var n = 2
+        while (to.exists()) to = File(bin, "${System.currentTimeMillis()}-${n++}-${f.name}")
+        if (!f.renameTo(to)) throw RemoteError("no_trash", "휴지통으로 옮기지 못해 지우지 않았어요")
+        to.path
+    }
+
+    override suspend fun restore(trashPath: String, path: String): RemoteFileEntry = io {
+        val src = file(trashPath)
+        val dest = file(path)
+        if (!src.exists()) throw RemoteError("not_found", "휴지통에서 찾지 못했어요")
+        dest.parentFile?.let { if (!it.isDirectory && !it.mkdirs()) throw RemoteError("permission", "원래 폴더를 만들 수 없어요") }
+        var to = dest
+        var n = 2
+        while (to.exists()) to = File(dest.parentFile, numbered(dest.name, n++))
+        if (!src.renameTo(to)) throw RemoteError("permission", "되살리지 못했어요")
+        entry(to)
     }
 
     override suspend fun read(path: String, offset: Long, max: Int): ByteArray = io {
@@ -220,6 +247,7 @@ class AndroidFilesHost : RemoteFilesHost {
 
     private companion object {
         const val PART = ".moonlet-part"
+        const val TRASH_DIR = ".moonlet-trash"
 
         /** '보고서.pdf' → '보고서 (2).pdf'(서버 files.numbered와 같다). */
         fun numbered(name: String, n: Int): String {

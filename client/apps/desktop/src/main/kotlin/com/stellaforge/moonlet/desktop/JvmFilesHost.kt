@@ -268,18 +268,58 @@ class JvmFilesHost : RemoteFilesHost {
         entry(target)
     }
 
-    override suspend fun trash(path: String) = io { trashNow(path(path)) }
+    override suspend fun trash(path: String) = io { trashNow(path(path)); Unit }
 
-    private fun trashNow(p: Path) {
+    override suspend fun trashTo(path: String): String? = io { trashNow(path(path)) }
+
+    /**
+     * 휴지통으로 보내고 휴지통 안 경로를 돌려준다(LEADER-1361 9번 — 되살리기가 쓴다). 못 알면 null(목록에는 보이지만 되살릴 수 없다).
+     * 맥: macOS 15+ `/usr/bin/trash -v`가 옮긴 자리를 찍는다(없으면 Desktop.moveToTrash). Windows: 휴지통 `$I` 기록에서 원래 경로가 같은 `$R` 파일.
+     */
+    private fun trashNow(p: Path): String? {
         if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) throw RemoteError("not_found", "파일이 없어요")
         if (windows) {
             val root = p.root?.toString() ?: throw RemoteError("no_trash", NO_TRASH)
             // 휴지통이 없는 드라이브에서는 휴지통 지우기가 영구 삭제가 된다 — 고정 디스크만(AR-51 3-2)
             if (runCatching { Kernel32.INSTANCE.GetDriveType(root) }.getOrNull() != DRIVE_FIXED) throw RemoteError("no_trash", NO_TRASH)
         }
+        if (!windows && File(MAC_TRASH).canExecute()) {
+            val proc = ProcessBuilder(MAC_TRASH, "-v", p.toString()).redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().readText()
+            if (proc.waitFor() != 0) throw RemoteError("no_trash", NO_TRASH)
+            return movedTo(out)
+        }
         val desktop = runCatching { Desktop.getDesktop() }.getOrNull()
         if (desktop == null || !desktop.isSupported(Desktop.Action.MOVE_TO_TRASH)) throw RemoteError("no_trash", NO_TRASH)
+        val started = System.currentTimeMillis()
         if (!desktop.moveToTrash(p.toFile())) throw RemoteError("no_trash", NO_TRASH)
+        return if (windows) runCatching { recycled(p, started) }.getOrNull() else null
+    }
+
+    /** Windows 휴지통에서 방금 [p]를 넣은 `$R` 파일 — 같은 드라이브 `$Recycle.Bin\<SID>\$I…`(원래 경로 기록) 중 [since] 뒤에 생긴 것. */
+    private fun recycled(p: Path, since: Long): String? {
+        val bin = p.root?.resolve("\$Recycle.Bin")?.toFile() ?: return null
+        val want = p.toAbsolutePath().toString()
+        return bin.listFiles().orEmpty().filter { it.isDirectory }.flatMap { it.listFiles().orEmpty().toList() }
+            .filter { it.name.startsWith("\$I") && it.lastModified() >= since - 5_000 }
+            .sortedByDescending { it.lastModified() }
+            .firstOrNull { recycledFrom(it.readBytes()).equals(want, ignoreCase = true) }
+            ?.let { File(it.parentFile, "\$R" + it.name.substring(2)).takeIf { r -> r.exists() }?.path }
+    }
+
+    override suspend fun restore(trashPath: String, path: String): RemoteFileEntry = io {
+        val src = path(trashPath)
+        val dest = path(path)
+        if (!Files.exists(src, LinkOption.NOFOLLOW_LINKS)) throw RemoteError("not_found", "휴지통에서 찾지 못했어요(휴지통을 비웠을 수 있어요)")
+        val name = dest.fileName?.toString() ?: throw RemoteError("bad_args", "경로가 올바르지 않아요")
+        dest.parent?.let { Files.createDirectories(it) }  // 원래 폴더가 없으면 만든다
+        var target = dest
+        var n = 2
+        while (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) target = dest.resolveSibling(numbered(name, n++))
+        Files.move(src, target)
+        // Windows: 짝인 $I 기록도 지운다(남으면 휴지통 창에 빈 줄이 남는다)
+        if (windows) src.fileName?.toString()?.takeIf { it.startsWith("\$R") }?.let { Files.deleteIfExists(src.resolveSibling("\$I" + it.substring(2))) }
+        entry(target)
     }
 
     override suspend fun read(path: String, offset: Long, max: Int): ByteArray = io {
@@ -353,6 +393,29 @@ class JvmFilesHost : RemoteFilesHost {
         const val PART = ".moonlet-part"
         private const val DRIVE_FIXED = 3
         private const val NO_TRASH = "휴지통에 넣을 수 없는 곳이에요(지우지 않았어요)"
+        private const val MAC_TRASH = "/usr/bin/trash"
+
+        /** `trash -v` 출력 `# Moved "<원래>" to "<휴지통 안>"`에서 휴지통 안 경로(서버 files_local.moved_to와 같다). */
+        fun movedTo(out: String): String? = out.lineSequence().map { it.trim() }
+            .firstOrNull { it.startsWith("# Moved ") && it.endsWith("\"") && "\" to \"" in it }
+            ?.let { it.substring(it.lastIndexOf("\" to \"") + 6, it.length - 1) }?.ifEmpty { null }
+
+        /**
+         * Windows 휴지통 `$I` 기록의 원래 경로. 판 2(Windows 10+): 8 판 · 8 크기 · 8 지운 때 · 4 글자 수 · UTF-16LE 경로.
+         * 판 1(Vista~8.1): 24바이트 뒤 520바이트 고정 칸. 못 읽으면 빈 글.
+         */
+        fun recycledFrom(b: ByteArray): String {
+            if (b.size < 28) return ""
+            val bb = ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            return when (bb.getLong(0)) {
+                2L -> {
+                    val chars = bb.getInt(24).coerceIn(0, (b.size - 28) / 2)
+                    String(b, 28, chars * 2, Charsets.UTF_16LE).trimEnd('\u0000')
+                }
+                1L -> String(b, 24, minOf(520, b.size - 24), Charsets.UTF_16LE).substringBefore('\u0000')
+                else -> ""
+            }
+        }
 
         /** '보고서.pdf' → '보고서 (2).pdf' (서버 files.numbered와 같다). */
         fun numbered(name: String, n: Int): String {

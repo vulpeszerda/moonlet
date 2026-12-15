@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import time
@@ -405,6 +406,14 @@ async def _local_write(app: FastAPI, user_id: int, op: str, args: dict, session:
     return {"ok": True, "done": done, "failed": failed}
 
 
+def batch_of(session: int | None, owner_said: Any) -> str | None:
+    """노바 쓰기 묶음 id — 같은 대화에서 같은 확인 말(owner_said)로 한 쓰기는 한 묶음이다(엔진이 '한 번 확인 = 그 계획 그대로만'을 지킨다)."""
+    said = " ".join(str(owner_said or "").split())
+    if session is None or not said:
+        return None
+    return f"{session}:{hashlib.sha1(said.encode()).hexdigest()[:10]}"
+
+
 async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session: int | None = None) -> dict[str, Any]:
     """도구 하나. 결과는 늘 {ok, …} — 실패는 {ok: False, error}(노바가 그대로 전한다). session은 엔진 대화 번호(local 읽기가 그 대화를 연 기기를 찾는다)."""
     if op not in OPS:
@@ -440,6 +449,8 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session
     if not target:
         return {"ok": False, "error": "target(기기 — 맥미니는 server, 연결된 PC는 그 기기 id, 이 휴대폰·이 PC는 local)을 줘라"}
     by = {"by": "nova"}
+    if op in WRITE_OPS and (b := batch_of(session, args.get("owner_said"))):
+        by["batch"] = b  # 한 번 확인에 한 여러 건 — [되돌리기] 한 번에 묶음 전부(LEADER-1361 9번)
     try:
         if op in FILE_OPS:
             return await _read_file(app, user_id, target, op, args, session)

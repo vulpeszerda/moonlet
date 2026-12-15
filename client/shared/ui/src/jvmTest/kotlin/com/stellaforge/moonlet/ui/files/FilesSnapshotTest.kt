@@ -46,6 +46,7 @@ import com.stellaforge.moonlet.core.files.FileRoots
 import com.stellaforge.moonlet.core.files.FileTarget
 import com.stellaforge.moonlet.core.files.TidyBrief
 import com.stellaforge.moonlet.core.files.TransferItem
+import com.stellaforge.moonlet.core.files.TrashEntry
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.MoonletTopBar
@@ -273,6 +274,11 @@ class FilesSnapshotTest {
             "files-backup-on" to { BackupSheet(true, BackupResult("2026-11-20T18:12:00Z", 24), null) },
             "files-backup-failed" to { BackupSheet(true, BackupResult("2026-11-20T18:12:00Z", 0, "맥미니에 닿지 않아요"), null) },
             "files-backup-running" to { BackupSheet(true, BackupResult("2026-11-20T18:12:00Z", 24), BackupProgress(12, 40)) },
+            // 휴지통·되돌리기(LEADER-1361 9번, UP-416 = C): 기기 카드 맨 아래 "휴지통" 줄(개수) · 휴지통 화면 · 폴더의 [되돌리기] 스낵바
+            "files-home-trash" to { Home(trash = mapOf("server" to 3)) },
+            "files-trash" to { Trash() },
+            "files-undo-snackbar" to { Undo(trashedMessage(3)) { Folder(dir(), prefs()) } },
+            "files-undo-nova" to { Undo(novaChangedMessage(14)) { Folder(dir(), prefs()) } },
         )
         for ((name, content) in phone) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content))
@@ -329,7 +335,7 @@ class FilesSnapshotTest {
     @Composable
     private fun Home(
         shown: List<TargetCard> = cards, nova: Boolean = false, waking: Set<String> = emptySet(), tidy: TidyBrief? = null,
-        lists: Boolean = false, offline: Boolean = false,
+        lists: Boolean = false, offline: Boolean = false, trash: Map<String, Int> = emptyMap(),
     ) {
         val opened = FILES_DIR to mapOf("t" to "server", "p" to "/Users/stella/Downloads")
         val all = cards.map { it.target }
@@ -352,7 +358,37 @@ class FilesSnapshotTest {
                     item { FavoritesCard(favoriteRows(favs, all), {}, onMenu = {}) }
                     item { RecentCard(recentRows(recent, all, now), false, {}, {}, {}) }
                 }
-                items(shown) { DeviceCard(it, opened, {}, {}, nowMillis = now, waking = it.target.id in waking, onWake = {}) }
+                items(shown) {
+                    DeviceCard(it, opened, {}, {}, nowMillis = now, waking = it.target.id in waking, onWake = {},
+                        trash = trash[it.target.id] ?: 0, onTrash = {})
+                }
+            }
+        }
+    }
+
+    /** 휴지통 화면(맥미니) — 앱 바 "휴지통 · 맥미니", 위 안내 한 줄, 줄마다 [되살리기]. 노바가 지운 줄은 둘째 줄 끝 "노바". */
+    @Composable
+    private fun Trash() {
+        val items = listOf(
+            TrashEntry(3, "server", "IMG_2041.jpg", "/Users/stella/Pictures/2026 가족여행/IMG_2041.jpg", "owner", "2026-11-20T18:30:00Z"),
+            TrashEntry(2, "server", "setup (1).exe", "/Users/stella/Downloads/setup (1).exe", "nova", "2026-11-20T09:40:00Z"),
+            TrashEntry(1, "server", "2025 영수증 묶음 — 병원·약국·보험 청구용 최종본.pdf", "/Users/stella/Documents/가족/2025 영수증 묶음 — 병원·약국·보험 청구용 최종본.pdf",
+                "owner", "2026-11-17T18:40:00Z"),
+        )
+        ScreenScaffold("휴지통 · 맥미니", loading = false, error = null, onBack = {}) {
+            TrashBody(items, setOf(), {}, nowMillis = now)
+        }
+    }
+
+    /** 앱 틀의 스낵바 자리에 [되돌리기] 스낵바를 띄운 화면. */
+    @Composable
+    private fun Undo(message: String, content: @Composable () -> Unit) {
+        val spot = remember { com.stellaforge.moonlet.ui.common.SnackbarSpot() }
+        Box(Modifier.fillMaxSize()) {
+            content()
+            com.stellaforge.moonlet.ui.common.FrameSnackbar(spot, 0.dp, Modifier.align(Alignment.BottomCenter))
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                spot.host.showSnackbar(message, actionLabel = UNDO, duration = androidx.compose.material3.SnackbarDuration.Indefinite)
             }
         }
     }

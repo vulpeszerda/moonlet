@@ -164,7 +164,15 @@ class RemoteFiles:
             code = str(f.get("code") or "failed")
             failed.append({"path": f.get("path"), "code": code,
                            "message": ERRORS[code][1] if code in ERRORS and code != "failed" else str(f.get("message") or ERRORS["failed"][1])})
-        return {"done": list(data.get("done") or []), "failed": failed}
+        done = list(data.get("done") or [])
+        # 새 앱은 items(휴지통 안 경로)도 보낸다. 옛 앱은 done만 — 그 줄은 trash_path 없이(되살리기는 "업데이트 필요")
+        got = {str(i.get("path")): i.get("trash_path") for i in data.get("items") or [] if isinstance(i, dict)}
+        items = [{"path": p, "trash_path": got.get(p) if isinstance(got.get(p), str) else None} for p in done]
+        return {"done": done, "items": items, "failed": failed}
+
+    async def restore(self, device_id: str, trash_path: str, path: str) -> dict[str, Any]:
+        """휴지통 안 [trash_path]를 원래 자리 [path]로(`fs_restore`, LEADER-1361 9번). 모르는 옛 앱은 needs_update."""
+        return await self._call(device_id, "fs_restore", {"trash_path": check_path(trash_path), "path": check_path(path)})
 
     # ---- 전송 ----
 

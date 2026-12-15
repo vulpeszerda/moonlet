@@ -132,4 +132,30 @@ class JvmFilesHostTest {
         assertEquals("not_dir", assertFailsWith<RemoteError> { host.move(dir.resolve("dup.txt").toString(), dir.resolve("dup.txt").toString()) }.code)
         assertEquals("bad_args", assertFailsWith<RemoteError> { host.move(docs.toString(), docs.toString()) }.code)
     }
+
+    /** 휴지통 되살리기(LEADER-1361 9번): 원래 폴더가 없으면 만들고, 같은 이름이 있으면 "이름 (2)". */
+    @Test
+    fun restoreMakesFolderAndNumbers() = runBlocking {
+        val bin = dir.resolve("bin").createDirectory()
+        bin.resolve("a.txt").writeText("a")
+        val back = host.restore(bin.resolve("a.txt").toString(), dir.resolve("없던 폴더").resolve("a.txt").toString())
+        assertEquals(dir.resolve("없던 폴더").resolve("a.txt").toString(), back.path)
+        bin.resolve("a.txt").writeText("a2")
+        val again = host.restore(bin.resolve("a.txt").toString(), dir.resolve("없던 폴더").resolve("a.txt").toString())
+        assertEquals("a (2).txt", again.name)
+        assertEquals("not_found", assertFailsWith<RemoteError> { host.restore(bin.resolve("a.txt").toString(), dir.resolve("x").toString()) }.code)
+    }
+
+    @Test
+    fun readsTrashRecords() {
+        assertEquals("/Users/s/.Trash/a 12.31.02.txt", JvmFilesHost.movedTo("# Moved \"/Users/s/a.txt\" to \"/Users/s/.Trash/a 12.31.02.txt\"\n"))
+        assertEquals(null, JvmFilesHost.movedTo("error"))
+        // Windows 10 휴지통 $I(판 2): 판 · 크기 · 때 · 글자 수 · UTF-16LE 경로(끝 0 포함)
+        val path = "C:\\Users\\s\\문서\\a.txt"
+        val name = (path + "\u0000").toByteArray(Charsets.UTF_16LE)
+        val rec = java.nio.ByteBuffer.allocate(28 + name.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putLong(2).putLong(5).putLong(0).putInt(path.length + 1).put(name).array()
+        assertEquals(path, JvmFilesHost.recycledFrom(rec))
+        assertEquals("", JvmFilesHost.recycledFrom(ByteArray(4)))
+    }
 }

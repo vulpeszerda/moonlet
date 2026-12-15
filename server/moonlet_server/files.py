@@ -375,22 +375,25 @@ class Transfers:
 
     # ---- 기록 ----
 
-    def record(self, entry: dict[str, Any], user_id: int | None = None) -> None:
+    def record(self, entry: dict[str, Any], user_id: int | None = None) -> int | None:
+        """files_log 한 줄. 그 줄 id(되돌리기가 찾는다 — LEADER-1361 9번)를 돌려준다. 기록이 실패하면 None."""
         entry = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "actor": f"user:{user_id}" if user_id else "",
                  **{k: v for k, v in entry.items() if v is not None or k in ("error",)}}
         # 서버 로그 파일에는 경로·이름을 쓰지 않는다(경로는 files_log에만).
         log.info("파일 %s target=%s ok=%s %sms", entry.get("op"), entry.get("target"), entry.get("ok"), entry.get("ms", 0))
         try:
             with self.db.open() as session:
-                store.add(session, LOG_COLLECTION, entry)
+                rid = store.add(session, LOG_COLLECTION, entry).id
                 old = list(session.scalars(select(Record.id).where(Record.collection == LOG_COLLECTION)
                                            .order_by(Record.id.desc()).offset(LOG_KEEP)))
                 if old:
                     for row in session.scalars(select(Record).where(Record.id.in_(old))):
                         session.delete(row)
                     session.commit()
+                return rid
         except Exception:
             log.exception("파일 기록 실패")
+            return None
 
     def recent(self, limit: int = 50) -> list[dict[str, Any]]:
         with self.db.open() as session:

@@ -409,6 +409,19 @@ class MoonletApi(
     internal suspend fun fileTrash(target: String, paths: List<String>): TrashResult =
         call(HttpMethod.Post, "${filesPath(target)}/trash") { setBody(TrashBody(paths)) }
 
+    // 휴지통·되돌리기(LEADER-1361 9번)
+    internal suspend fun fileTrashCounts(): com.stellaforge.moonlet.core.files.TrashCounts = call(HttpMethod.Get, "api/files/trash")
+
+    internal suspend fun fileTrashList(target: String): com.stellaforge.moonlet.core.files.TrashList = call(HttpMethod.Get, "${filesPath(target)}/trash")
+
+    internal suspend fun fileTrashRestore(target: String, id: Long): com.stellaforge.moonlet.core.files.RestoreResult =
+        call(HttpMethod.Post, "${filesPath(target)}/trash/$id/restore")
+
+    internal suspend fun fileUndo(logId: Long): com.stellaforge.moonlet.core.files.UndoResult =
+        call(HttpMethod.Post, "api/files/undo") { setBody(com.stellaforge.moonlet.core.files.UndoBody(logId)) }
+
+    internal suspend fun fileNovaChange(): com.stellaforge.moonlet.core.files.NovaChangeBox = call(HttpMethod.Get, "api/files/undo/nova")
+
     internal suspend fun fileDownload(target: String, path: String): Xfer =
         call<XferBox>(HttpMethod.Post, "${filesPath(target)}/download") { setBody(PathBody(path)) }.xfer
 

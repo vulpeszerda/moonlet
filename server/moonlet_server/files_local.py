@@ -34,13 +34,24 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".bmp",
 UF_HIDDEN = getattr(statmod, "UF_HIDDEN", 0x8000)
 
 
-def system_trash(path: Path) -> None:
-    """macOS 휴지통(`/usr/bin/trash`, macOS 15부터 기본). 실패하면 예외 — 지우지 않는다."""
+def system_trash(path: Path) -> str | None:
+    """macOS 휴지통(`/usr/bin/trash`, macOS 15부터 기본). 실패하면 예외 — 지우지 않는다.
+    휴지통 안 경로를 돌려준다(`-v`가 `# Moved "<원래>" to "<휴지통 안>"`을 찍는다 — 되살리기가 쓴다, LEADER-1361 9번). 못 읽으면 None."""
     if not Path(TRASH_BIN).exists():
         raise FilesError("no_trash")
-    result = subprocess.run([TRASH_BIN, str(path)], capture_output=True, timeout=60)
+    result = subprocess.run([TRASH_BIN, "-v", str(path)], capture_output=True, timeout=60)
     if result.returncode != 0:
         raise FilesError("no_trash")
+    return moved_to(result.stdout.decode("utf-8", errors="replace"))
+
+
+def moved_to(out: str) -> str | None:
+    """`trash -v` 출력에서 휴지통 안 경로. 이름에 따옴표가 있어도 되게 마지막 `" to "`로 자른다."""
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("# Moved ") and line.endswith('"') and '" to "' in line:
+            return line[line.rindex('" to "') + 6:-1] or None
+    return None
 
 
 def sips_thumb(path: Path, side: int) -> bytes:
@@ -210,7 +221,7 @@ class LocalFiles:
     kind = "server"
 
     def __init__(self, transfers: Transfers, protected: Path = PROTECTED,
-                 trash: Callable[[Path], None] = system_trash, thumb: Callable[[Path, int], bytes] = sips_thumb,
+                 trash: Callable[[Path], str | None] = system_trash, thumb: Callable[[Path, int], bytes] = sips_thumb,
                  home: Path | None = None):
         self.transfers = transfers
         self.protected = Path(os.path.realpath(protected))
@@ -441,18 +452,37 @@ class LocalFiles:
         return {"done": done, "failed": failed}
 
     async def trash(self, paths: list[str]) -> dict[str, Any]:
-        done, failed = [], []
+        """done = 보낸 원래 경로들(옛 앱 그대로) · items = [{path, trash_path}](되살리기용, trash_path는 못 알면 None)."""
+        done, items, failed = [], [], []
         for raw in paths:
             try:
                 p = self._abs(raw)
                 self._guard(p)
                 if not (p.exists() or p.is_symlink()):
                     raise FilesError("not_found")
-                await self._run(self.trash_fn, p)
+                moved = await self._run(self.trash_fn, p)
                 done.append(raw)
+                items.append({"path": raw, "trash_path": moved if isinstance(moved, str) else None})
             except FilesError as e:
                 failed.append({"path": raw, "code": e.code, "message": e.detail})
-        return {"done": done, "failed": failed}
+        return {"done": done, "items": items, "failed": failed}
+
+    async def restore(self, trash_path: str, path: str) -> dict[str, Any]:
+        """휴지통 안 [trash_path]를 원래 자리 [path]로(LEADER-1361 9번). 같은 이름이 있으면 "이름 (2)", 원래 폴더가 없으면 만든다."""
+        src, dest = self._abs(trash_path), self._abs(path)
+        self._guard(dest)
+
+        def go():
+            if not (src.exists() or src.is_symlink()):
+                raise FilesError("not_found", "휴지통에서 찾지 못했어요(휴지통을 비웠을 수 있어요)")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            target, n = dest, 2
+            while target.exists() or target.is_symlink():
+                target = dest.with_name(numbered(dest.name, n))
+                n += 1
+            shutil.move(str(src), str(target))
+            return entry(target)
+        return await self._run(go)
 
     # ---- 전송 ----
 
