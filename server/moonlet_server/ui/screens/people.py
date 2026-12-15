@@ -15,7 +15,7 @@ from ...people import dates as dt
 from ...people import gifts as people_gifts
 from ...people import store
 from ..compat import GLYPH_RENDERER, NEW_MARK_RENDERER
-from ..nodes import (back, badge, button, call, card, copy, count, empty_state, icon, icon_button, icon_item, list_group, list_item,
+from ..nodes import (back, badge, button, call, card, copy, count, empty_state, icon, icon_button, icon_item, list_item,
                      navigate, open_url, row, screen, section, sheet, text, toast)
 from ..registry import UiContext, UiError, ui_action, ui_screen
 
@@ -64,6 +64,11 @@ def _occ_title(o: store.Occ) -> str:
     return f"{o.title} ({n})" if n else o.title
 
 
+def _person_title(p) -> str:
+    """이름과 관계가 같으면('아버지' · '아버지') 이름만, 다르면 '이름 · 관계'(#1039)."""
+    return f"{p.name} · {p.relation}" if p.relation and p.relation != p.name else p.name
+
+
 def _person_sub(p, rows) -> str:
     parts = [store.date_text(r) for r in rows]
     parts += [x for x in (p.likes, store.budget_text(p.budget_won)) if x]
@@ -94,14 +99,15 @@ def people_list(ctx: UiContext) -> dict:
     nearest = {}
     for o in occs:
         nearest.setdefault(o.person.id, o)
-    upcoming = [section(f"다가오는 날 ({store.WITHIN}일 안)"), list_group(*[list_item(
+    # bg_grouped 화면의 목록은 card(padding="none")(DS — list_group은 흰 바탕 화면용, #1039).
+    upcoming = [section(f"다가오는 날 ({store.WITHIN}일 안)"), card(*[list_item(
         _occ_title(o), supporting=_occ_sub(o),
         leading=icon("cake" if o.row.kind == dt.BIRTHDAY else "favorite", color="accent"),
-        trailing=_d_chip(ctx, o.days), action=navigate(ITEM, id=o.row.id)) for o in soon])] if soon else [
+        trailing=_d_chip(ctx, o.days), action=navigate(ITEM, id=o.row.id)) for o in soon], padding="none")] if soon else [
         text(f"{store.WITHIN}일 안에 다가오는 날이 없어요", style="body_medium", color="text_muted")]
-    rows = [list_item(f"{p.name} · {p.relation}" if p.relation else p.name, supporting=_person_sub(p, by.get(p.id, [])),
+    rows = [list_item(_person_title(p), supporting=_person_sub(p, by.get(p.id, [])),
                       action=navigate(ITEM, id=nearest[p.id].row.id) if p.id in nearest else navigate(ITEM, p=p.id)) for p in plist]
-    return screen(PEOPLE_LABEL, *upcoming, section(f"사람 {len(plist)}명"), list_group(*rows),
+    return screen(PEOPLE_LABEL, *upcoming, section(f"사람 {len(plist)}명"), card(*rows, padding="none"),
                   actions=actions, topics=TOPICS, bg="bg_grouped")
 
 
@@ -154,7 +160,7 @@ def _made_sections(ctx: UiContext, o: store.Occ, n_tones: int) -> list:
              row(button("복사", copy(o.rem.draft, "초안을 복사했어요"), variant="tonal", icon="content_copy"),
                  button("다시 쓰기", call("redraft"), variant="text"), spacing="sm", wrap=True), spacing="sm"),
         section(f"선물 후보 · 예산 {budget}" if budget else "선물 후보"),
-        list_group(*gifts),
+        card(*gifts, padding="none"),
     ]
 
 
