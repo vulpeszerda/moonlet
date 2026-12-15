@@ -91,6 +91,7 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
@@ -331,6 +332,10 @@ class MoonletApi(
     /** 기기 별칭 바꾸기 — 빈 글이면 원래 이름으로(LEADER-1361 1번). 바뀐 대상을 돌려준다. */
     internal suspend fun fileTargetName(target: String, name: String): FileTarget =
         call(HttpMethod.Post, "api/files/targets/${target.encodeURLParameter()}/name") { setBody(TargetNameBody(name)) }
+
+    /** 꺼진 PC 깨우기(Wake-on-LAN, LEADER-1361 2번) — 서버가 신호만 보낸다. 켜졌는지는 targets로 본다. */
+    internal suspend fun fileWake(target: String): JsonObject =
+        call(HttpMethod.Post, "api/files/targets/${target.encodeURLParameter()}/wake")
 
     internal suspend fun fileRoots(target: String): FileRoots = call(HttpMethod.Get, "${filesPath(target)}/list?path=")
 

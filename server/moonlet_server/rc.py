@@ -23,7 +23,8 @@ from sqlalchemy import select
 
 from .config import Settings
 from .db import Database
-from .models import Device, FileDeviceName, Record, User
+from . import wake
+from .models import Device, FileDeviceName, FileDeviceWake, Record, User
 from .realtime import Connection, ConnectionHub
 from .ui import store
 
@@ -292,7 +293,26 @@ class RemoteControl:
         self._last_state[connection.device_id] = state
         if (state.get("host"), state.get("os")) != (before.get("host"), before.get("os")):
             self._save_name(connection.device_id, state.get("host"), state.get("os"))
+        # 깨우기 정보(LEADER-1361 2번): 데스크톱 앱이 알린 MAC·사설 IP. 바뀌었을 때만 남긴다
+        net = (frame.get("mac"), frame.get("ip"))
+        if net != (before.get("mac"), before.get("ip")):
+            self._save_wake(connection.device_id, *net)
+        state["mac"], state["ip"] = net
         log.info("원격 조종 상태 device=%s enabled=%s until=%s", connection.device_id, state["enabled"], state["until"])
+
+    def _save_wake(self, device_id: str, mac: Any, ip: Any) -> None:
+        mac = wake.normal_mac(mac)
+        if not mac:
+            return
+        ip = wake.private_ip(ip)
+        try:
+            with self.db.open() as session:
+                row = session.get(FileDeviceWake, device_id) or FileDeviceWake(device_id=device_id, mac=mac)
+                row.mac, row.ip, row.updated_at = mac, ip, datetime.now(UTC)
+                session.add(row)
+                session.commit()
+        except Exception:  # 깨우기 정보도 덤 — 상태 처리를 막지 않는다
+            log.exception("깨우기 정보 저장 실패 device=%s", device_id)
 
     def _save_name(self, device_id: str, host: Any, os_name: Any) -> None:
         """기기가 알린 이름·OS를 file_device_names에 남긴다 — 꺼지거나 서버를 다시 켜도 이름으로 보이게(LEADER-1361 1번)."""

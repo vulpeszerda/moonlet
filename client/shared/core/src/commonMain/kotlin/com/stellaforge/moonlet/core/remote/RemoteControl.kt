@@ -472,6 +472,8 @@ class RemoteControlAgent(
             put("enabled", s.enabled)
             put("host", host?.hostName ?: files?.hostName.orEmpty())
             files?.let { put("os", it.os) }
+            // 깨우기 정보(LEADER-1361 2번): 꺼진 뒤 맥미니가 이 PC를 네트워크로 켤 때 쓴다
+            runCatching { files?.network() }.getOrNull()?.let { (mac, ip) -> put("mac", mac); put("ip", ip) }
             if (screen != null) {
                 putJsonObject("screen") {
                     put("w", screen.w)

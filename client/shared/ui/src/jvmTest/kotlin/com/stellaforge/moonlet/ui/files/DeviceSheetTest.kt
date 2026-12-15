@@ -57,6 +57,43 @@ class DeviceSheetTest {
         assertEquals(0, pressHead(local, openable = false))
     }
 
+    /** 카드 머리 오른쪽 끝(알약·[켜기] 자리)을 위아래로 훑어 누른다. (켜기 부른 수, 시트 부른 수). */
+    private fun pressHeadEnd(t: FileTarget): Pair<Int, Int> {
+        var woke = 0
+        var opened = 0
+        val scene = ImageComposeScene(360, 200, Density(1f)) {
+            MoonletTheme { Column { DeviceCard(TargetCard(t, null, emptyList(), null), null, {}, { opened++ }, onWake = { woke++ }) } }
+        }
+        try {
+            var ms = 0L
+            scene.render(0)
+            for (y in 8..72 step 8) {
+                ms += 1_000
+                val at = Offset(322f, y.toFloat())
+                scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = ms)
+                scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = ms + 10)
+                scene.render((ms + 16) * 1_000_000L)
+                scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = ms + 60)
+                scene.render((ms + 600) * 1_000_000L)
+            }
+        } finally {
+            scene.close()
+        }
+        return woke to opened
+    }
+
+    @Test
+    fun wakeButtonOnlyForWakeableOfflinePc() {
+        // 깨울 수 있는 꺼진 PC: 알약 자리의 [켜기]를 누르면 켜기만 부른다(LEADER-1361 2번)
+        assertTrue(pressHeadEnd(off.copy(wakeable = true)).first >= 1, "[켜기]를 눌러도 켜기를 안 부른다")
+        // 깨울 수 없는 기기는 지금처럼 알약 — 그 자리를 누르면 시트
+        val (woke, opened) = pressHeadEnd(off)
+        assertEquals(0, woke)
+        assertTrue(opened >= 1)
+        assertEquals(false, canWake(pc.copy(wakeable = true)))  // 켜진 기기는 [켜기] 없음
+        assertEquals(true, canWake(off.copy(wakeable = true)))
+    }
+
     /** 이름 창을 띄운 채 화면을 촘촘히 눌러 [확인]이 부른 값들을 모은다. */
     private fun okValues(initial: String, allowBlank: Boolean): List<String> {
         val got = mutableListOf<String>()

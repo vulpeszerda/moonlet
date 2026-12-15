@@ -23,6 +23,8 @@ class FilesRepository internal constructor(private val api: MoonletApi, private 
     suspend fun targets(): List<FileTarget> = api.fileTargets()
     /** 기기 별칭 바꾸기(빈 글 = 원래 이름으로). */
     suspend fun renameTarget(target: String, name: String): FileTarget = api.fileTargetName(target, name.trim())
+    /** 꺼진 PC에 깨우기 신호(Wake-on-LAN). 켜졌는지는 [targets]로 다시 본다. */
+    suspend fun wake(target: String) { api.fileWake(target) }
     suspend fun roots(target: String): FileRoots =
         if (target == LOCAL_TARGET) onLocal {r -> r.roots().let { FileRoots(it.home, it.roots.map { (n, p) -> FileRoot(n, p) }, it.sep, it.os) } }
         else api.fileRoots(target)

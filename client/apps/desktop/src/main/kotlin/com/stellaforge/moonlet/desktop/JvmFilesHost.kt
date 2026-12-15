@@ -6,6 +6,8 @@ import com.stellaforge.moonlet.core.remote.RemoteFileList
 import com.stellaforge.moonlet.core.remote.RemoteFileRoots
 import com.stellaforge.moonlet.core.remote.RemoteFileWriter
 import com.stellaforge.moonlet.core.remote.RemoteFilesHost
+import com.stellaforge.moonlet.core.remote.NetCard
+import com.stellaforge.moonlet.core.remote.pickNetwork
 import com.sun.jna.platform.win32.Kernel32
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,7 +17,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URLConnection
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -46,6 +50,15 @@ class JvmFilesHost : RemoteFilesHost {
     override val hostName: String =
         System.getenv("COMPUTERNAME") ?: runCatching { InetAddress.getLocalHost().hostName.removeSuffix(".local") }.getOrDefault("PC")
     override val os: String = if (windows) "windows" else "macos"
+
+    /** 켜져 있는 실제 카드의 MAC·사설 IPv4(유선 우선) — 꺼진 뒤 깨우기용(LEADER-1361 2번). */
+    override fun network(): Pair<String, String>? = pickNetwork(
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.isVirtual }.mapNotNull { n ->
+            val mac = n.hardwareAddress?.takeIf { it.size == 6 } ?: return@mapNotNull null
+            val ip = n.inetAddresses.toList().filterIsInstance<Inet4Address>().firstOrNull { it.isSiteLocalAddress } ?: return@mapNotNull null
+            NetCard(n.name.orEmpty(), n.displayName.orEmpty(), mac.joinToString(":") { "%02x".format(it) }, ip.hostAddress)
+        },
+    )
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
         try {

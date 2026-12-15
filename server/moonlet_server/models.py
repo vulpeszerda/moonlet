@@ -147,6 +147,32 @@ class FileDeviceName(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class FileDirCache(Base):
+    """꺼진 기기의 "마지막으로 본 목록"(LEADER-1361 2번, UX-434). 기기 폴더를 읽을 때마다 기기마다 최근 50개까지 남긴다.
+
+    path ""는 시작 정보(roots). entries는 그때 받은 응답 그대로(JSON). 새 빈 표(UP-76)."""
+
+    __tablename__ = "file_dir_cache"
+    __table_args__ = (UniqueConstraint("device_id", "path"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(64), index=True)
+    path: Mapped[str] = mapped_column(String(4096))
+    entries: Mapped[dict[str, Any]] = mapped_column(JSON)
+    seen_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class FileDeviceWake(Base):
+    """데스크톱 기기가 켜져 있을 때 알린 MAC 주소(유선 우선)와 사설 IP — 꺼진 뒤 Wake-on-LAN으로 깨울 때 쓴다(LEADER-1361 2번). 새 빈 표(UP-76)."""
+
+    __tablename__ = "file_device_wake"
+
+    device_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mac: Mapped[str] = mapped_column(String(17))
+    ip: Mapped[str | None] = mapped_column(String(45))
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class Message(Base):
     __tablename__ = "messages"
 

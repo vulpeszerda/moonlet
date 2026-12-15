@@ -225,6 +225,16 @@ internal fun localTarget(os: String?): FileTarget? = os?.let {
     FileTarget(LOCAL_TARGET, if (it == "android") "이 휴대폰" else "이 PC", "local", it, online = true, ready = true)
 }
 
+/** 데스크톱 기기의 위치 줄: 홈 + 홈 목록([names])에 있는 다운로드·데스크톱·문서(기기가 많으면 다운로드만) + 드라이브. */
+internal fun desktopPlaces(roots: FileRoots, names: Set<String>, few: Boolean): List<Place> {
+    val wanted = if (few) listOf("Downloads" to "다운로드", "Desktop" to "데스크톱", "Documents" to "문서") else listOf("Downloads" to "다운로드")
+    return buildList {
+        add(Place("홈", roots.home, false))
+        wanted.filter { it.first in names }.forEach { (dir, label) -> add(Place(label, child(roots.home, dir, roots.sep), false)) }
+        roots.roots.forEach { add(Place(it.name, it.path, true)) }
+    }
+}
+
 /** Android 이 휴대폰의 위치 줄(다운로드·문서·내장 저장소). */
 internal fun androidPlaces(home: String) = listOf(
     Place("다운로드", child(home, "Download", "/"), false),
@@ -300,22 +310,49 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     }
 
     private suspend fun card(t: FileTarget, few: Boolean): TargetCard {
-        if (!t.ready) return TargetCard(t, null, emptyList(), null)
+        // 꺼진 기기도 서버가 기억한 시작 정보가 있으면 위치 줄을 보인다(누르면 마지막으로 본 목록, LEADER-1361 2번). 기억이 없으면 지금처럼 머리만
+        if (!t.ready && t.reason != "offline") return TargetCard(t, null, emptyList(), null)
         return try {
             val roots = host.core.files.roots(t.id)
             // 이 휴대폰 = 다운로드·문서·내장 저장소(UX-304 2절). 허용 전에는 목록을 못 읽으니 있는지 보지 않는다
             if (t.os == "android") return TargetCard(t, roots, androidPlaces(roots.home), null)
             // 홈·다운로드·데스크톱·문서는 홈 목록에 그 폴더가 있을 때만(UX 2-2). 기기가 4대를 넘으면 홈·다운로드·드라이브만
             val names = runCatching { host.core.files.list(t.id, roots.home).entries.filter { it.isDir }.map { it.name }.toSet() }.getOrDefault(emptySet())
-            val wanted = if (few) listOf("Downloads" to "다운로드", "Desktop" to "데스크톱", "Documents" to "문서") else listOf("Downloads" to "다운로드")
-            val places = buildList {
-                add(Place("홈", roots.home, false))
-                wanted.filter { it.first in names }.forEach { (dir, label) -> add(Place(label, child(roots.home, dir, roots.sep), false)) }
-                roots.roots.forEach { add(Place(it.name, it.path, true)) }
-            }
-            TargetCard(t, roots, places, null)
+            TargetCard(t, roots, desktopPlaces(roots, names, few), null)
         } catch (e: ApiException) {
-            TargetCard(t, null, emptyList(), e.message)
+            if (!t.ready) TargetCard(t, null, emptyList(), null) else TargetCard(t, null, emptyList(), e.message)
+        }
+    }
+
+    /** 켜는 중인 기기 id — [켜기]가 "켜는 중…"으로 바뀐다. */
+    val waking = mutableStateListOf<String>()
+
+    /**
+     * [켜기](LEADER-1361 2번): 맥미니가 깨우기 신호를 보내고, [WAKE_WAIT_MS] 안에 기기가 연결되면 카드를 다시 만들어 연다.
+     * 넘으면 스낵바로 그 PC 설정을 안내한다.
+     */
+    fun wake(t: FileTarget) {
+        if (t.id in waking) return
+        waking += t.id
+        host.scope.launch {
+            try {
+                host.core.files.wake(t.id)
+                val until = WAKE_WAIT_MS / WAKE_POLL_MS
+                for (i in 0 until until) {
+                    delay(WAKE_POLL_MS)
+                    recheck()
+                    val now = cards?.firstOrNull { it.target.id == t.id }?.target
+                    if (now?.online == true) {
+                        if (sheet?.id == t.id) sheet = now
+                        return@launch
+                    }
+                }
+                host.toast(WAKE_FAILED)
+            } catch (e: ApiException) {
+                host.toast(e.message)
+            } finally {
+                waking -= t.id
+            }
         }
     }
 
@@ -366,7 +403,8 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                                 val access = host.core.localAccess
                                 if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
                                 else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
-                            }, onHead = if (card.target.id == LOCAL_TARGET) null else ({ sheet = card.target }))
+                            }, onHead = if (card.target.id == LOCAL_TARGET) null else ({ sheet = card.target }),
+                                waking = card.target.id in waking, onWake = { wake(card.target) })
                         }
                     }
                     // 폴더 화면의 🔍와 같은 자리·같은 부품 — 바닥에 떠 있다(고정 영역은 앱 바 하나 그대로)
@@ -379,7 +417,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
             val close = { sheet = null }
             BottomSheet(close) {
                 SheetFrame(t.name, close) {
-                    DeviceSheetBody(t, onRename = { naming = t })
+                    DeviceSheetBody(t, onRename = { naming = t }, waking = t.id in waking, onWake = { wake(t) })
                 }
             }
         }
@@ -441,7 +479,9 @@ internal fun Reader(host: NativeHost, r: ReadRequest, onChange: (ReadRequest?) -
  * 8번 자동 백업이 "이 휴대폰" 설정 자리로 쓸 예정 — 지금 이 휴대폰/이 PC 카드는 시트를 열지 않는다.
  */
 @Composable
-internal fun DeviceSheetBody(t: FileTarget, onRename: () -> Unit, nowMillis: Long? = null) {
+internal fun DeviceSheetBody(
+    t: FileTarget, onRename: () -> Unit, nowMillis: Long? = null, waking: Boolean = false, onWake: (() -> Unit)? = null,
+) {
     val c = MoonletTheme.colors
     Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
         if (!t.ready) {
@@ -451,9 +491,20 @@ internal fun DeviceSheetBody(t: FileTarget, onRename: () -> Unit, nowMillis: Lon
         (if (nowMillis != null) deviceInfoLines(t, nowMillis) else deviceInfoLines(t)).forEach {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = c.text)
         }
+        // 깨울 수 있는 꺼진 PC면 카드 머리와 같은 [켜기](LEADER-1361 2번)
+        if (canWake(t) && onWake != null) WakeButton(waking, onWake, Modifier.fillMaxWidth().testTag("sheet-wake"))
         MoonletButton("이름 바꾸기", onRename, Modifier.fillMaxWidth().testTag("device-rename"), variant = ButtonVariant.TONAL)
     }
 }
+
+/** 꺼져 있고 맥미니가 깨울 수 있는 데스크톱인가 — [켜기]를 보인다. */
+internal fun canWake(t: FileTarget) = !t.online && t.wakeable && t.kind == "desktop"
+
+/** [켜기] — 누르면 "켜는 중…"(진행 원)으로 바뀌고 다시 눌러도 무시한다. */
+@Composable
+internal fun WakeButton(waking: Boolean, onWake: () -> Unit, modifier: Modifier = Modifier, small: Boolean = false) =
+    MoonletButton(if (waking) "켜는 중…" else "켜기", onWake, modifier, variant = ButtonVariant.TONAL, loading = waking,
+        padding = if (small) PaddingValues(horizontal = Space.MD) else null)
 
 /** 기기 이름 창의 [확인]: 빈 칸이면 별칭을 지워 원래 이름으로 돌린다. 결과 토스트 글. */
 internal fun renamedToast(typed: String) = if (typed.isBlank()) "원래 이름으로 돌렸어요" else "이름을 바꿨어요"
@@ -462,6 +513,8 @@ internal fun renamedToast(typed: String) = if (typed.isBlank()) "원래 이름�
 internal fun DeviceCard(
     card: TargetCard, opened: Pair<String, Map<String, String>>?, onPlace: (Place) -> Unit, onHead: (() -> Unit)?,
     nowMillis: Long? = null,
+    waking: Boolean = false,
+    onWake: (() -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     val t = card.target
@@ -490,7 +543,9 @@ internal fun DeviceCard(
                 Text(t.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = if (t.ready) c.text else c.textMuted)
                 sub?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = c.textMuted) }
             }
-            if (!t.ready) StatusIndicator(reasonPill(t.reason), if (t.reason == "offline") "idle" else "blocked")
+            // 깨울 수 있는 꺼진 PC는 알약 자리에 [켜기](LEADER-1361 2번), 그 밖은 지금처럼 알약
+            if (canWake(t) && onWake != null) WakeButton(waking, onWake, Modifier.testTag("wake-${t.id}"), small = true)
+            else if (!t.ready) StatusIndicator(reasonPill(t.reason), if (t.reason == "offline") "idle" else "blocked")
         }
         card.error?.let { Text(it, color = c.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.MD)) }
         if (card.places.isNotEmpty()) {
@@ -550,6 +605,9 @@ internal open class DirState(val target: String, val targetName: String, val pat
     var truncated by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
+    /** 기기가 꺼져 서버가 기억한 목록([seenAt]에 본 것)을 보이는 중 — 폴더 들어가기만 된다(LEADER-1361 2번). */
+    var stale by mutableStateOf(false)
+    var seenAt by mutableStateOf<String?>(null)
     val selected = mutableStateListOf<String>()
     var anchor: String? = null
     val search = ScreenSearchState()
@@ -564,7 +622,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
     /** 띄운 뷰어 — 화면 상태에 둔다: 뷰어에서 노바를 열었다 돌아와도 같은 책을 다시 띄운다(UX-397). */
     var reading by mutableStateOf<ReadRequest?>(null)
 
-    override suspend fun thumb(path: String): ByteArray? = runCatching { host.core.files.thumb(target, path) }.getOrNull()
+    override suspend fun thumb(path: String): ByteArray? = if (stale) null else runCatching { host.core.files.thumb(target, path) }.getOrNull()
 
     override fun load() {
         host.scope.launch {
@@ -574,6 +632,9 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 entries = l.entries
                 total = l.total
                 truncated = l.truncated
+                stale = l.stale
+                seenAt = l.seenAt
+                if (stale) selected.clear()
                 error = null
             } catch (e: ApiException) {
                 host.apiError(e)
@@ -650,8 +711,22 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 else -> open(e)
             }
         }
+        // 꺼진 기기의 기억한 목록: 기억한 폴더만 들어간다(먼저 물어 보고, 없으면 스낵바). 파일 누르기·받기·바꾸기는 없다
+        fun openStale(p: String) {
+            host.scope.launch {
+                try {
+                    host.core.files.list(target, p)
+                    host.push(FILES_DIR, nextDirParams(host.link, p))
+                } catch (x: ApiException) {
+                    snackbar.showSnackbar(if (x.code == "offline") STALE_UNSEEN else x.message, withDismissAction = true)
+                }
+            }
+        }
         val body: @Composable () -> Unit = {
-            if (readingOnly) FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = {},
+            if (stale) FolderBody(this, host.listState, shown, wide, prefs, onTap = { e, _, _ -> if (e.isDir) openStale(e.path) }, onLong = {},
+                onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null }, download = null, rename = null, trash = null,
+                onPath = ::openStale, onAdd = null, copyPath = { copyPaths(listOf(it.path)) }, notice = staleNotice(seenAt))
+            else if (readingOnly) FolderBody(this, host.listState, shown, wide, prefs, onTap = ::tap, onLong = {},
                 onMenu = { menuFor = it }, menuFor = menuFor, closeMenu = { menuFor = null }, download = null, rename = null, trash = null,
                 onPath = { p -> host.push(FILES_DIR, nextDirParams(host.link, p)) },
                 onAdd = null, copyPath = { copyPaths(listOf(it.path)) }, supporting = { readingSupporting(target, it) })
@@ -812,6 +887,8 @@ internal fun FolderBody(
     /** 줄 아래 글(서재 = 크기·진행, 돌려준 값이 null이면 줄 없음). 이 칸이 null이면 지금의 크기·수정일. */
     supporting: ((FileEntry) -> String?)? = null,
     gridState: androidx.compose.foundation.lazy.grid.LazyGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(),
+    /** 목록 맨 위 안내 한 줄(꺼진 기기의 "…에 본 목록", LEADER-1361 2번). */
+    notice: String? = null,
 ) {
     val c = MoonletTheme.colors
     val barInset = LocalBottomBarInset.current
@@ -864,6 +941,10 @@ internal fun FolderBody(
     }
     val headItems: @Composable () -> Unit = {
         PathBar(parts, onPath, Modifier.padding(horizontal = Inset.PAGE - 6.dp))
+        notice?.let {
+            Text(it, style = MaterialTheme.typography.labelMedium, color = c.textMuted,
+                modifier = Modifier.padding(horizontal = Inset.PAGE, vertical = Space.XS).testTag("stale-note"))
+        }
         if (wide && !prefs.grid) FileColumns(prefs.sort, prefs.desc, prefs::sortBy)
     }
     Box(Modifier.fillMaxSize().bleed(ScreenSide)) {
