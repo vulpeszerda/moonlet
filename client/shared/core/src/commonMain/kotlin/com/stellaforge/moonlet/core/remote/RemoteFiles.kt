@@ -86,7 +86,14 @@ interface RemoteFilesHost {
     suspend fun read(path: String, offset: Long, max: Int): ByteArray
     /** 올리기 받는 쪽. [onConflict]: fail(있으면 exists) · rename("이름 (2).확장자") · replace(있던 파일은 휴지통 — 못 넣으면 no_trash). */
     suspend fun openWrite(path: String, onConflict: String): RemoteFileWriter
+    /** 홈이 있는 디스크 사용량(저장 공간 분석, 파일 메뉴 개선 10번). 못 하는 플랫폼은 `unsupported`. */
+    suspend fun usage(): RemoteDiskUsage = throw RemoteError("unsupported", "이 기기는 저장 공간을 볼 수 없어요")
+    /** 파일 [path]의 앞 [limit]바이트(null이면 전체) 내용 해시(SHA-256 hex) — 중복 찾기가 쓴다. 읽은 뒤 연 때(atime)는 되돌린다. */
+    suspend fun digest(path: String, limit: Long? = null): String = throw RemoteError("unsupported", "이 기기는 중복 찾기를 할 수 없어요")
 }
+
+/** 디스크 사용량(바이트). used = total - free. */
+data class RemoteDiskUsage(val total: Long, val used: Long, val free: Long)
 
 /** 서버와의 파일 내용 HTTP. [MoonletApi]의 전송 길을 감싼다(시험에서는 가짜). */
 interface RemoteTransferApi {
@@ -254,6 +261,104 @@ suspend fun searchNames(
         }
     }
     return RemoteSearchResult(found, false, false)
+}
+
+/*
+ * 저장 공간 분석(파일 메뉴 개선 10번, 결정 UP-421 = A) — 서버 `files_storage.py`와 같은 규칙. 연결된 PC(`fs_scan`)와 이 휴대폰·이 PC가 같이 쓴다.
+ * large: 큰 순서 [SCAN_LARGE_MAX]개. dup: 크기가 같은 것끼리 묶고 내용 해시로 확인, [SCAN_DUP_MIN] 미만은 건너뜀, 아낄 크기 순서 [SCAN_DUP_MAX]묶음,
+ * 묶음 안은 오래된(바꾼 때가 이른) 것부터. 숨은 폴더·`Library`·`Android/data`는 들어가지 않는다. [timeoutMs]가 지나면 거기까지 + partial.
+ */
+const val SCAN_TIMEOUT_MS = 60_000L
+const val SCAN_LARGE_MAX = 50
+const val SCAN_DUP_MAX = 30
+const val SCAN_DUP_MIN = 1024L * 1024
+private const val SCAN_HEAD = 64L * 1024
+
+/** 한 무리(중복 찾기) — [files]는 오래된 것부터. */
+data class RemoteDupGroup(val size: Long, val save: Long, val files: List<RemoteFileEntry>)
+
+data class RemoteScan(val path: String, val entries: List<RemoteFileEntry>, val groups: List<RemoteDupGroup>, val partial: Boolean, val files: Int)
+
+private fun scanSkip(e: RemoteFileEntry): Boolean {
+    if (e.name.startsWith(".") || e.hidden || e.name == "Library") return true
+    val parts = e.path.replace('\\', '/').trimEnd('/').split('/')
+    return parts.size >= 2 && parts[parts.size - 2] == "Android" && parts.last() == "data"
+}
+
+suspend fun scanStorage(
+    host: RemoteFilesHost,
+    path: String?,
+    kind: String,
+    timeoutMs: Long = SCAN_TIMEOUT_MS,
+    time: kotlin.time.TimeSource = kotlin.time.TimeSource.Monotonic,
+): RemoteScan {
+    if (kind != "large" && kind != "dup") throw RemoteError("bad_args", "kind는 large|dup입니다")
+    val started = time.markNow()
+    var partial = false
+    fun over(): Boolean {
+        if (!partial && started.elapsedNow().inWholeMilliseconds >= timeoutMs) partial = true
+        return partial
+    }
+    val root = path?.takeIf { it.isNotEmpty() } ?: host.roots().home
+    val stack = ArrayDeque<String>().apply { addLast(root) }
+    val files = mutableListOf<RemoteFileEntry>()
+    var count = 0
+    while (stack.isNotEmpty() && !over()) {
+        val list = try {
+            host.list(stack.removeLast(), 5000)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (count == 0 && stack.isEmpty() && e is RemoteError) throw e  // 고른 폴더 자체를 못 열면 그 이유 그대로
+            continue
+        }
+        for (e in list.entries) {
+            if (scanSkip(e)) continue
+            when (e.kind) {
+                "dir" -> stack.addLast(e.path)
+                "file" -> { count++; if (kind == "large" || e.size >= SCAN_DUP_MIN) files += e }
+            }
+        }
+    }
+    if (kind == "large") {
+        val top = files.sortedWith(compareByDescending<RemoteFileEntry> { it.size }.thenBy { it.path }).take(SCAN_LARGE_MAX)
+        return RemoteScan(root, top, emptyList(), partial, count)
+    }
+    val candidates = files.groupBy { it.size }.values.filter { it.size >= 2 }.sortedByDescending { it[0].size * (it.size - 1) }
+    suspend fun split(items: List<RemoteFileEntry>, limit: Long?): List<List<RemoteFileEntry>> {
+        val by = LinkedHashMap<String, MutableList<RemoteFileEntry>>()
+        for (e in items) {
+            if (over()) break
+            val h = try { host.digest(e.path, limit) } catch (x: CancellationException) { throw x } catch (x: Throwable) { continue }
+            by.getOrPut(h) { mutableListOf() } += e
+        }
+        return by.values.filter { it.size >= 2 }
+    }
+    val groups = mutableListOf<RemoteDupGroup>()
+    for (same in candidates) {
+        if (over()) break
+        val size = same[0].size
+        val heads = if (size > SCAN_HEAD) split(same, SCAN_HEAD) else listOf(same)
+        for (head in heads) for (g in split(head, null)) {
+            groups += RemoteDupGroup(size, size * (g.size - 1), g.sortedWith(compareBy<RemoteFileEntry> { it.mtime }.thenBy { it.path }))
+        }
+    }
+    val top = groups.sortedWith(compareByDescending<RemoteDupGroup> { it.save }.thenBy { it.files[0].path }).take(SCAN_DUP_MAX)
+    return RemoteScan(root, emptyList(), top, partial, count)
+}
+
+internal fun RemoteScan.toJson(): JsonObject = buildJsonObject {
+    put("path", path)
+    put("partial", partial)
+    put("files", files)
+    put("entries", kotlinx.serialization.json.JsonArray(entries.map { it.toJson() }))
+    put("groups", kotlinx.serialization.json.JsonArray(groups.map { g ->
+        buildJsonObject {
+            put("size", g.size)
+            put("save", g.save)
+            put("files", kotlinx.serialization.json.JsonArray(g.files.map { it.toJson() }))
+        }
+    }))
 }
 
 internal fun RemoteFileEntry.toJson(): JsonObject = buildJsonObject {

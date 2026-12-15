@@ -6,6 +6,7 @@ import com.stellaforge.moonlet.core.remote.RemoteError
 import com.stellaforge.moonlet.core.remote.RemoteFileEntry
 import com.stellaforge.moonlet.core.remote.RemoteFilesHost
 import com.stellaforge.moonlet.core.remote.RemoteTransferApi
+import com.stellaforge.moonlet.core.remote.scanStorage
 import com.stellaforge.moonlet.core.remote.searchNames
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -46,6 +47,19 @@ class FilesRepository internal constructor(private val api: MoonletApi, private 
         if (target == LOCAL_TARGET) onLocal { r ->
             searchNames(r, q).let { FileSearch(it.entries.map { e -> e.toEntry().copy(match = "name") }, it.truncated, it.timedOut) }
         } else api.fileSearch(target, q)
+    /** 기기 시트의 사용량 막대(파일 메뉴 개선 10번). 이 기기는 앱이 직접(서버를 거치지 않는다). */
+    suspend fun usage(target: String): FileUsage =
+        if (target == LOCAL_TARGET) onLocal { r -> r.usage().let { FileUsage(it.total, it.used, it.free) } } else api.fileUsage(target)
+
+    /** 큰 파일([kind] "large")·중복 파일("dup") 찾기 — [path]가 없으면 그 기기 홈. 이 기기는 앱이 직접 같은 규칙([scanStorage])으로. */
+    suspend fun scan(target: String, kind: String, path: String? = null): FileScan =
+        if (target == LOCAL_TARGET) onLocal { r ->
+            scanStorage(r, path, kind).let { s ->
+                FileScan(s.path, s.entries.map { it.toEntry() },
+                    s.groups.map { g -> DupGroup(g.size, g.save, g.files.map { it.toEntry() }) }, s.partial)
+            }
+        } else api.fileScan(target, kind, path)
+
     suspend fun stat(target: String, path: String): FileEntry =
         if (target == LOCAL_TARGET) onLocal {it.stat(path).toEntry() } else api.fileStat(target, path)
     suspend fun text(target: String, path: String): FileText =

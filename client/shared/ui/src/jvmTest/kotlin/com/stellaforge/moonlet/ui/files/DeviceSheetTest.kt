@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /**
  * 기기 시트(LEADER-1361 1번): 기기 카드 머리를 누르면(데스크톱은 우클릭도) 시트를 연다 — 준비된 기기도.
- * 이 휴대폰/이 PC(onHead = null)는 열지 않는다. 기기 이름 창은 빈 칸으로 [확인]해도 부른다(원래 이름으로 돌리기).
+ * onHead = null이면 열지 않는다(첫 화면은 저장 공간 분석(개선 10번)부터 이 휴대폰/이 PC도 연다 — FilesStorageTest). 기기 이름 창은 빈 칸으로 [확인]해도 부른다(원래 이름으로 돌리기).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class DeviceSheetTest {

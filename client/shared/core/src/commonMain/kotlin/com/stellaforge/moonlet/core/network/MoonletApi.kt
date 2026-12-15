@@ -367,6 +367,17 @@ class MoonletApi(
     internal suspend fun fileSearch(target: String, q: String): FileSearch =
         call(HttpMethod.Get, "${filesPath(target)}/search?q=${q.encodeURLParameter()}")
 
+    /** 기기 디스크 사용량(파일 메뉴 개선 10번) — 기기 시트를 열 때만. */
+    internal suspend fun fileUsage(target: String): com.stellaforge.moonlet.core.files.FileUsage =
+        call(HttpMethod.Get, "${filesPath(target)}/usage")
+
+    /** 큰 파일·중복 찾기 — 서버·기기가 60초까지 훑는다(연결된 PC는 서버가 70초까지 기다림). */
+    internal suspend fun fileScan(target: String, kind: String, path: String?): com.stellaforge.moonlet.core.files.FileScan =
+        call(HttpMethod.Post, "${filesPath(target)}/scan") {
+            setBody(com.stellaforge.moonlet.core.files.ScanBody(kind, path))
+            timeout { requestTimeoutMillis = 100_000; socketTimeoutMillis = 100_000 }
+        }
+
     internal suspend fun fileStat(target: String, path: String): FileEntry =
         call(HttpMethod.Get, "${filesPath(target)}/stat?path=${path.encodeURLParameter()}")
 

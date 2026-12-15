@@ -11,9 +11,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import com.stellaforge.moonlet.core.files.LocalFileAccess
+import com.stellaforge.moonlet.core.remote.RemoteDiskUsage
 import com.stellaforge.moonlet.core.remote.RemoteError
 import com.stellaforge.moonlet.core.remote.RemoteFileEntry
 import com.stellaforge.moonlet.core.remote.RemoteFileList
@@ -26,6 +28,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.security.MessageDigest
 
 /**
  * '파일'·뷰어의 "이 휴대폰"(UX-304 3절) — 내장 저장소를 `java.io.File`로 바로 읽는다(서버를 거치지 않음).
@@ -88,6 +91,28 @@ class AndroidFilesHost : RemoteFilesHost {
             readable = f.canRead(),
             writable = f.canWrite(),
         )
+    }
+
+    /** 내장 저장소 사용량(저장 공간 분석, 파일 메뉴 개선 10번). */
+    override suspend fun usage(): RemoteDiskUsage = io {
+        val s = StatFs(home.path)
+        RemoteDiskUsage(s.totalBytes, s.totalBytes - s.availableBytes, s.availableBytes)
+    }
+
+    /** 중복 찾기의 내용 해시(SHA-256). Android는 연 때를 따로 기록하지 않아 되돌릴 것이 없다. */
+    override suspend fun digest(path: String, limit: Long?): String = io {
+        val md = MessageDigest.getInstance("SHA-256")
+        file(path).inputStream().use { input ->
+            val buf = ByteArray(1024 * 1024)
+            var left = limit ?: Long.MAX_VALUE
+            while (left > 0) {
+                val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                if (n < 0) break
+                md.update(buf, 0, n)
+                left -= n
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
     }
 
     override suspend fun readText(path: String, maxBytes: Int): Pair<ByteArray, Long> = io {

@@ -176,6 +176,7 @@ internal val FilesScreens = NativeScreens { route, params ->
         FILES_MENU -> HomeKind
         FILES_DIR -> DirKind
         FILES_VIEW -> ViewKind
+        FILES_STORAGE -> StorageKind
         else -> chatNative(route, params)
     }
 }
@@ -517,7 +518,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                                     val access = host.core.localAccess
                                     if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
                                     else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
-                                }, onHead = if (card.target.id == LOCAL_TARGET) null else ({ sheet = card.target }),
+                                }, onHead = { sheet = card.target },
                                     waking = card.target.id in waking, onWake = { wake(card.target) })
                             }
                         }
@@ -530,9 +531,22 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
         reading?.let { r -> Reader(host, r, onChange = { reading = it }, filesMenu = true) }
         sheet?.let { t ->
             val close = { sheet = null }
+            // 저장 공간(파일 메뉴 개선 10번): 시트를 열 때만 사용량을 묻는다(기기 목록에는 붙이지 않는다). 꺼진 기기는 묻지 않는다
+            var usage by remember(t.id) { mutableStateOf(SheetUsage(loading = t.online)) }
+            if (t.online) LaunchedEffect(t.id) {
+                usage = SheetUsage(loading = true)  // [켜기]로 켜진 뒤 시트가 그대로 열려 있을 때도
+                usage = try { SheetUsage(usage = host.core.files.usage(t.id)) } catch (e: ApiException) { SheetUsage(error = e.message) }
+            }
+            val card = cards?.firstOrNull { it.target.id == t.id }
             BottomSheet(close) {
                 SheetFrame(t.name, close) {
-                    DeviceSheetBody(t, onRename = { naming = t }, waking = t.id in waking, onWake = { wake(t) })
+                    DeviceSheetBody(t, onRename = if (t.id == LOCAL_TARGET) null else ({ naming = t }), waking = t.id in waking, onWake = { wake(t) },
+                        storage = usage, onAnalyze = {
+                            close()
+                            val access = host.core.localAccess
+                            if (t.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
+                            else host.open(FILES_STORAGE, storageParams(t, card?.roots))
+                        })
                 }
             }
         }
@@ -610,13 +624,21 @@ internal fun askWhyNotOpen(f: ReadRequest, error: String): Map<String, String> =
 
 internal const val WHY_NOT_OPEN = "이 파일이 왜 안 열리는지 봐 줘"
 
+/** 분석 화면 params(기기 홈 또는 [path] 폴더로 좁혀). */
+internal fun storageParams(t: FileTarget, roots: FileRoots?, path: String? = null): Map<String, String> {
+    val sep = roots?.sep ?: "/"
+    return mapOf("t" to t.id, "tn" to t.name, "s" to sep, "r" to (roots?.roots?.firstOrNull()?.path ?: sep)) +
+        if (path != null) mapOf("p" to path) else emptyMap()
+}
+
 /**
- * 기기 시트(LEADER-1361 1번): 준비 안 됐으면 이유 두 줄 → 정보 줄(OS·상태·마지막 연결·원래 이름) → [이름 바꾸기].
- * 8번 자동 백업이 "이 휴대폰" 설정 자리로 쓸 예정 — 지금 이 휴대폰/이 PC 카드는 시트를 열지 않는다.
+ * 기기 시트(LEADER-1361 1번): 준비 안 됐으면 이유 두 줄 → 정보 줄(OS·상태·마지막 연결·원래 이름) → 저장 공간(개선 10번, 켜진 기기만) → [이름 바꾸기].
+ * 이 휴대폰/이 PC 시트는 정보 줄 + 저장 공간만([onRename] = null). 8번 자동 백업이 이 휴대폰 시트에 설정을 더한다.
  */
 @Composable
 internal fun DeviceSheetBody(
-    t: FileTarget, onRename: () -> Unit, nowMillis: Long? = null, waking: Boolean = false, onWake: (() -> Unit)? = null,
+    t: FileTarget, onRename: (() -> Unit)?, nowMillis: Long? = null, waking: Boolean = false, onWake: (() -> Unit)? = null,
+    storage: SheetUsage? = null, onAnalyze: (() -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.SM)) {
@@ -629,7 +651,9 @@ internal fun DeviceSheetBody(
         }
         // 깨울 수 있는 꺼진 PC면 카드 머리와 같은 [켜기](LEADER-1361 2번)
         if (canWake(t) && onWake != null) WakeButton(waking, onWake, Modifier.fillMaxWidth().testTag("sheet-wake"))
-        MoonletButton("이름 바꾸기", onRename, Modifier.fillMaxWidth().testTag("device-rename"), variant = ButtonVariant.TONAL)
+        // 꺼진 기기는 묶음을 숨긴다 — 위 "꺼져 있음"이 이미 있다
+        if (t.online && storage != null && onAnalyze != null) Box(Modifier.padding(vertical = Space.SM)) { DeviceStorage(storage, onAnalyze) }
+        onRename?.let { MoonletButton("이름 바꾸기", it, Modifier.fillMaxWidth().testTag("device-rename"), variant = ButtonVariant.TONAL) }
     }
 }
 
@@ -930,8 +954,12 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 content = body,
             )
         }
+        // 서재(읽을 것만)·꺼진 기기의 기억한 목록에서는 분석을 열지 않는다
         if (viewSheet) ViewSheet(prefs, favorite = if (canFavorite) isFavorite else null,
-            onFavorite = { on -> viewSheet = false; toggleFavorite(on) }) { viewSheet = false }
+            onFavorite = { on -> viewSheet = false; toggleFavorite(on) },
+            onBigFiles = if (readingOnly || stale) null else ({
+                host.push(FILES_STORAGE, mapOf("t" to target, "tn" to targetName, "s" to sep, "r" to (root ?: sep), "p" to path))
+            })) { viewSheet = false }
         if (addSheet) {
             val close = { addSheet = false }
             BottomSheet(close) {
@@ -1201,19 +1229,22 @@ private fun TruncatedNote(total: Int) =
 
 private val SEARCH_SPEC = JsonObject(mapOf("placeholder" to JsonPrimitive("이 폴더에서 이름 거르기")))
 
+/** 폴더 ⋮ 보기 시트. [onBigFiles]가 있으면 맨 아래 "이 폴더에서 큰 파일 찾기"(개선 10번 — 분석 화면을 이 폴더로 좁혀 연다). */
 @Composable
-private fun ViewSheet(prefs: FileViewPrefs, favorite: Boolean? = null, onFavorite: (Boolean) -> Unit = {}, close: () -> Unit) {
+private fun ViewSheet(prefs: FileViewPrefs, favorite: Boolean? = null, onFavorite: (Boolean) -> Unit = {},
+                      onBigFiles: (() -> Unit)? = null, close: () -> Unit) {
     BottomSheet(close) {
-        SheetFrame("보기", close) { ViewSheetBody(prefs, favorite, onFavorite) }
+        SheetFrame("보기", close) { ViewSheetBody(prefs, favorite, onBigFiles?.let { f -> { close(); f() } }, onFavorite) }
     }
 }
 
 /**
  * 보기 시트 본문: 목록/격자 · 정렬 · 숨김 파일 · (파일 메뉴 폴더면) "즐겨찾기에 넣기"/"즐겨찾기에서 빼기" 한 줄(LEADER-1361 5번).
  * [favorite]이 null이면 그 줄 없음(이 기기·서재 폴더, 또는 아직 목록을 못 읽음).
+ * [onBigFiles]가 있으면 맨 아래 "이 폴더에서 큰 파일 찾기"(개선 10번).
  */
 @Composable
-internal fun ViewSheetBody(prefs: FileViewPrefs, favorite: Boolean?, onFavorite: (Boolean) -> Unit) {
+internal fun ViewSheetBody(prefs: FileViewPrefs, favorite: Boolean?, onBigFiles: (() -> Unit)? = null, onFavorite: (Boolean) -> Unit) {
     val c = MoonletTheme.colors
     Column(Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.LG), verticalArrangement = Arrangement.spacedBy(Space.MD)) {
         Segmented(listOf("list" to "목록", "grid" to "격자"), if (prefs.grid) "grid" else "list", onSelect = { prefs.grid(it == "grid") },
@@ -1236,6 +1267,10 @@ internal fun ViewSheetBody(prefs: FileViewPrefs, favorite: Boolean?, onFavorite:
                 Text(if (on) "즐겨찾기에서 빼기" else "즐겨찾기에 넣기", color = c.text, style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(start = Space.MD))
             }
+        }
+        onBigFiles?.let { f ->
+            ListRow("이 폴더에서 큰 파일 찾기", leading = { Icon(MoonletIcons.Search, contentDescription = null, modifier = Modifier.size(24.dp)) },
+                modifier = Modifier.bleed(Inset.PAGE).testTag("view-big-files"), onClick = f)
         }
     }
 }

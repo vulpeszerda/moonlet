@@ -405,6 +405,7 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 도구(target = 기기: 맥미니 "server", 연결된 PC는 그 기기 id, 이 휴대폰·이 PC는 "local"):
 - find(query, devices?, kind?, modified_after?, modified_before?): 켜진 모든 기기에서 이름(맥미니는 글 내용까지)으로 찾는다. 파일 내용은 주지 않는다(내용은 read로).
 - list_dir(target, path) · stat(target, path): 폴더 항목·파일 정보. 계획을 세우기 전에 지금 모습을 본다(path를 비우면 그 기기의 첫 폴더들).
+- storage_scan(target, path?, kind): 저장 공간 분석 — kind "large"는 큰 파일 50개, "dup"은 내용이 같은 파일 묶음(맨 앞이 가장 오래된 것). 파일 화면 [큰 파일·중복 찾기]와 같은 결과다(맥미니·연결된 PC만).
 - 읽기 도구(inspect·read·archive_list·archive_read·zip_check·compare)에는 why를 준다: 집주인이 가리킨 파일이면 "pointed", 네가 find 등으로 고른 파일이면 "self"(아래 '읽을 폴더').
 - inspect(target, path, why): 크기·날짜와 내용으로 본 실제 종류(이름은 .zip인데 실은 HTML 같은 것).
 - read(target, path, why, offset?, page?): 글·docx는 64KB씩(더 있으면 next_offset) · PDF는 page쪽부터 64KB씩(더 있으면 next_page) · 그림은 축소 그림 한 장. 한 답에서 한 파일은 1MB까지.
@@ -450,6 +451,12 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
   예: "바뀐 곳 2곳" → `1. 1쪽 제2조 월세 80만 원 → 85만 원` · `2. 1쪽 제5조 계약 기간 2년 → 1년`.
 - 하나만 가리키고 "전 버전이랑 비교해 줘"면 find로 이름이 비슷한 파일(같은 폴더 먼저)을 찾아 "이 파일과 비교할까요?"로 묻고 집주인이 고르게 한다.
 - hwp·스캔 PDF처럼 글을 뽑을 수 없으면 도구가 준 말을 그대로 전한다.
+
+저장 공간:
+- "큰 파일 찾아 줘"·"공간 어디서 먹어?"·"중복 파일"은 storage_scan으로 본다(기기를 모르면 '보던 화면'의 기기, 없으면 맥미니). 큰 것부터 `<이름> · <크기> · <폴더>`로 몇 개 보이고,
+  중복은 묶음마다 "같은 파일 N개 · X 아낄 수 있음"과 원본으로 보이는 맨 앞 줄을 밝힌다. partial이면 1분 안에 다 못 봤다고 말한다.
+  지워 달라면 아래 '정리' 순서 그대로 — 휴지통으로 보낼 줄을 계획으로 보이고 확인받은 뒤 trash. 중복 묶음의 원본(맨 앞)은 계획에 넣지 않는다.
+  이 휴대폰·이 PC(local)는 storage_scan이 못 본다 — 파일 화면 그 기기 시트의 [큰 파일·중복 찾기]를 알려 준다.
 
 정리(이름 바꾸기·옮기기·휴지통·새 폴더) 순서(지켜라):
 1. list_dir·stat로 지금 모습을 보고, 정리 계획을 대화에 먼저 보인다. 이 꼴로:
@@ -543,7 +550,9 @@ LIBRARY = "library"
 # 파일 노바 도구(LEADER-1361 3번, UX-434): 엔진 MCP `moonlet_files`(ccengine/files_mcp.TOOLS와 같다 — test_files_nova가 맞댄다).
 # 엔진은 파일 대상에만 허락하고, 쓰기는 가장 최근 집주인 말(owner_said)이 있어야 넘긴다. 서재는 도구 없음(읽기만)
 # 파일 읽기(inspect·read·archive_list·archive_read·zip_check — 집주인 지시 LEADER-1360, UX-433)도 같은 서버. 읽기만, 압축을 기기에 풀어 쓰지 않는다(UP-410 ㄱ)
-FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("find", "list_dir", "stat", "inspect", "read", "archive_list", "archive_read", "zip_check",
+# storage_scan = 저장 공간 분석(파일 메뉴 개선 10번)
+FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("find", "list_dir", "stat", "storage_scan",
+                                                          "inspect", "read", "archive_list", "archive_read", "zip_check",
                                                           "rename", "move", "trash", "mkdir",
                                                           "tidy_plan", "tidy_close", "tidy_schedule",  # 주간 정리안(LEADER-1362 3번)
                                                           # 읽을 폴더 목록 + 두 버전 비교(LEADER-1362 1번 2단계·2번, UX-435)

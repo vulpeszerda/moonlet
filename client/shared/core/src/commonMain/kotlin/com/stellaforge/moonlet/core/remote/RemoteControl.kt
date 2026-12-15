@@ -319,6 +319,10 @@ class RemoteControlAgent(
                 put("timed_out", r.timedOut)
             }
         }
+        // 저장 공간 분석(파일 메뉴 개선 10번) — 서버 files_storage.py와 같은 규칙
+        "fs_usage" -> files.usage().let { u -> buildJsonObject { put("total", u.total); put("used", u.used); put("free", u.free) } }
+        "fs_scan" -> scanStorage(files, args["path"]?.jsonPrimitive?.contentOrNull, args.str("kind"),
+            (args["timeout_ms"]?.jsonPrimitive?.longOrNull ?: SCAN_TIMEOUT_MS).coerceIn(1_000, SCAN_TIMEOUT_MS)).toJson()
         "fs_mkdir" -> files.mkdir(args.str("path")).toJson()
         "fs_rename" -> files.rename(args.str("path"), args.str("name")).toJson()
         "fs_move" -> files.move(args.str("path"), args.str("to_dir")).toJson()
@@ -516,9 +520,10 @@ class RemoteControlAgent(
         /** 이 앱이 아는 명령. rc_state로 서버에 알린다 — 서버는 모르는 명령을 보내지 않고 "앱 업데이트 필요"로 돌려준다. */
         val OPS = listOf("shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy", "powershell")
         /** 파일 탐색기 명령(rc_version 4). 서버는 파일 화면·파일 노바만 이것을 보낸다(AI 창구에는 없다).
-         *  fs_search = 모든 기기에서 찾기(UX-434 4번). fs_move는 파일 노바 쓰기(LEADER-1361)부터. fs_read는 파일 노바 읽기(LEADER-1360)부터. */
+         *  fs_search = 모든 기기에서 찾기(UX-434 4번). fs_move는 파일 노바 쓰기(LEADER-1361)부터. fs_read는 파일 노바 읽기(LEADER-1360)부터.
+         *  fs_usage·fs_scan = 저장 공간 분석(개선 10번). */
         val FS_OPS = listOf("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search", "fs_move",
-            "fs_read")
+            "fs_read", "fs_usage", "fs_scan")
         /** fs_read 한 번의 최대 바이트(서버 rc.FS_READ_MAX와 같다). */
         const val FS_READ_MAX = 1024 * 1024
         private val INPUT_OPS = setOf("move", "click", "drag", "scroll", "type", "key", "focus", "copy")

@@ -120,6 +120,9 @@ async def perform(app, user_id: int, target: str, op: str, log: dict, local_call
                            timed_out=result.get("timed_out") or None)
             elif op in ("trash", "move"):
                 log.update(failed=len(result.get("failed") or []) or None)
+            elif op == "scan":
+                log.update(count=len(result.get("entries") or result.get("groups") or []), files=result.get("files"),
+                           partial=result.get("partial") or None)
         return result
     except FilesError as e:
         error = e.code
@@ -535,6 +538,28 @@ def _cached(db, device_id: str, path: str) -> dict | None:
 async def search(target: str, q: str, user: CurrentUser, request: Request) -> dict:
     """이름(맥미니는 글 내용까지)으로 찾기 — 모든 기기에서 찾기(UX-434 4번). 앱이 기기마다 따로 부른다."""
     return await _do(request, user, target, "search", {"q": q[:100]}, lambda f: f.search(q), lambda f, d: f.search(d, q))
+
+
+class ScanBody(BaseModel):
+    """저장 공간 훑기(파일 메뉴 개선 10번): path가 없으면 그 기기 홈."""
+    path: str | None = Field(default=None, min_length=1, max_length=4096)
+    kind: Literal["large", "dup"]
+
+
+@router.get("/{target}/usage")
+async def usage(target: str, user: CurrentUser, request: Request) -> dict:
+    """기기 시트의 사용량 막대 {total, used, free}(바이트) — 시트를 열 때만 부른다(기기 목록에 붙이지 않는다)."""
+    _owner(user)
+    if target == SERVER:
+        return await request.app.state.files_local.usage()
+    return await request.app.state.files_remote.usage(_device(request, target))
+
+
+@router.post("/{target}/scan")
+async def scan(target: str, body: ScanBody, user: CurrentUser, request: Request) -> dict:
+    """[큰 파일·중복 찾기](파일 메뉴 개선 10번, 결정 UP-421 = A). 누를 때만 훑고 저장하지 않는다. 60초까지 — 넘으면 partial."""
+    return await _do(request, user, target, "scan", {"path": body.path, "kind": body.kind},
+                     lambda f: f.scan(body.path, body.kind), lambda f, d: f.scan(d, body.path, body.kind))
 
 
 @router.get("/{target}/stat")

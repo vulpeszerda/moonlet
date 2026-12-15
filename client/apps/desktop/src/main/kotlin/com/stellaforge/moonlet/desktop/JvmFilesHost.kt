@@ -1,5 +1,6 @@
 package com.stellaforge.moonlet.desktop
 
+import com.stellaforge.moonlet.core.remote.RemoteDiskUsage
 import com.stellaforge.moonlet.core.remote.RemoteError
 import com.stellaforge.moonlet.core.remote.RemoteFileEntry
 import com.stellaforge.moonlet.core.remote.RemoteFileList
@@ -35,7 +36,9 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
 import javax.imageio.ImageIO
 
 /**
@@ -147,6 +150,36 @@ class JvmFilesHost : RemoteFilesHost {
             readable = Files.isReadable(p),
             writable = Files.isWritable(p),
         )
+    }
+
+    /** 홈 디스크 사용량(저장 공간 분석, 파일 메뉴 개선 10번). */
+    override suspend fun usage(): RemoteDiskUsage = io {
+        val home = File(System.getProperty("user.home"))
+        val total = home.totalSpace
+        val free = home.usableSpace
+        RemoteDiskUsage(total, total - free, free)
+    }
+
+    /** 중복 찾기의 내용 해시. 읽은 뒤 연 때(lastAccessTime)를 되돌린다 — "3달 전 엶"이 훑기로 바뀌지 않게. */
+    override suspend fun digest(path: String, limit: Long?): String = io {
+        val p = path(path)
+        val before = runCatching { Files.readAttributes(p, BasicFileAttributes::class.java).lastAccessTime() }.getOrNull()
+        try {
+            val md = MessageDigest.getInstance("SHA-256")
+            Files.newInputStream(p).use { input ->
+                val buf = ByteArray(1024 * 1024)
+                var left = limit ?: Long.MAX_VALUE
+                while (left > 0) {
+                    val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                    left -= n
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        } finally {
+            if (before != null) runCatching { Files.getFileAttributeView(p, BasicFileAttributeView::class.java).setTimes(null, before, null) }
+        }
     }
 
     override suspend fun readText(path: String, maxBytes: Int): Pair<ByteArray, Long> = io {

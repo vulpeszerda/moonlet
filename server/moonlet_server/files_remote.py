@@ -14,7 +14,10 @@ import re
 from typing import Any
 
 from .files import SEARCH_MAX, ERRORS, FilesError, Transfers, Xfer, check_name, check_path, check_query
+from .files_storage import DUP_MAX, LARGE_MAX
 from .rc import RcError, RemoteControl
+
+NEEDS_UPDATE = "그 PC의 Moonlet을 업데이트해야 해요"  # 저장 공간 명령을 모르는 옛 데스크톱 앱(명세 문구)
 
 
 def _error(e: RcError) -> FilesError:
@@ -84,6 +87,37 @@ class RemoteFiles:
         entries = [{**e, "match": e.get("match") or "name"} for e in (data.get("entries") or []) if isinstance(e, dict)]
         return {"entries": entries[:SEARCH_MAX], "truncated": bool(data.get("truncated")) or len(entries) > SEARCH_MAX,
                 "timed_out": bool(data.get("timed_out"))}
+
+    async def _storage_call(self, device_id: str, op: str, args: dict[str, Any]) -> dict[str, Any]:
+        """저장 공간 명령(파일 메뉴 개선 10번) — 이 명령을 모르는 옛 앱이면 명세 문구로."""
+        try:
+            return await self._call(device_id, op, args)
+        except FilesError as e:
+            if e.code in ("needs_update", "unsupported"):
+                raise FilesError(e.code, NEEDS_UPDATE) from None
+            raise
+
+    async def usage(self, device_id: str) -> dict[str, int]:
+        """기기 홈 디스크의 {total, used, free}(`fs_usage`)."""
+        data = await self._storage_call(device_id, "fs_usage", {})
+        out = {k: data.get(k) for k in ("total", "used", "free")}
+        if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in out.values()):
+            raise FilesError("failed", "기기가 보낸 사용량이 올바르지 않아요")
+        return out
+
+    async def scan(self, device_id: str, path: str | None, kind: str) -> dict[str, Any]:
+        """기기에서 큰 파일·중복 파일 훑기(`fs_scan`, 기기가 60초까지). 줄 수는 맥미니와 같은 한도로 자른다."""
+        args: dict[str, Any] = {"kind": kind}
+        if path:
+            args["path"] = check_path(path)
+        data = await self._storage_call(device_id, "fs_scan", args)
+        out: dict[str, Any] = {"kind": kind, "path": data.get("path") or path, "partial": bool(data.get("partial")),
+                               "files": data.get("files")}
+        if kind == "large":
+            out["entries"] = [e for e in (data.get("entries") or []) if isinstance(e, dict)][:LARGE_MAX]
+        else:
+            out["groups"] = [g for g in (data.get("groups") or []) if isinstance(g, dict)][:DUP_MAX]
+        return out
 
     async def mkdir(self, device_id: str, path: str) -> dict[str, Any]:
         return await self._call(device_id, "fs_mkdir", {"path": check_path(path)})
