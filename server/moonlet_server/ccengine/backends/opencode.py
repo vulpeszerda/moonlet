@@ -42,7 +42,7 @@ OPENCODE_NOTE = """## OpenCode 세션에서 다른 점
 - 레포 밖 폴더는 올린 파일·보낸 파일·스킬 폴더만 열린다. 막힌 파일을 셸·복사로 돌아 읽으려 하지 말고, 보내면 되는 일이면
   moonlet-files로 보내고 아니면 무엇이 막혔는지 글로 답한다. 비밀 폴더 `~/srv/moonlet/secrets`는 막혀 있고,
   건드리거나 tf 상태 폴더(`.taskforce`)에 쓰거나 셸로 `taskforce`·`tf`를 부르면 엔진이 그 턴을 바로 끊는다. tf 일은 tf 창구 도구로 한다."""
-ENGINE_SERVERS = ("moonlet_cooking", "moonlet_people", "moonlet_nova", "moonlet_news", "moonlet_calc", "moonlet_stock", "moonlet_rp", "moonlet_tf", "moonlet")  # 긴 이름 먼저 — `moonlet_tf_send`가 `moonlet` + `tf_send`로 읽히지 않게
+ENGINE_SERVERS = ("moonlet_cooking", "moonlet_people", "moonlet_files", "moonlet_nova", "moonlet_news", "moonlet_calc", "moonlet_stock", "moonlet_rp", "moonlet_tf", "moonlet")  # 긴 이름 먼저 — `moonlet_tf_send`가 `moonlet` + `tf_send`로 읽히지 않게
 NOVA_OPENCODE_NOTE = """## OpenCode에서 도는 노바
 - 위 도구(`mcp__<서버>__<도구>`)는 이 대화에서 `<서버>_<도구>` 이름이다(예: `moonlet_nova_find_sessions`, `moonlet_tf_send`).
 - 그 밖의 도구(셸·파일·웹)는 꺼져 있다."""

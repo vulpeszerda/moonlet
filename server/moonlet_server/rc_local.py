@@ -194,7 +194,32 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
                 log.warning("cooking: 갱신 알림을 보내지 못함")
         return {"ok": True, "data": data}
 
+    # 파일 노바 도구(LEADER-1361 3번, UX-434) — 엔진 훅 `/v1/hook/files`(ccengine/filesdesk.py)이 부른다. 엔진이 노바 파일 대상과
+    # 쓰기의 확인 말(owner_said)을 봤다. 파일 메뉴는 집주인 것이라 집주인 몫으로 파일 화면과 같은 길을 부른다(files_log 한 줄, by nova)
+    @app.post("/files/{op}")
+    async def files(op: str, body: FilesRequest):
+        from . import files_nova
+        from .nova_packs import FILES, place_target_ok
+        if not (place_target_ok(body.target) and body.target.split(":", 1)[0] == FILES):
+            return {"ok": True, "data": {"ok": False, "error": "이 대화는 파일을 다룰 수 없다"}}
+        owner = _owner_id(public_app)
+        if owner is None:
+            return {"ok": True, "data": {"ok": False, "error": "집주인 계정이 없어요"}}
+        data = await files_nova.run(public_app, owner, op, body.args)
+        if op in files_nova.WRITE_OPS and data.get("ok"):
+            # 넓은 창에서 옆 칸에 남은 폴더 화면이 다시 읽게(앱 FilesNova.TOPIC). 휴대폰은 폴더로 돌아올 때 다시 읽는다
+            try:
+                await public_app.state.hub.broadcast({"type": "ui", "topics": [files_nova.TOPIC]}, user_ids={owner})
+            except Exception:  # 화면 갱신 알림은 덤 — 실패해도 도구 결과는 그대로
+                log.warning("files: 갱신 알림을 보내지 못함")
+        return {"ok": True, "data": data}
+
     return app
+
+
+class FilesRequest(BaseModel):
+    target: str = Field(default="", max_length=200)
+    args: dict[str, Any] = {}
 
 
 class PeopleRequest(BaseModel):  # 생일·기념일·요리 노바 도구 — 세션 대상과 도구 인자

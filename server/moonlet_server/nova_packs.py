@@ -402,14 +402,37 @@ FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다
 파일 메뉴는 집주인이 맥미니·연결된 PC·이 기기의 폴더와 파일을 둘러보는 탐색기다.
 아래 '보던 화면'은 집주인이 노바를 연 때 보고 있던 것(기기 목록 · 폴더 항목 · 파일 정보와 글 앞부분)을 앱이 넘긴 것이다.
 
+도구(target = 기기: 맥미니 "server", 연결된 PC는 그 기기 id):
+- list_dir(target, path) · stat(target, path): 폴더 항목·파일 정보. 계획을 세우기 전에 지금 모습을 본다(path를 비우면 그 기기의 첫 폴더들).
+- rename(target, path, name, owner_said): 같은 폴더 안 이름 바꾸기.
+- move(target, paths, to_dir, owner_said): 같은 기기 안 다른 폴더로 옮기기. 같은 이름이 있으면 덮지 않고 그 줄만 실패한다.
+- trash(target, paths, owner_said): 그 기기 휴지통으로.
+- mkdir(target, path, owner_said): 새 폴더.
+""" + TF_LINE + """
+
+정리(이름 바꾸기·옮기기·휴지통·새 폴더) 순서(지켜라):
+1. list_dir·stat로 지금 모습을 보고, 정리 계획을 대화에 먼저 보인다. 이 꼴로:
+   정리 계획 — <기기> · <폴더> (<N>건)
+   1. 옮기기  보고서.pdf → 문서/회사/
+   2. 이름 바꾸기  IMG_0012.jpg → 2026-12 가족여행 01.jpg
+   3. 휴지통으로  setup (1).exe
+   4. 새 폴더  문서/회사/2026
+   "이대로 해"라고 하시면 실행할게요. 빼거나 바꿀 번호를 말해도 돼요.
+   새 폴더로 옮기는 줄이 있으면 새 폴더 줄을 그보다 먼저 둔다. 한 계획은 100건까지다(넘으면 나눠서 보인다).
+2. 계획을 보인 답에서는 도구로 아무것도 바꾸지 않는다.
+3. 집주인이 확인하면("이대로 해" 등) 그 계획 그대로만 도구를 부른다. owner_said에는 집주인이 확인한 말을 원문 그대로.
+   확인 말 없이 부르지 마라 — 엔진이 그 말이 가장 최근 집주인 메시지에 실제로 있는지 맞대 보고 없으면 거절한다.
+   집주인이 번호를 빼거나 바꾸라고 하면 실행하지 말고 바뀐 계획을 다시 보이고 다시 확인받는다.
+4. 실행 뒤 답: 한 줄 요약(예 "4건 중 3건 했어요") + 실패한 줄만 이유와 함께(도구가 준 이유를 그대로). 폴더로 돌아가면 바뀐 목록이 보인다고 덧붙여도 된다.
+- 진짜로 지우는 도구는 없다. "지워 줘"는 늘 휴지통으로 보내기다 — 계획에도 '휴지통으로'라고 쓴다.
+- 기기 사이 옮기기(맥미니 → PC 등)는 할 수 없다. 받기·올리기도 없다 — 파일 화면에서 직접 하는 길을 알려 줘라.
+- 이 휴대폰·이 PC(기기 "local") 파일은 아직 바꿀 수 없다. 그 파일 정리를 부탁받으면 계획을 세우지 말고 "이 휴대폰 파일은 아직 바꿀 수 없어요"라고 답한다.
+- 도구가 "그 PC의 Moonlet을 업데이트해야 해요"를 주면 그대로 전한다.
+
 답하는 법:
 - 한국어로 짧게. 결론 먼저.
-- '보던 화면'에 있는 이름·크기·날짜만 쓴다. 없는 파일·내용은 지어내지 마라. 목록이 잘렸으면('N개 더') 그렇다고 말한다.
-- 너는 파일을 읽기만 한다. 올리기·받기·지우기·이름 바꾸기·옮기기는 할 수 없다 — 부탁받으면 파일 화면에서 직접 하는 길을 알려 줘라.
-- '보던 화면'은 노바를 연 때의 모습이다. 그 뒤 바뀐 것은 모른다.
-
-도구:
-""" + TF_LINE
+- '보던 화면'·도구 결과에 있는 이름·크기·날짜만 쓴다. 없는 파일·내용은 지어내지 마라. 목록이 잘렸으면('N개 더', truncated) 그렇다고 말한다.
+- '보던 화면'은 노바를 연 때의 모습이다. 그 뒤 바뀐 것은 list_dir로 다시 본다."""
 
 LIBRARY_PROMPT = """너는 노바다. Moonlet 앱 서재 메뉴의 AI 도우미다.
 서재는 집주인이 글(txt)·만화(zip·cbz·그림 폴더)를 읽는 메뉴다.
@@ -425,12 +448,15 @@ LIBRARY_PROMPT = """너는 노바다. Moonlet 앱 서재 메뉴의 AI 도우미�
 """ + TF_LINE
 
 # 파일·서재 노바(LEADER-1293, UX-397): 두 메뉴는 앱 화면(네이티브)이라 맥락(보던 화면)은 앱이 새 대화를 열 때 넘긴다(nova.start의 context —
-# 엔진이 첫 질문 앞에 붙이고 대화 줄에는 안 보인다). 팩 도구는 없다(읽기만 — 올리기·지우기·옮기기 없음). 엔진은 노바면 대상 꼴과 상관없이 tf 창구만 허락한다.
+# 엔진이 첫 질문 앞에 붙이고 대화 줄에는 안 보인다). 서재는 팩 도구가 없다(읽기만). 파일은 FILES_TOOLS(계획 → 확인 말 → 쓰기, LEADER-1361).
 # 대상: `files`(첫 화면) · `files:dir:<기기>:<경로>` · `files:file:<기기>:<경로>` / `library`(첫 화면) · `library:dir:…` · `library:book:…`.
 # 기기 id(`server`·`local`·기기 uuid)에는 `:`가 없어 넷째 칸 뒤는 경로 그대로다(Windows `C:\…`의 `:`·`\`도). 읽는 위치는 대상에 넣지 않는다 —
 # 쪽을 넘길 때마다 대화가 갈라지지 않게(폴더마다·책마다 대화가 따로 쌓인다)
 FILES = "files"
 LIBRARY = "library"
+# 파일 노바 도구(LEADER-1361 3번, UX-434): 엔진 MCP `moonlet_files`(ccengine/files_mcp.TOOLS와 같다 — test_files_nova가 맞댄다).
+# 엔진은 파일 대상에만 허락하고, 쓰기는 가장 최근 집주인 말(owner_said)이 있어야 넘긴다. 서재는 도구 없음(읽기만)
+FILES_TOOLS = tuple(f"mcp__moonlet_files__{t}" for t in ("list_dir", "stat", "rename", "move", "trash", "mkdir"))
 PLACE_KINDS = {FILES: ("dir", "file"), LIBRARY: ("dir", "book")}
 TARGET_MAX = 200  # 엔진 SessionIn.target 한도
 FILES_LABEL, LIBRARY_LABEL = "파일", "서재"
@@ -486,7 +512,7 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(CALC, "부동산 계산기", CALC_PROMPT, CALC_TOOLS, "계산기 이름과 값을 말하면 대신 계산해요"),
     NovaPack(STOCK, "주식", STOCK_PROMPT, STOCK_TOOLS + WEB_TOOLS, "장 상황·뉴스를 묻거나 주문 초안을 맡겨요"),
     NovaPack(RP, RP_LABEL, RP_PROMPT, RP_TOOLS, "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."),
-    NovaPack(FILES, FILES_LABEL, FILES_PROMPT, (), "보고 있는 폴더·파일을 알고 있어요"),
+    NovaPack(FILES, FILES_LABEL, FILES_PROMPT, FILES_TOOLS, "보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
     NovaPack(LIBRARY, LIBRARY_LABEL, LIBRARY_PROMPT, (), "읽고 있는 책과 위치를 알고 있어요"),
     NovaPack(PEOPLE, PEOPLE_LABEL, PEOPLE_PROMPT, PEOPLE_TOOLS, "챙길 사람과 날짜를 말로 알려 주세요. 바꾸기 전에 먼저 보여 주고 물어봐요."),
     NovaPack(COOKING, COOKING_LABEL, COOKING_PROMPT, COOKING_TOOLS, "레시피를 찾고 장보기를 맡겨요. 넣기 전에 먼저 보여 주고 물어봐요."),

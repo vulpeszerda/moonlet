@@ -325,6 +325,35 @@ class LocalFiles:
             return entry(new)
         return await self._run(go)
 
+    async def move(self, paths: list[str], to_dir: str) -> dict[str, Any]:
+        """같은 기기 안 다른 폴더로 옮기기(파일 노바, LEADER-1361 3번). 같은 이름이 있으면 덮지 않고 그 줄만 `exists`."""
+        d = self._abs(to_dir)
+        done, failed = [], []
+        for raw in paths:
+            try:
+                p = self._abs(raw)
+                if p.parent == p:
+                    raise FilesError("bad_args", "드라이브는 옮길 수 없어요")
+                new = d / p.name
+                self._guard(p)
+                self._guard(new)
+
+                def go(p=p, new=new):
+                    if not (p.exists() or p.is_symlink()):
+                        raise FilesError("not_found")
+                    if not d.is_dir():
+                        raise FilesError("not_dir", "옮길 곳이 폴더가 아니에요")
+                    if os.path.realpath(d) == os.path.realpath(p) or Path(os.path.realpath(d)).is_relative_to(os.path.realpath(p)):
+                        raise FilesError("bad_args", "폴더를 자기 안으로 옮길 수 없어요")
+                    if new.exists() or new.is_symlink():
+                        raise FilesError("exists")
+                    shutil.move(str(p), str(new))
+                    return str(new)
+                done.append({"path": raw, "to": await self._run(go)})
+            except FilesError as e:
+                failed.append({"path": raw, "code": e.code, "message": e.detail})
+        return {"done": done, "failed": failed}
+
     async def trash(self, paths: list[str]) -> dict[str, Any]:
         done, failed = [], []
         for raw in paths:

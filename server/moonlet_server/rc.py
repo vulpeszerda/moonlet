@@ -43,7 +43,8 @@ OPS = (*DEVICE_OPS, "batch")
 # 파일 탐색기(files, 설계 AR-51 3절)의 기기 명령 — rc_version 4 앱만 안다. 파일 화면(files_remote.py)만 rc.call로 부른다.
 # OPS에 넣지 않아 AI 로컬 창구(rc_local /rc/do → run → validate)는 bad_op로 거절한다. 기록은 rc_log가 아니라 files_log.
 # fs_search(모든 기기에서 찾기, UX-434 4번)는 그 뒤 앱만 안다 — 옛 앱은 needs_update로 돌아온다.
-FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search")
+# fs_move(같은 기기 안 다른 폴더로)는 파일 노바 쓰기(LEADER-1361 3번)부터 — 모르는 옛 앱은 needs_update
+FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search", "fs_move")
 # 나머지 10초. fs_search는 기기가 10초까지 찾고 답할 여유를 더한다.
 FS_TIMEOUTS = {"fs_list": 15.0, "fs_preview": 15.0, "fs_trash": 30.0, "fs_search": 15.0}
 FS_PATHS_MAX = 100
@@ -200,6 +201,8 @@ def validate_fs(op: str, args: dict[str, Any]) -> dict[str, Any]:
             return {"path": need_path("path"), "name": need_str("name", 255)}
         case "fs_search":
             return {"q": need_str("q", 100), "max": 50, "timeout_ms": 10_000}
+        case "fs_move":
+            return {"path": need_path("path"), "to_dir": need_path("to_dir")}
         case "fs_trash":
             paths = args.get("paths")
             if not isinstance(paths, list) or not 1 <= len(paths) <= FS_PATHS_MAX \

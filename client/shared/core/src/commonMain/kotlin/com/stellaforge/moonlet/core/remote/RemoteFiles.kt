@@ -62,6 +62,8 @@ interface RemoteFilesHost {
     suspend fun thumb(path: String, maxSide: Int): ByteArray
     suspend fun mkdir(path: String): RemoteFileEntry
     suspend fun rename(path: String, name: String): RemoteFileEntry
+    /** 같은 기기 안 다른 폴더 [toDir]로 옮기기(파일 노바, LEADER-1361). 같은 이름이 있으면 덮지 않고 `exists`. 못 하는 플랫폼은 `failed`. */
+    suspend fun move(path: String, toDir: String): RemoteFileEntry = throw RemoteError("failed", "이 기기는 옮기기를 할 수 없어요")
     suspend fun trash(path: String)
     /** 파일의 [offset]부터 최대 [max]바이트. 끝이면 빈 배열. */
     suspend fun read(path: String, offset: Long, max: Int): ByteArray

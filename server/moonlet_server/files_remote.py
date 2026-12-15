@@ -24,6 +24,10 @@ def _error(e: RcError) -> FilesError:
     return FilesError(e.code if e.code in ERRORS else "failed", e.detail or None)
 
 
+# 기기 전체가 안 되는 실패 — 한 번 나면 같은 기기의 나머지 줄도 같은 까닭이다
+DEVICE_WIDE = ("offline", "disabled", "needs_update", "unsupported", "timeout", "disconnected")
+
+
 def join(dir: str, name: str) -> str:
     sep = "\\" if "\\" in dir or re.match(r"^[A-Za-z]:", dir) else "/"
     return dir.rstrip(sep) + sep + name
@@ -77,6 +81,26 @@ class RemoteFiles:
 
     async def rename(self, device_id: str, path: str, name: str) -> dict[str, Any]:
         return await self._call(device_id, "fs_rename", {"path": check_path(path), "name": check_name(name)})
+
+    async def move(self, device_id: str, paths: list[str], to_dir: str) -> dict[str, Any]:
+        """같은 기기 안 다른 폴더로(`fs_move` — 파일 노바, LEADER-1361 3번). 한 줄씩 보내고, 기기 전체가 안 되는 실패(꺼짐·업데이트 필요 등)면
+        남은 줄도 같은 까닭으로 실패 처리한다(같은 실패를 줄마다 기다리지 않게)."""
+        check_path(to_dir)
+        done, failed = [], []
+        stop: FilesError | None = None
+        for raw in paths:
+            if stop is None:
+                try:
+                    out = await self._call(device_id, "fs_move", {"path": check_path(raw), "to_dir": to_dir})
+                    done.append({"path": raw, "to": out.get("path") or join(to_dir, re.split(r"[\\/]", raw.rstrip("\\/"))[-1])})
+                    continue
+                except FilesError as e:
+                    if e.code in DEVICE_WIDE:
+                        stop = e
+                    failed.append({"path": raw, "code": e.code, "message": e.detail})
+                    continue
+            failed.append({"path": raw, "code": stop.code, "message": stop.detail})
+        return {"done": done, "failed": failed}
 
     async def trash(self, device_id: str, paths: list[str]) -> dict[str, Any]:
         data = await self._call(device_id, "fs_trash", {"paths": paths})

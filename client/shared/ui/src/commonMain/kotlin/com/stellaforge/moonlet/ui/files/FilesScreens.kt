@@ -341,7 +341,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                 title = "파일", loading = loading, error = error, onBack = chrome.onBack, background = c.bgGrouped,
                 actions = {
                     // [노바]는 [닫기](창 모드일 때만) 바로 왼쪽(UX-397) — 노바는 카드에 보이는 기기 목록을 안다
-                    NovaButton(FILES_NOVA, host::open, context = { filesHomeNova(cards.orEmpty()) })
+                    NovaButton(FILES_NOVA, FilesNova.open(host::open), context = { filesHomeNova(cards.orEmpty()) })
                     chrome.onClose?.let { IconButton(onClick = it) { Icon(MoonletIcons.Close, contentDescription = "닫기") } }
                 },
                 scrolled = host.listState.firstVisibleItemIndex > 0 || host.listState.firstVisibleItemScrollOffset > 0,
@@ -466,8 +466,35 @@ private fun placeIcon(name: String) = when (name) {
 
 // ---- 폴더 ----
 
+/**
+ * 파일 노바가 파일을 바꿀 수 있어(이름 바꾸기·옮기기·휴지통·새 폴더, LEADER-1361) 폴더 목록을 다시 읽을 때를 센다.
+ * - 노바를 연 뒤 폴더로 돌아오면(휴대폰 — 폴더 화면이 다시 그려진다) 다시 읽는다: [opened]가 본 값과 다르면.
+ * - 넓은 창에서 폴더가 옆 칸에 남아 있으면 서버 ui 알림 주제 [TOPIC](노바가 쓴 뒤 서버가 보냄)으로 다시 읽는다.
+ */
+internal object FilesNova {
+    const val TOPIC = "files"
+    var opened = 0
+        private set
+
+    fun open(push: (String, Map<String, String>) -> Unit): (String, Map<String, String>) -> Unit = { route, params ->
+        opened++
+        push(route, params)
+    }
+}
+
 /** 폴더 화면 상태(화면 스택과 떼어 둬 시험에서 그대로 그린다). */
 internal open class DirState(val target: String, val targetName: String, val path: String, val sep: String, val root: String?) {
+    /** 마지막으로 읽을 때의 [FilesNova.opened] — 다르면 노바를 다녀온 것이라 다시 읽는다. */
+    var novaSeen = FilesNova.opened
+
+    /** 처음 그릴 때 또는 노바를 다녀왔을 때 읽는다. 읽었으면 true. */
+    fun loadIfStale(): Boolean {
+        if (entries != null && novaSeen == FilesNova.opened) return false
+        novaSeen = FilesNova.opened
+        load()
+        return true
+    }
+
     var entries by mutableStateOf<List<FileEntry>?>(null)
     var total by mutableStateOf(0)
     var truncated by mutableStateOf(false)
@@ -509,8 +536,9 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
 
     @Composable
     override fun Content(chrome: NativeChrome) {
-        LaunchedEffect(Unit) { if (entries == null) load() }
+        LaunchedEffect(Unit) { loadIfStale() }
         LaunchedEffect(Unit) { host.core.fileTransfers.changed.collect { (t, d) -> if (t == target && d == path) load() } }
+        LaunchedEffect(Unit) { host.core.ui.invalidations.collect { if (FilesNova.TOPIC in it) load() } }
         val c = MoonletTheme.colors
         val prefs = FILES_PREFS
         val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
@@ -602,7 +630,7 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                 title = name, loading = loading, error = error, onBack = chrome.onBack ?: chrome.onClose,
                 actions = {
                     // [노바]는 [⋮] 바로 왼쪽(UX-397). 서재에서 연 폴더(ro)는 서재 노바 — 읽을거리 이름만 넘긴다
-                    NovaButton(novaPlace(if (readingOnly) LIBRARY_NOVA else FILES_NOVA, "dir", target, path), host::push,
+                    NovaButton(novaPlace(if (readingOnly) LIBRARY_NOVA else FILES_NOVA, "dir", target, path), FilesNova.open(host::push),
                         context = { dirNova(targetName, path, shown, total, readingOnly) })
                     IconButton(onClick = { viewSheet = true }, modifier = Modifier.testTag("dir-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "보기") }
                 },
@@ -956,7 +984,7 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                 title = displayName(name), loading = entry == null && error == null, error = error, onBack = chrome.onBack ?: chrome.onClose,
                 actions = {
                     // [노바]는 [⋮] 바로 왼쪽(UX-397) — 이 파일 정보와 글 파일이면 앞부분을 넘긴다
-                    NovaButton(novaPlace(FILES_NOVA, "file", target, path), host::push,
+                    NovaButton(novaPlace(FILES_NOVA, "file", target, path), FilesNova.open(host::push),
                         context = { fileNova(targetName, entry?.path ?: path, entry, text?.text) })
                     Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.testTag("view-menu")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기") }

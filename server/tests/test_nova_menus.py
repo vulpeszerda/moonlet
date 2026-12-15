@@ -94,7 +94,8 @@ class _Rc:
 
 
 def test_files_and_library_nova_new_chat_names_the_place(client):  # noqa: F811
-    """새 대화 앱 바 아래 줄 = `파일 · <기기> · <폴더·파일>` / `서재 · <책>`, 안내 한 줄은 팩 안내(UX-397). 도구는 tf 창구뿐(읽기만)."""
+    """새 대화 앱 바 아래 줄 = `파일 · <기기> · <폴더·파일>` / `서재 · <책>`, 안내 한 줄은 팩 안내(UX-397).
+    도구: 파일은 파일 노바 도구(계획 → 확인 뒤 쓰기, LEADER-1361 3번) + tf 창구 + 파일 보내기, 서재는 tf 창구 + 파일 보내기(읽기만)."""
     from moonlet_server import nova_packs
     from moonlet_server.ccengine import profile
     owner = login(client, OWNER)
@@ -106,10 +107,12 @@ def test_files_and_library_nova_new_chat_names_the_place(client):  # noqa: F811
         d = d.json()
         assert (d["title"], d["subtitle"], d["start"]) == ("노바", place, {"scope": "nova", "target": target}), target
         first = d["greeting"]["note"].split("\n")[0]
-        assert first == ("보고 있는 폴더·파일을 알고 있어요" if target.startswith("files") else "읽고 있는 책과 위치를 알고 있어요")
+        files = target.startswith("files")
+        assert first == ("보고 있는 폴더·파일을 알고 있어요. 바꾸기 전에 먼저 보여 주고 물어봐요." if files else "읽고 있는 책과 위치를 알고 있어요")
         p = nova_packs.pack(target)
-        assert p.tools == nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS, "올리기·지우기·옮기기 도구 없음 — 팩 도구 0 + tf 창구 + 파일 보내기"
-        assert set(p.tools) <= set(profile.of("nova").limit("nova", target)), "엔진이 그대로 받는다(대상 꼴과 무관)"
+        own = nova_packs.FILES_TOOLS if files else ()
+        assert p.tools == own + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS
+        assert set(p.tools) <= set(profile.of("nova").limit("nova", target)), "엔진이 그대로 받는다"
 
 
 def test_files_and_library_nova_rejects_bad_targets_and_family(client):  # noqa: F811

@@ -321,6 +321,7 @@ class RemoteControlAgent(
         }
         "fs_mkdir" -> files.mkdir(args.str("path")).toJson()
         "fs_rename" -> files.rename(args.str("path"), args.str("name")).toJson()
+        "fs_move" -> files.move(args.str("path"), args.str("to_dir")).toJson()
         "fs_trash" -> {
             val paths = runCatching { args["paths"]!!.jsonArray.map { it.jsonPrimitive.content } }.getOrNull()
                 ?: throw RemoteError("bad_args", "paths가 필요합니다")
@@ -506,8 +507,9 @@ class RemoteControlAgent(
     companion object {
         /** 이 앱이 아는 명령. rc_state로 서버에 알린다 — 서버는 모르는 명령을 보내지 않고 "앱 업데이트 필요"로 돌려준다. */
         val OPS = listOf("shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy", "powershell")
-        /** 파일 탐색기 명령(rc_version 4). 서버는 파일 화면만 이것을 보낸다(AI 창구에는 없다). fs_search = 모든 기기에서 찾기(UX-434 4번). */
-        val FS_OPS = listOf("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search")
+        /** 파일 탐색기 명령(rc_version 4). 서버는 파일 화면·파일 노바만 이것을 보낸다(AI 창구에는 없다).
+         *  fs_search = 모든 기기에서 찾기(UX-434 4번). fs_move는 파일 노바 쓰기(LEADER-1361)부터. */
+        val FS_OPS = listOf("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search", "fs_move")
         private val INPUT_OPS = setOf("move", "click", "drag", "scroll", "type", "key", "focus", "copy")
         private val MODS = setOf("ctrl", "shift", "alt", "win")
         const val COPY_MAX = 20_000

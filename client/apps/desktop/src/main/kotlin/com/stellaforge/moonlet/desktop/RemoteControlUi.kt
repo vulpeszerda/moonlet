@@ -44,6 +44,7 @@ fun remoteOpLabel(op: String?): String = when (op) {
     "fs_mkdir" -> "새 폴더"
     "fs_rename" -> "이름 바꾸기"
     "fs_trash" -> "휴지통으로"
+    "fs_move" -> "옮기기"
     "fs_send" -> "받기"
     "fs_recv" -> "올리기"
     else -> op.orEmpty()
