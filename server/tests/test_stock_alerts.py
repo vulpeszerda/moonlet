@@ -194,6 +194,86 @@ def test_month_events_from_holdings(svc, kr_days, me):  # noqa: F811
     assert m.held_kr and m.failed == []
 
 
+# 국내 일정(DV-14189) — DART 거래소 공시 목록·원문(document.xml) 가짜. 원문은 거래소 공시 서식의 표를 줄인 꼴(날짜는 지어낸 것)
+_DART_DOCS = {
+    "20261201000111": '<DOCUMENT><TABLE><TR><TD>1. 일시</TD><TD>2026-12-22</TD><TD>16:00</TD></TR>'
+                      '<TR><TD>2. 개최목적</TD><TD>2026년 4분기 경영실적 발표</TD></TR></TABLE></DOCUMENT>',
+    "20261120000222": '<DOCUMENT><TABLE><TR><TD>1. 일시</TD><TD>2026년 12월 03일</TD></TR>'
+                      '<TR><TD>2. 개최목적</TD><TD>해외 투자자 대상 회사 소개</TD></TR></TABLE></DOCUMENT>',  # 실적 아님 — 뺀다
+    "20261210000333": '<DOCUMENT><TABLE><TR><TD>5. 시가배당율(%)</TD><TD>1.2</TD></TR><TR><TD>6. 배당기준일</TD><TD>2026-12-31</TD></TR>'
+                      '<TR><TD>7. 배당금지급 예정일자</TD><TD>-</TD></TR><TR><TD>8. 주주총회 개최여부</TD><TD>개최</TD></TR></TABLE></DOCUMENT>',
+    "20261020000444": '<DOCUMENT><TABLE><TR><TD>6. 배당기준일</TD><TD>2026-09-30</TD></TR>'
+                      '<TR><TD>7. 배당금지급 예정일자</TD><TD>2026-12-18</TD></TR></TABLE></DOCUMENT>',
+}
+
+
+def _dart_schedule(svc, toss, docs=_DART_DOCS):
+    import io
+    import zipfile
+
+    import httpx
+
+    seen = []
+
+    def listing(r):
+        seen.append(dict(r.url.params))
+        return httpx.Response(200, json={"status": "000", "list": [
+            {"rcept_no": "20261210000333", "report_nm": "현금ㆍ현물배당결정", "rcept_dt": "20261210"},
+            {"rcept_no": "20261201000111", "report_nm": "기업설명회(IR)개최(안내공시)", "rcept_dt": "20261201"},
+            {"rcept_no": "20261120000222", "report_nm": "기업설명회(IR)개최(안내공시)", "rcept_dt": "20261120"},
+            {"rcept_no": "20261115000999", "report_nm": "단일판매ㆍ공급계약체결", "rcept_dt": "20261115"},
+            {"rcept_no": "20261020000444", "report_nm": "[기재정정]현금ㆍ현물배당결정", "rcept_dt": "20261020"}]})
+
+    def document(r):
+        body = docs.get(r.url.params["rcept_no"])
+        if body is None:
+            return httpx.Response(200, content=b'<?xml version="1.0"?><result><status>014</status></result>')
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(r.url.params["rcept_no"] + ".xml", body.encode("utf-8"))
+        return httpx.Response(200, content=buf.getvalue())
+
+    toss.override["/api/list.json"] = listing
+    toss.override["/api/document.xml"] = document
+    svc.info._settings = svc.info._settings.model_copy(update={"dart_api_key": "fake-dart-0000"})
+    return seen
+
+
+def test_kr_schedule_from_dart_notices(svc, toss, kr_days, me):  # noqa: F811
+    seen = _dart_schedule(svc, toss)
+    m = svc.schedule.month_events(me, 2026, 12)
+    kr = [(e.day.isoformat(), e.kind, e.text, e.symbol) for e in m.events if e.symbol == "000001"]
+    assert kr == [("2026-12-18", "dividend", "가나전자 배당 지급", "000001"),
+                  ("2026-12-22", "earnings", "가나전자 실적 발표 (기업설명회)", "000001"),
+                  ("2026-12-31", "dividend", "가나전자 배당 기준일", "000001")]  # 실적 아닌 설명회·정해지지 않은 지급일(-)은 빠진다
+    assert m.kr_dart and m.failed == []
+    assert seen and all(p["pblntf_ty"] == "I" and p["last_reprt_at"] == "Y" for p in seen)  # 거래소 공시 · 정정은 최종본만
+
+
+def test_kr_schedule_screen_and_nova(svc, toss, kr_days, page, me):  # noqa: F811
+    _dart_schedule(svc, toss)
+    p = page("stock/schedule", version=CALENDAR_RENDERER, month="2026-12")
+    [cal] = [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
+    assert cal["marks"]["2026-12-22"] == ["accent"] and "success" in cal["marks"]["2026-12-31"]
+    assert "국내 실적 발표일은 아직 못 받아요" not in shown(p)  # 받았으니 안내 줄은 없다
+    out = stock_nova.run(svc, me, "schedule", {"month": "2026-12"})
+    assert "가나전자 실적 발표 (기업설명회)" in [e["text"] for e in out["events"]] and "공시를 안 낸 회사는 비어 있다" in out["kr_note"]
+
+
+def test_kr_schedule_document_fails_names_the_stock(svc, toss, kr_days, me):  # noqa: F811
+    _dart_schedule(svc, toss, docs={})
+    m = svc.schedule.month_events(me, 2026, 12)
+    assert "가나전자" in m.failed and not [e for e in m.events if e.symbol == "000001"]
+
+
+def test_kr_reminder_the_day_before(client, svc, toss, kr_days, clock, me):  # noqa: F811
+    _dart_schedule(svc, toss)
+    watch = StockWatch(svc, client.app.state.db)
+    clock[0] = int(datetime(2026, 12, 21, 11, 5, tzinfo=UTC).timestamp() * 1000)  # 한국 12-21 20:05
+    [t] = watch.tick(mono=10.0).tells  # 가짜 목록은 회사마다 같아 국내 보유 둘이 같은 날
+    assert t.params == {"day": "2026-12-22"} and "가나전자 실적 발표 (기업설명회)" in t.body
+
+
 def test_without_public_holiday_key_fixed_days_and_a_note(svc, me):  # noqa: F811
     svc.schedule._kr = lambda y, m: (_ for _ in ()).throw(LookupError("no_key"))
     m = svc.schedule.month_events(me, 2026, 12)
