@@ -82,6 +82,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 | 밀어서 실행 | 왼쪽으로 끝까지 밀면 실행 · 민 자리 뒤 `accent_soft` 면 + 아이콘·글 · 마우스는 우클릭 메뉴(렌더러 13) | 그리핀 세션 목록(밀어 보관 — SDUI·네이티브) | `list_item`의 `swipe` = `nodes.swipe_action` · 네이티브 목록은 세션 줄 `swipe`(`cc_view.list_swipe`) | `components/SwipeRow.kt`(SDUI는 `sdui/Swipe.kt`가 감쌈) |
 | 카드 | filled·elevated·outlined·tinted | 홈·tf | `card` | `MoonletCard` |
 | 카드 여러 열 | 열 수 = 본문 폭에 `min_column`(340dp) 열이 몇 개 드나(1~`max_columns` 3) · 열·줄 간격 12dp · 같은 줄 카드 높이 맞춤, 맨 아래 줄은 카드 바닥 · 덜 찬 마지막 줄은 왼쪽부터 · LazyColumn 안에서는 줄마다 한 항목(렌더러 43 — 42 이하 앱엔 서버가 평평하게) | 브리핑 목록 | `grid` = `nodes.grid` | `sdui/Grid.kt` `UiGrid` · `GridRow` |
+| 한 달 달력 | 카드 안 · 머리 "‹  2026년 12월  ›"(`title_medium` 15sp 굵게, ‹ ›는 명령이 없으면 흐림) · 요일 줄 일~토(`text_muted` 12sp) · 날짜 7열(칸 = 폭 ÷ 7, 360dp에서 약 46dp, 날짜 14sp) · 오늘 = `accent_fill` 원 + `on_accent` 글 · 고른 날 = `accent` 테두리 원 · 일요일·`red_days`(휴장) 글 = `danger` · 날짜 아래 점(지름 6dp, 한 칸 3개까지, 색 = `marks`의 토큰) · 맨 아래 범례 "● 실적 ● 휴장 ● 배당"(점 = 달력 점과 같은 토큰). 요일 자리(`lead`)·날 수(`days`)는 서버가 달력으로 센다. 점 토큰: 실적 `accent` · 휴장 `danger` · 배당 `success`(바탕 대비 3:1 이상 — 그림 요소) · 날을 누르면 form[`id`] = 날짜 + `on_select`(렌더러 44 — 43 이하 앱엔 서버가 날짜별 목록) | 주식 일정 | `month_calendar` = `nodes.month_calendar` | `components/MonthCalendar.kt` · `sdui/UiNode.kt` |
 | 메시지 행 | — | 메시지(네이티브) | — | `MessageRow` |
 | 메시지 입력줄 | 한 줄(48dp) → 펼침 | 메시지(네이티브) | — | `messages/MessagesScreen.kt` |
 | 아바타 | s·m·l | 홈·메시지·나 | `avatar` | `Avatar` |

@@ -5,6 +5,8 @@
   stock/find        종목 찾기(받아 둔 목록에서만 — 토스를 부르지 않는다)
   stock/item        종목(symbol) — 시세 · 유의사항 · 가격 차트(기간 칩) · [매도][매수] · 내 보유 · 호가·체결 · 투자자 동향 · 종목 정보·뉴스·공시
   stock/order       주문 입력(symbol, side) · 예상 수수료. 수량·가격은 params로 받지 않고 서버가 사람·종목·방향마다 마지막 것을 메모리에 든다(보냈거나 버리면 지운다)
+                    · modify=<토스 주문 번호>면 가격 정정 모드(가격 칸만, [정정 확인] → draft_modify → stock/confirm — LEADER-1354 6번, UP-401 안 A)
+  stock/alerts · stock/schedule   가격 알림 · 보유 종목 일정(stock_alerts.py · stock_schedule.py, LEADER-1354 8·10번)
   stock/market · stock/sector · stock/history   시장 · 섹터 · 거래내역(stock_market.py)
   stock/pnl         올해 손익 — 실현손익·해외주식 양도세 추정(stock_pnl.py, LEADER-1354 5번·UX-430)
   stock/mandate     노바 전략 위임장(id) — 서명 대기·진행 중·끝남(stock_mandate.py, LEADER-1141·UX-334 2단계)
@@ -43,7 +45,7 @@ from ...stock import errors as stock_errors
 from ...stock import checks
 from ...stock import pnl as gains
 from ...stock.approvers import KEY_LOST, Once, app_error
-from ...stock.calc import dec, previous_close, profit_rate
+from ...stock.calc import dec, previous_close, profit_rate, unfilled
 from ...stock.toss import as_dict
 from ...nova_packs import NOVA, STOCK
 from ..compat import GLYPH_RENDERER, STOCK_KEY_RENDERER, line_color
@@ -61,6 +63,7 @@ ORDERS, ONE, UNKNOWN = "stock/orders", "stock/orders/one", "stock/unknown"
 KEY, KEY_EDIT, DEVICE, FIND = "stock/key", "stock/key/edit", "stock/device", "stock/find"
 MARKET, SECTOR, HISTORY = "stock/market", "stock/sector", "stock/history"  # stock_market.py
 PNL = "stock/pnl"  # 올해 손익(stock_pnl.py)
+ALERTS, SCHEDULE = "stock/alerts", "stock/schedule"  # 가격 알림(stock_alerts.py) · 일정(stock_schedule.py)
 BG = "bg_grouped"
 PERIODS = (("1d", "1일"), ("1mo", "1개월"), ("3mo", "3개월"), ("1y", "1년"))  # 종목 차트 기간(UX-335 2-5 — 1주는 뺌)
 DAILY_COUNT = {"1mo": 22, "3mo": 66, "1y": 200}
@@ -120,6 +123,7 @@ _PICKS = _Memo()  # (사람, 주문) → 고른 토스 주문 번호
 _NOTICES = _Memo()  # (사람, "confirm", 주문) 또는 (사람, "device", 기기) → (코드, 글, 시각)
 _NEXT = _Memo()  # (사람, 주문) → (이어진 새 주문, "moved" | "again") — 같은 화면이 새 확인으로 바뀐다
 _PERIODS = _Memo()  # (사람, 종목) → 고른 차트 기간(PERIODS) — 다시 그려도(갱신 알림) 남게
+_MODS = _Memo()  # (사람, "modify", 토스 주문) → {"price", "high_for"} — 주문 입력 화면 정정 모드(UP-401 안 A)
 _TASKS: set[asyncio.Task] = set()
 
 
@@ -448,6 +452,8 @@ def _menu() -> list[Node]:
         icon_item("거래내역", "description", action=navigate(HISTORY), more=True),
         icon_item("올해 손익", "calculate", action=navigate(PNL), more=True),  # LEADER-1354 5번 · 입구 UP-400 안 A
         icon_item("주문 내역", "history", action=navigate(ORDERS), more=True),
+        icon_item("가격 알림", "notifications", action=navigate(ALERTS), more=True),  # LEADER-1354 8번 · UP-402 안 C
+        icon_item("일정", "calendar", action=navigate(SCHEDULE), more=True),  # LEADER-1354 10번 · UP-403 모양 B
         icon_item("주문용 휴대폰", "person", action=navigate(DEVICE), more=True),
         icon_item("증권 키", "key", action=navigate(KEY), more=True),
         icon_item("AI 리포트", "auto_awesome", action=navigate("stock/report"), more=True),  # 찬반 토론·아침 정리(LEADER-1356, UP-405 A — 맨 아래)
@@ -785,10 +791,13 @@ def _country(market: Any) -> str:
 def _find_screen(ctx: UiContext, q: str) -> dict:
     stock, me = _stock(ctx), ctx.user.id
     # pick=watch(관심 종목 › ＋ 종목 찾아 넣기, LEADER-1356 UP-406 A): 같은 화면이고 줄을 누르면 종목 화면 대신 관심 종목에 넣는다
-    pick = ctx.params.get("pick") == "watch"
+    # pick=alert(가격 알림 › ＋, LEADER-1354 8번 UP-402 안 C): 줄을 누르면 그 종목으로 알림 만들기
+    pick = ctx.params.get("pick")
 
     def open_(symbol: str) -> Command:
-        return call("watch_add", symbol=symbol) if pick else navigate(ITEM, symbol=symbol)
+        if pick == "watch":
+            return call("watch_add", symbol=symbol)
+        return navigate(ALERTS + "/edit", symbol=symbol) if pick == "alert" else navigate(ITEM, symbol=symbol)
 
     body: list[Node | None] = [text_field("q", label="이름 또는 코드", value=q, submit=call("find")), button("찾기", call("find"), width="fill")]
     if q:
@@ -1086,7 +1095,76 @@ def _forget(ctx: UiContext, o: Order) -> None:
         _FORMS.drop(key)
 
 
+def _plain_price(value: Any) -> str:
+    d = dec(value)
+    return "" if d is None else format(d.normalize(), "f")
+
+
+def modifiable(o: dict[str, Any]) -> bool:
+    """가격 정정 입구를 보일 주문(UX-430 1절 · UP-401 안 A): 진행 중 · 지정가 · 안 채워진 수량이 남음."""
+    left = unfilled(o)
+    return (o.get("status") in ("PENDING", "PARTIAL_FILLED") and o.get("orderType") == "LIMIT" and dec(o.get("price")) is not None
+            and left is not None and left > 0)
+
+
+def _modify_form(ctx: UiContext) -> dict[str, Any]:
+    """정정 모드의 새 가격 — 받은 폼 또는 든 마지막 입력(없으면 None = 지금 주문 가격)."""
+    key = (ctx.user.id, "modify", str(ctx.params.get("modify") or ""))
+    kept = _MODS.get(key) or {"price": None, "high_for": None}
+    if ctx.form:
+        kept = {"price": _clean_number(ctx.form.get("price")), "high_for": kept["high_for"]}
+        _MODS.put(key, kept)
+    return kept
+
+
+def _modify_screen(ctx: UiContext, error: str | None = None) -> dict:
+    """주문 입력 화면의 정정 모드(LEADER-1354 6번, UP-401 안 A) — 종목·방향·수량은 글로만, 가격 칸 하나. [정정 확인] → draft_modify → 확인 화면 → 지문."""
+    stock, me = _stock(ctx), ctx.user.id
+    symbol, side = _order_at(ctx)
+    word = "매수" if side == "buy" else "매도"
+    state, away = device_state(ctx), _away(ctx)
+    has_phone = away and _has_phone(ctx)
+    name = stock.names(me, [symbol]).get(symbol, symbol)
+    title = f"{name} {word} 가격 정정"
+    if state == "platform" and not away:
+        return screen(title, empty_state("info", stock_errors.APPROVAL_MESSAGES["platform"],
+                                         button=button("등록된 휴대폰 보기", navigate(DEVICE), variant="outlined")), bg=BG, max_width=FORM_WIDTH)
+    o = stock.orders_desk.look(me, str(ctx.params.get("modify") or ""))
+    if o.get("symbol") != symbol or str(o.get("side") or "").lower() != side:
+        raise UiError("잘못된 요청입니다")
+    if not modifiable(o):
+        why = stock_errors.MSG_MODIFY_LIMIT_ONLY if o.get("orderType") != "LIMIT" else stock_errors.MSG_MODIFY_NOT_OPEN
+        return screen(title, empty_state("info", why), bg=BG, max_width=FORM_WIDTH)
+    cur, was = str(o.get("currency") or ""), dec(o.get("price"))
+    st = _modify_form(ctx)
+    asked = st["price"] if st["price"] is not None else _plain_price(was)
+    price = next((p for p in _ok(_grab(price=lambda: stock.prices(me, [symbol]))["price"], []) if p.get("symbol") == symbol), {})
+    body: list[Node | None] = []
+    if away and not has_phone:
+        body.append(_no_phone_card())
+    if state == "not_enrolled":
+        body.append(_enroll_card(navigate(DEVICE)))
+    body += [_rows(("종목", name), ("방향", word), ("안 채워진 수량", t.count(unfilled(o)))),
+             _muted(f"지금 {t.money(price.get('lastPrice'), cur)} · 지금 주문 가격 {t.money(was, cur)}"),
+             text_field("price", label=f"새 가격 ({'달러' if cur == 'USD' else '원'})", value=asked, keyboard="number"),
+             _muted("종목·방향·수량은 그대로예요. 가격만 고쳐요.", "body_small")]
+    if st["high_for"] == asked:  # 1억원 이상 — 이 값 그대로일 때만(주문 입력과 같다)
+        body += [_warn("1억원 이상 주문이에요."), checkbox("high", False, label="1억원 이상 정정이 맞아요")]
+    body.append(_stop(error))
+    if state == "update":
+        body.append(_muted(stock_errors.APPROVAL_MESSAGES["update"]))
+    else:
+        ready = has_phone if away else state == "ready"
+        body.append(button("정정 확인", call("draft_modify"), enabled=None if ready else False, width="fill"))
+        if state == "remote_control":
+            body.append(_muted(stock_errors.APPROVAL_MESSAGES["remote_control"]))
+    body.append(_muted("휴대폰에서 지문을 대야 정정이 나가요." if away else "여기서는 정정이 나가지 않아요."))
+    return screen(title, *body, bg=BG, max_width=FORM_WIDTH)
+
+
 def _order_screen(ctx: UiContext, error: str | None = None) -> dict:
+    if ctx.params.get("modify"):
+        return _modify_screen(ctx, error)
     stock, me = _stock(ctx), ctx.user.id
     symbol, side = _order_at(ctx)
     word = "매수" if side == "buy" else "매도"
@@ -1201,6 +1279,29 @@ def draft(ctx: UiContext):
         ctx.form = {}
         return _order_screen(ctx, e.message)
     _FORMS.put(key, st | {"high_for": None})
+    _tell(ctx, o)
+    return [navigate(CONFIRM, id=o.id, via=VIA)]
+
+
+@ui_action(ORDER, "draft_modify")
+@_plain
+def draft_modify(ctx: UiContext):
+    """정정 모드 [정정 확인] — 가격 정정 초안(orders_desk.draft_modify, 주문은 나가지 않는다). 막히면 같은 화면에 이유를 보이고 쓴 값은 남긴다."""
+    _order_at(ctx)
+    order_id = str(ctx.params.get("modify") or "")
+    st = _modify_form(ctx)
+    if code := _no_draft(ctx):
+        raise UiError(stock_errors.APPROVAL_MESSAGES[code])
+    agreed = ctx.form.get("high") is True and st["high_for"] == st["price"]
+    key = (ctx.user.id, "modify", order_id)
+    try:
+        o = _stock(ctx).orders_desk.draft_modify(ctx.user.id, order_id, st["price"], made_on=ctx.device_platform, high_value_ok=agreed)
+    except StockError as e:
+        high = e.code == "high_value"
+        _MODS.put(key, st | {"high_for": st["price"] if high else None})
+        ctx.form = {}
+        return _modify_screen(ctx, None if high else e.message)
+    _MODS.drop(key)
     _tell(ctx, o)
     return [navigate(CONFIRM, id=o.id, via=VIA)]
 
@@ -1551,6 +1652,9 @@ def one_screen(ctx: UiContext) -> dict:
     ended = o.get("status") in t.ENDED or o.get("status") == "PENDING_CANCEL"
     if state == "not_enrolled" and not ended:
         body.append(_enroll_card(navigate(DEVICE)))
+    if modifiable(o):  # [가격 정정](UP-401 안 A) — [주문 취소] 위, 같은 폭. 주문 입력 화면을 정정 모드로 연다
+        body.append(button("가격 정정", navigate(ORDER, symbol=o.get("symbol") or "", side=str(o.get("side") or "").lower(), modify=o.get("orderId") or ""),
+                           variant="outlined", enabled=None if can else False, width="fill"))
     body.append(button("주문 취소", call("cancel"), variant="danger", enabled=None if can and not ended else False, width="fill"))
     if ended:
         body.append(_muted("이미 끝난 주문이라 취소할 수 없어요." if o.get("status") in t.ENDED else "취소를 기다리는 주문이에요.", "body_small"))

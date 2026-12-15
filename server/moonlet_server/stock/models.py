@@ -185,6 +185,40 @@ class StockReport(Base):
     created_at: Mapped[datetime]
 
 
+class StockPriceAlert(Base):
+    """가격 알림 하나(집주인 지시 LEADER-1354 8번, UP-402 안 C). 알림만이다 — 주문·자동 매도는 없다(UP-352).
+
+    kind: above(목표가 이상) · below(손절가 이하) · day_move(하루 등락률 ±value%). above·below는 한 번 울리면 꺼지고,
+    day_move는 그 시장 거래일에 한 번만 울리고 켜진 채 남는다.
+    """
+
+    __tablename__ = "stock_price_alerts"
+    __table_args__ = ({"sqlite_autoincrement": True},)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    symbol: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(100))
+    market: Mapped[str] = mapped_column(String(16))
+    currency: Mapped[str] = mapped_column(String(8))  # KRW | USD — 값(value)의 단위. day_move는 %
+    kind: Mapped[str] = mapped_column(String(8))
+    value: Mapped[str] = mapped_column(String(30))
+    enabled: Mapped[bool] = mapped_column(default=True)
+    created_ms: Mapped[int] = mapped_column(BigInteger)
+    fired_ms: Mapped[int | None] = mapped_column(BigInteger)  # 마지막으로 울린 때
+
+
+class StockScheduleSetting(Base):
+    """보유 종목 일정의 하루 전 알림 설정(LEADER-1354 10번, UP-403 알림 P) — 사람마다 한 줄. 줄이 없으면 켜짐.
+    sent_day: 마지막으로 하루 전 알림을 보낸 한국 날짜(서버가 다시 켜져도 같은 날 두 번 보내지 않는다)."""
+
+    __tablename__ = "stock_schedule_settings"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    remind: Mapped[bool] = mapped_column(default=True)
+    sent_day: Mapped[str | None] = mapped_column(String(10))
+
+
 class StockListing(Base):
     """종목 이름 검색용 전체 목록. 시장마다 하루 한 번 통째로 바꿔 넣는다. 누구의 것도 아닌 공개 정보다."""
 

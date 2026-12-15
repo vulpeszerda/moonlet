@@ -170,8 +170,9 @@ def test_home_order_values_and_colors(svc, toss, page):
     search, *_, more = p["actions"]  # [돋보기][노바][⋮] — ⋮은 맨 오른쪽(LEADER-1141)
     assert (search["description"], search["action"]["name"]) == ("종목 찾기", "open_find")
     # AI 리포트는 맨 아래 — 다른 PR이 더한 줄('올해 손익') 뒤(LEADER-1356, UP-405 A). 주식 홈 본문에는 아무것도 더하지 않는다
-    assert [n["headline"] for n in walk(more["action"]["body"]) if n.get("type") == "list_item"] == ["시장", "거래내역", "올해 손익", "주문 내역", "주문용 휴대폰", "증권 키",
-                                                                                                    "AI 리포트"]
+    # 가격 알림·일정은 주문 내역 아래(UX-430 확인 방법의 순서, LEADER-1354 8·10번)
+    assert [n["headline"] for n in walk(more["action"]["body"]) if n.get("type") == "list_item"] == ["시장", "거래내역", "올해 손익", "주문 내역", "가격 알림", "일정",
+                                                                                                    "주문용 휴대폰", "증권 키", "AI 리포트"]
     [pnl_row] = [n for n in walk(more["action"]["body"]) if n.get("headline") == "올해 손익"]  # UP-400 안 A
     assert pnl_row["action"]["route"] == "stock/pnl"
     assert p["bg"] == "bg_grouped" and "refresh" not in p  # 스스로 새로 받지 않는다(계좌 조회 초당 1번)
@@ -345,12 +346,17 @@ def every_screen(client, toss, desk, me):  # noqa: F811
     u = desk.draft(me, "sell", "000001", 3, price="78000")
     set_order(client.app, u.id, status="unknown", sent_ms=NOW)
     m = client.app.state.stock.mandates.draft(me, "000001", "sell", "10", "70000", None, "3", "800000", "2026-12-31", "12월까지 팔아")  # 노바 위임장(DV-2436)
+    alert = client.app.state.stock.alerts.make(me, "000001", "above", "80000")
     out = [("stock", {}), ("stock/mandate", {"id": m.id}), ("stock/find", {}), ("stock/item", {"symbol": "000001"}), ("stock/order", {"symbol": "000001", "side": "buy"}),
            ("stock/order", {"symbol": "000001", "side": "sell"}), ("stock/confirm", {"id": o.id}), ("stock/orders", {}), ("stock/orders/one", {"id": "TOSS-OPEN"}),
            ("stock/unknown", {"id": u.id}), ("stock/key", {}), ("stock/key/edit", {}), ("stock/device", {}),
            ("stock/market", {}), ("stock/sector", {"id": "10", "name": "전기·전자"}), ("stock/history", {}),
            ("stock/pnl", {}),  # 올해 손익(LEADER-1354 5번)
-           ("stock/report", {}), ("stock/report/one", {"symbol": "000001"}), ("stock/watch", {})]  # AI 리포트(LEADER-1356)
+           ("stock/report", {}), ("stock/report/one", {"symbol": "000001"}), ("stock/watch", {}),  # AI 리포트(LEADER-1356)
+           # 2차(LEADER-1354 6·8·10번): 정정 모드 · 가격 알림 목록·만들기·고치기 · 일정(달력·날짜별 목록, 알림이 연 날)
+           ("stock/order", {"symbol": "000001", "side": "buy", "modify": "TOSS-OPEN"}), ("stock/alerts", {}),
+           ("stock/alerts/edit", {"symbol": "000001"}), ("stock/alerts/edit", {"id": alert.id}), ("stock/schedule", {}),
+           ("stock/schedule", {"day": "2026-12-17"})]
     assert {r for r, _ in out} == ROUTES
     return out
 

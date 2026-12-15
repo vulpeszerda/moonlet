@@ -57,6 +57,7 @@ NODE_TYPES = frozenset(
         "disclosure",  # 렌더러 12 — 모르는 앱은 fallback(펼친 내용)
         "load_more",  # 렌더러 21 — 모르는 앱은 fallback(지금의 [이전 보기]·[더 보기] 버튼)
         "chart", "canvas",  # 렌더러 39 — 모르는 앱은 fallback(대체 글)
+        "month_calendar",  # 렌더러 44 — 화면이 이 값 미만 앱에는 날짜별 목록을 보낸다(ui/screens/stock_schedule.py)
     }
 )
 # attached: 액션 결과로만 온다(렌더러 12 입력창이 한 파일을 맡긴 뒤 그 파일 자리에 id를 둔다).
@@ -452,6 +453,31 @@ def image_picker(id: str, label: str = "사진 붙이기", max: int = 4, fallbac
 
 
 # ---- 명령 ----
+
+
+def month_calendar(
+    id: str,
+    month: str,
+    lead: int,
+    days: int,
+    selected: str | None = None,
+    today: str | None = None,
+    marks: dict[str, list[str]] | None = None,
+    red_days: list[str] | None = None,
+    legend: list[tuple[str, str]] | None = None,
+    on_select: Command | list[Command] | None = None,
+    on_prev: Command | list[Command] | None = None,
+    on_next: Command | list[Command] | None = None,
+    **mod: Any,
+) -> Node:
+    """한 달 달력 칸(렌더러 44, DS "한 달 달력", LEADER-1354 10번 · UP-403 모양 B).
+    month "2026-12" · lead = 1일 앞 빈칸 수(일요일 시작, 0~6) · days = 그달 날 수 — 요일 자리는 서버가 달력으로 센다(calendar.monthrange).
+    selected·today "YYYY-MM-DD" · marks {날짜: [색 토큰, 최대 3]} = 날짜 아래 점 · red_days = 글자를 danger로 그릴 날(휴장 — 일요일은 앱이 스스로)
+    · legend [(색 토큰, 이름)] = 점 범례(달력 점과 같은 토큰). 날을 누르면 form[id] = 날짜를 넣고 on_select, ‹ ›는 on_prev·on_next(없으면 그 화살표를 흐리게).
+    모르는 앱은 fallback을 그린다 — 화면은 ctx.client_version으로 날짜별 목록을 보낸다."""
+    return _node("month_calendar", id=id, month=month, lead=lead, days=days, selected=selected, today=today, marks=marks or {},
+                 red_days=red_days or [], legend=[{"color": c, "label": l} for c, l in legend or []], on_select=on_select,
+                 on_prev=on_prev, on_next=on_next, **mod)
 
 
 def sheet(title: str, *body: Node | None) -> Command:

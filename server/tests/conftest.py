@@ -38,6 +38,8 @@ def _no_real_cc_engine(monkeypatch, tmp_path):
     monkeypatch.setenv("MOONLET_PEOPLE_WATCH", "false")
     # 주식 AI 에이전트도 claude(구독)를 부르고 알림을 보낸다 — 띄우지 않는다(test_stock_ai.py가 tick을 직접 부른다).
     monkeypatch.setenv("MOONLET_STOCK_AI_WATCH", "false")
+    # 주식 가격 알림·하루 전 알림 감시도 띄우지 않는다(test_stock_alerts.py가 tick을 직접 부른다).
+    monkeypatch.setenv("MOONLET_STOCK_WATCH", "false")
     # 기사 모음에 고르는 다른 에이전트(LEADER-1101 6)의 진짜 CLI·기록 폴더·키 파일도 쓰지 않게(test_news_ai.py가 가짜로 시험).
     for name in ("CODEX_BIN", "KIMI_BIN", "KIMI_CONFIG", "KIMI_SESSIONS", "GROK_BIN", "GROK_SESSIONS", "OPENROUTER_KEY_FILE"):
         monkeypatch.setenv(f"MOONLET_NEWS_{name}", str(tmp_path / "news-agents" / name.lower()))
