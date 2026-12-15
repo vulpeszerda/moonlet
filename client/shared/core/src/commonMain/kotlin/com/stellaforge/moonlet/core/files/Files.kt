@@ -91,6 +91,8 @@ data class FileEntry(
     val match: String? = null,
     /** 저장 공간 분석 결과에서만: 마지막으로 연 때(밀리초). 기기가 모르면 null — 화면은 바꾼 때를 쓴다. */
     val atime: Long? = null,
+    /** 이름 바꾸기·새 폴더 결과에서만: 그 일의 기록 줄 — [되돌리기]가 `POST /api/files/undo`로 넘긴다(LEADER-1361 9번). 옛 서버는 null. */
+    @SerialName("log_id") val logId: Long? = null,
 ) {
     /** 들어갈 수 있는 것(폴더, 폴더를 가리키는 링크). */
     val isDir: Boolean get() = kind == "dir" || (kind == "link" && link?.kind == "dir")
@@ -161,8 +163,58 @@ data class FilePages(val pages: Int = 0)
 @Serializable
 data class TrashFailure(val path: String = "", val code: String = "failed", val message: String = "")
 
+/** 휴지통으로 보낸 것 하나 — 원래 경로와 휴지통 안 경로(못 알면 null). */
 @Serializable
-data class TrashResult(val done: List<String> = emptyList(), val failed: List<TrashFailure> = emptyList())
+data class TrashedItem(val path: String, @SerialName("trash_path") val trashPath: String? = null)
+
+/** [logId]는 [되돌리기]가 서버에 넘길 기록 줄(이 기기·옛 서버는 null). [items]는 이 기기 [되돌리기]가 쓴다. */
+@Serializable
+data class TrashResult(
+    val done: List<String> = emptyList(),
+    val failed: List<TrashFailure> = emptyList(),
+    val items: List<TrashedItem> = emptyList(),
+    @SerialName("log_id") val logId: Long? = null,
+)
+
+/**
+ * 휴지통 목록 한 줄(LEADER-1361 9번) — Moonlet에서 지운 것만, 30일까지. [by] "nova"면 노바가 지움.
+ * [restorable]이 false면 휴지통 안 자리를 몰라(옛 데스크톱 앱) 되살릴 수 없다. [trashedAt]은 ISO 시각.
+ */
+@Serializable
+data class TrashEntry(
+    val id: Long,
+    val target: String = "",
+    val name: String,
+    @SerialName("orig_path") val origPath: String,
+    val by: String = "owner",
+    @SerialName("trashed_at") val trashedAt: String? = null,
+    val restorable: Boolean = true,
+    /** 이 기기 휴지통에서만 — 휴지통 안 경로(서버 줄은 서버가 안다). */
+    @SerialName("trash_path") val trashPath: String? = null,
+)
+
+@Serializable
+internal data class TrashList(val items: List<TrashEntry> = emptyList())
+
+@Serializable
+internal data class TrashCounts(val counts: Map<String, Int> = emptyMap())
+
+@Serializable
+internal data class RestoreResult(val path: String? = null)
+
+@Serializable
+internal data class UndoBody(@SerialName("log_id") val logId: Long)
+
+/** [되돌리기] 결과 — [already]면 이미 되돌린 것. */
+@Serializable
+data class UndoResult(val done: Int = 0, val failed: List<TrashFailure> = emptyList(), val already: Boolean = false)
+
+/** 노바가 마지막으로 파일을 바꾼 묶음(15분 안). 폴더 화면이 "노바가 [count]개를 바꿨어요" + [되돌리기]. */
+@Serializable
+data class NovaChange(@SerialName("log_id") val logId: Long, val count: Int = 1, val at: String? = null, val undone: Boolean = false)
+
+@Serializable
+internal data class NovaChangeBox(val last: NovaChange? = null)
 
 /** 전송 하나. [state]: receiving → (받기) ready · (맥미니 올리기) done · (기기 올리기) delivering → done. 실패면 failed·canceled. */
 @Serializable

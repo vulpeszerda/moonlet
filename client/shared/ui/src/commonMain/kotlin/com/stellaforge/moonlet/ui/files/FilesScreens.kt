@@ -160,6 +160,7 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -185,6 +186,7 @@ internal val FilesScreens = NativeScreens { route, params ->
         FILES_STORAGE -> StorageKind
         FILES_PDF -> PdfKind
         FILES_PLAY -> PlayKind
+        FILES_TRASH -> TrashKind
         else -> chatNative(route, params)
     }
 }
@@ -311,10 +313,21 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     /** 길게 누른 줄(true = 즐겨찾기 줄). */
     var rowMenu by mutableStateOf<Pair<HomeRow, Boolean>?>(null)
 
+    /** 기기마다 휴지통 줄 수(LEADER-1361 9번) — 30일 안에 Moonlet에서 지운 것이 있는 기기만 카드 맨 아래 "휴지통" 줄. */
+    var trashCounts by mutableStateOf<Map<String, Int>>(emptyMap())
+
     fun loadHome() {
         host.scope.launch {
             try { home = host.core.files.home() } catch (e: ApiException) { /* 첫 화면은 기기 카드만으로도 쓸 수 있다 — 다음에 다시 */ }
         }
+        host.scope.launch { trashCounts = host.core.files.trashCounts() }
+    }
+
+    /** 휴지통 화면 — 되살린 뒤 [열기]가 폴더 화면을 열 수 있게 구분자·뿌리를 넘긴다. */
+    fun openTrash(card: TargetCard) {
+        val t = card.target
+        val sep = card.roots?.sep ?: "/"
+        host.open(FILES_TRASH, mapOf("t" to t.id, "tn" to t.name, "s" to sep, "r" to (card.roots?.roots?.firstOrNull()?.path ?: sep)))
     }
 
     /** 줄의 대상(서버 목록에 없으면 null — 지운 기기). */
@@ -423,6 +436,7 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
     suspend fun recheck() {
         if (loading) return
         tidy = host.core.files.tidy()
+        trashCounts = host.core.files.trashCounts()
         val targets = try { fetchTargets() } catch (e: ApiException) { return }
         if (targetsChanged(cards?.map { it.target }, targets)) {
             try { build(targets); error = null } catch (e: ApiException) { host.apiError(e) }
@@ -527,7 +541,8 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                                     if (card.target.id == LOCAL_TARGET && access != null && !access.granted) askAccess = true
                                     else host.open(FILES_DIR, dirParams(card.target, place.path, card.roots!!))
                                 }, onHead = { sheet = card.target },
-                                    waking = card.target.id in waking, onWake = { wake(card.target) })
+                                    waking = card.target.id in waking, onWake = { wake(card.target) },
+                                    trash = trashCounts[card.target.id] ?: 0, onTrash = { openTrash(card) })
                             }
                         }
                     }
@@ -729,6 +744,9 @@ internal fun DeviceCard(
     nowMillis: Long? = null,
     waking: Boolean = false,
     onWake: (() -> Unit)? = null,
+    /** Moonlet에서 지운 것(30일 안) 수 — 0보다 크면 위치 줄 맨 아래 "휴지통" 줄(LEADER-1361 9번). */
+    trash: Int = 0,
+    onTrash: (() -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     val t = card.target
@@ -764,7 +782,8 @@ internal fun DeviceCard(
             else if (!t.ready) StatusIndicator(reasonPill(t.reason), if (t.reason == "offline") "idle" else "blocked")
         }
         card.error?.let { Text(it, color = c.danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = Inset.PAGE).padding(bottom = Space.MD)) }
-        if (card.places.isNotEmpty()) {
+        val trashRow = trash > 0 && onTrash != null
+        if (card.places.isNotEmpty() || trashRow) {
             HorizontalDivider(thickness = 0.5.dp, color = c.line)
             ListGroup(card.places.map { place ->
                 @Composable {
@@ -773,7 +792,14 @@ internal fun DeviceCard(
                         modifier = (if (selected) Modifier.background(c.accentSoft) else Modifier).testTag("place-${t.id}-${place.name}"),
                         onClick = { onPlace(place) })
                 }
-            })
+            } + if (!trashRow) emptyList() else listOf<@Composable () -> Unit>(@Composable {
+                // 위치 줄 맨 아래 "휴지통" + 끝에 개수 — Moonlet에서 지운 것이 30일 안에 있을 때만(LEADER-1361 9번)
+                val selected = opened?.first == FILES_TRASH && opened.second["t"] == t.id
+                ListRow("휴지통", leading = { Icon(MoonletIcons.Delete, contentDescription = null, modifier = Modifier.size(24.dp)) },
+                    trailing = { Text("$trash", style = MaterialTheme.typography.labelMedium, color = c.textMuted) },
+                    modifier = (if (selected) Modifier.background(c.accentSoft) else Modifier).testTag("trash-${t.id}"),
+                    onClick = { onTrash?.invoke() })
+            }))
         }
     }
 }
@@ -854,14 +880,42 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         }
     }
 
+    /** 노바 알림이 몰려 와도(쓰기마다 한 번) 마지막 것만 — 묶음 하나에 스낵바 하나. */
+    private var novaCheck: Job? = null
+
+    /**
+     * 노바가 파일을 바꾼 뒤 다시 읽을 때(LEADER-1361 9번): 마지막 노바 묶음을 아직 안 알렸으면 "노바가 N개를 바꿨어요" + [되돌리기].
+     * 되돌리기는 서버가 묶음 전부를 한꺼번에.
+     */
+    private fun checkNova(snackbar: SnackbarHostState) {
+        novaCheck?.cancel()
+        novaCheck = host.scope.launch {
+            delay(NOVA_SETTLE_MS)
+            val change = host.core.files.novaChange() ?: return@launch
+            if (change.undone || change.logId <= FilesUndo.novaShown) return@launch
+            FilesUndo.novaShown = change.logId
+            showUndo(snackbar, UndoNotice(novaChangedMessage(change.count)) { host.core.files.undo(change.logId) }) { load() }
+        }
+    }
+
     @Composable
     override fun Content(chrome: NativeChrome) {
-        LaunchedEffect(Unit) { loadIfStale() }
+        val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
+        LaunchedEffect(Unit) {
+            val novaBack = entries != null && novaSeen != FilesNova.opened  // 노바를 다녀와 다시 읽는다
+            if (loadIfStale() && novaBack) checkNova(snackbar)
+        }
         LaunchedEffect(Unit) { host.core.fileTransfers.changed.collect { (t, d) -> if (t == target && d == path) load() } }
-        LaunchedEffect(Unit) { host.core.ui.invalidations.collect { if (FilesNova.TOPIC in it) load() } }
+        LaunchedEffect(Unit) { host.core.ui.invalidations.collect { if (FilesNova.TOPIC in it) { load(); checkNova(snackbar) } } }
+        // 미리보기에서 휴지통으로 보내고 떠나 온 경우 — 그 [되돌리기]를 여기서 띄운다
+        LaunchedEffect(FilesUndo.pending) {
+            val n = FilesUndo.pending ?: return@LaunchedEffect
+            FilesUndo.pending = null  // 키가 바뀌어 이 효과는 다시 돈다 — 스낵바는 화면 scope에서 띄운다(취소되지 않게)
+            load()
+            host.scope.launch { showUndo(snackbar, n) { load() } }
+        }
         val c = MoonletTheme.colors
         val prefs = FILES_PREFS
-        val snackbar = LocalSnackbar.current?.host ?: remember { SnackbarHostState() }
         var viewSheet by remember { mutableStateOf(false) }
         var addSheet by remember { mutableStateOf(false) }
         var menuFor by remember { mutableStateOf<FileEntry?>(null) }
@@ -1030,8 +1084,13 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
         renaming?.let { e ->
             RenameDialog(e.name, onClose = { renaming = null }) { to ->
                 host.scope.launch {
-                    try { host.core.files.rename(target, e.path, to); selected.clear(); load() }
-                    catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
+                    try {
+                        val renamed = host.core.files.rename(target, e.path, to)
+                        selected.clear()
+                        load()
+                        // 바로 [되돌리기](LEADER-1361 9번) — 원래 이름으로
+                        showUndo(snackbar, UndoNotice("이름을 바꿨어요") { host.core.files.undoRename(target, renamed, e.name) }) { load() }
+                    } catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
                 }
             }
         }
@@ -1054,7 +1113,10 @@ private class DirScreen(val host: NativeHost) : NativeScreen,
                                 val r = host.core.files.trash(target, list.map { it.path })
                                 selected.clear()
                                 load()
-                                r.failed.firstOrNull()?.let { snackbar.showSnackbar(it.message, withDismissAction = true) }
+                                FilesHomeSignal.bump()  // 첫 화면 "휴지통" 줄
+                                // 바로 [되돌리기](LEADER-1361 9번) — 보낸 것 전부를 원래 자리로. 못 보낸 것이 있으면 그 이유는 다음 스낵바로
+                                if (r.done.isNotEmpty()) launch { showUndo(snackbar, UndoNotice(trashedMessage(r.done.size)) { host.core.files.undoTrash(target, r) }) { load() } }
+                                r.failed.firstOrNull()?.let { f -> launch { snackbar.showSnackbar(f.message, withDismissAction = true) } }
                             } catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
                         }
                     }, Modifier.testTag("trash-confirm")) { Text("휴지통으로") }
@@ -1436,8 +1498,15 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
         if (sending) entry?.let { f -> SendFlow(host, target, targetName, listOf(f)) { sending = false } }
         if (renaming) RenameDialog(name, onClose = { renaming = false }) { to ->
             host.scope.launch {
-                try { entry = host.core.files.rename(target, path, to); host.toast("이름을 바꿨어요") }
-                catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
+                try {
+                    val old = entry?.name ?: name
+                    val renamed = host.core.files.rename(target, entry?.path ?: path, to)
+                    entry = renamed
+                    // 토스트 대신 스낵바 + [되돌리기](LEADER-1361 9번)
+                    showUndo(snackbar, UndoNotice("이름을 바꿨어요") { host.core.files.undoRename(target, renamed, old) }) {
+                        host.scope.launch { entry = runCatching { host.core.files.stat(target, child(parentOf(renamed.path, sep), old, sep)) }.getOrNull() ?: entry }
+                    }
+                } catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
             }
         }
         // 모바일 데이터에서 100MB 넘는 동영상: 한 번 묻는다(LEADER-1361 6번)
@@ -1460,8 +1529,13 @@ private class ViewScreen(private val host: NativeHost) : NativeScreen {
                     trashing = false
                     host.scope.launch {
                         try {
-                            val r = host.core.files.trash(target, listOf(path))
-                            r.failed.firstOrNull()?.let { snackbar.showSnackbar(it.message, withDismissAction = true) } ?: run { host.toast("휴지통으로 옮겼어요"); host.leave() }
+                            val r = host.core.files.trash(target, listOf(entry?.path ?: path))
+                            r.failed.firstOrNull()?.let { snackbar.showSnackbar(it.message, withDismissAction = true) } ?: run {
+                                // 떠난 폴더 화면이 [되돌리기] 스낵바를 띄운다(LEADER-1361 9번)
+                                FilesUndo.pending = UndoNotice(trashedMessage(1)) { host.core.files.undoTrash(target, r) }
+                                FilesHomeSignal.bump()
+                                host.leave()
+                            }
                         } catch (x: ApiException) { snackbar.showSnackbar(x.message, withDismissAction = true) }
                     }
                 }) { Text("휴지통으로") }

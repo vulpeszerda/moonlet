@@ -85,6 +85,13 @@ interface RemoteFilesHost {
     /** 같은 기기 안 다른 폴더 [toDir]로 옮기기(파일 노바, LEADER-1361). 같은 이름이 있으면 덮지 않고 `exists`. 못 하는 플랫폼은 `failed`. */
     suspend fun move(path: String, toDir: String): RemoteFileEntry = throw RemoteError("failed", "이 기기는 옮기기를 할 수 없어요")
     suspend fun trash(path: String)
+    /**
+     * 휴지통으로 보내고 휴지통 안 경로를 돌려준다(되살리기용, LEADER-1361 9번). 그 자리를 모르는 플랫폼은 null —
+     * 그 줄은 휴지통 목록에 보이지만 되살릴 수 없다.
+     */
+    suspend fun trashTo(path: String): String? { trash(path); return null }
+    /** 휴지통 안 [trashPath]를 원래 자리 [path]로. 같은 이름이 있으면 "이름 (2)", 원래 폴더가 없으면 만든다. 실제로 놓인 항목을 돌려준다. */
+    suspend fun restore(trashPath: String, path: String): RemoteFileEntry = throw RemoteError("needs_update", "이 기기는 되살리기를 할 수 없어요")
     /** 파일의 [offset]부터 최대 [max]바이트. 끝이면 빈 배열. */
     suspend fun read(path: String, offset: Long, max: Int): ByteArray
     /** 올리기 받는 쪽. [onConflict]: fail(있으면 exists) · rename("이름 (2).확장자") · replace(있던 파일은 휴지통 — 못 넣으면 no_trash). */

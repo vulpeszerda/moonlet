@@ -228,6 +228,21 @@ class FileRecent(Base):
     opened_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
 
 
+class FileTrash(Base):
+    """Moonlet에서 휴지통으로 보낸 것(LEADER-1361 9번, UX-434) — 원래 자리와 휴지통 안 자리. 되살리면 줄을 지운다.
+    trash_path가 없으면(옛 데스크톱 앱) 되살릴 수 없다. 30일 지난 줄은 목록에서만 뺀다(파일은 지우지 않는다). 새 표(UP-76)."""
+
+    __tablename__ = "file_trash"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    target: Mapped[str] = mapped_column(String(64), index=True)
+    orig_path: Mapped[str] = mapped_column(String(4096))
+    trash_path: Mapped[str | None] = mapped_column(String(4096), nullable=True)
+    by: Mapped[str] = mapped_column(String(16), default="owner")
+    log_id: Mapped[int | None] = mapped_column(nullable=True, index=True)  # 휴지통으로 보낸 files_log 줄(되돌리기가 찾는다)
+    trashed_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+
+
 class Message(Base):
     __tablename__ = "messages"
 

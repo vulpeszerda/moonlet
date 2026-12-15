@@ -47,8 +47,9 @@ OPS = (*DEVICE_OPS, "batch")
 # fs_move(같은 기기 안 다른 폴더로)는 파일 노바 쓰기(LEADER-1361 3번)부터 — 모르는 옛 앱은 needs_update
 # fs_read(바이트 범위 읽기 — 파일 노바가 파일·zip 속을 읽는다, LEADER-1360)도 그 뒤 앱만 안다
 # fs_usage·fs_scan(저장 공간 분석, 파일 메뉴 개선 10번)도 그 뒤 앱만 안다 — 옛 앱은 needs_update
+# fs_restore(휴지통에서 원래 자리로, LEADER-1361 9번)도 그 뒤 앱만 — 그 앱의 fs_trash는 items(휴지통 안 경로)를 함께 돌려준다
 FS_OPS = ("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search", "fs_move",
-          "fs_read", "fs_usage", "fs_scan")
+          "fs_read", "fs_usage", "fs_scan", "fs_restore")
 # 나머지 10초. fs_search는 기기가 10초까지 찾고 답할 여유를 더한다. fs_scan은 기기가 60초까지 훑는다.
 FS_TIMEOUTS = {"fs_list": 15.0, "fs_preview": 15.0, "fs_trash": 30.0, "fs_search": 15.0, "fs_read": 20.0, "fs_scan": 70.0}
 FS_SCAN_MS = 60_000
@@ -233,6 +234,8 @@ def validate_fs(op: str, args: dict[str, Any]) -> dict[str, Any]:
             if args.get("path") is not None:
                 out["path"] = need_path("path")
             return out
+        case "fs_restore":
+            return {"trash_path": need_path("trash_path"), "path": need_path("path")}
         case "fs_trash":
             paths = args.get("paths")
             if not isinstance(paths, list) or not 1 <= len(paths) <= FS_PATHS_MAX \

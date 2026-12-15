@@ -346,11 +346,14 @@ class RemoteControlAgent(
             val paths = runCatching { args["paths"]!!.jsonArray.map { it.jsonPrimitive.content } }.getOrNull()
                 ?: throw RemoteError("bad_args", "paths가 필요합니다")
             val done = mutableListOf<String>()
+            val items = mutableListOf<JsonObject>()
             val failed = mutableListOf<JsonObject>()
             for (p in paths) {
                 try {
-                    files.trash(p)
+                    val moved = files.trashTo(p)
                     done += p
+                    // 휴지통 안 자리 — 서버가 휴지통 목록에 남겨 되살리기(fs_restore)에 쓴다(LEADER-1361 9번)
+                    items += buildJsonObject { put("path", p); put("trash_path", moved) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -363,9 +366,11 @@ class RemoteControlAgent(
             }
             buildJsonObject {
                 putJsonArray("done") { done.forEach { add(it) } }
+                putJsonArray("items") { items.forEach { add(it) } }
                 putJsonArray("failed") { failed.forEach { add(it) } }
             }
         }
+        "fs_restore" -> files.restore(args.str("trash_path"), args.str("path")).toJson()
         "fs_send" -> {
             val path = args.str("path")
             val entry = files.stat(path)
@@ -531,9 +536,10 @@ class RemoteControlAgent(
         val OPS = listOf("shot", "move", "click", "drag", "scroll", "type", "key", "info", "windows", "focus", "copy", "powershell")
         /** 파일 탐색기 명령(rc_version 4). 서버는 파일 화면·파일 노바만 이것을 보낸다(AI 창구에는 없다).
          *  fs_search = 모든 기기에서 찾기(UX-434 4번). fs_move는 파일 노바 쓰기(LEADER-1361)부터. fs_read는 파일 노바 읽기(LEADER-1360)부터.
-         *  fs_usage·fs_scan = 저장 공간 분석(개선 10번). */
+         *  fs_usage·fs_scan = 저장 공간 분석(개선 10번).
+         *  fs_restore는 휴지통에서 되살리기(LEADER-1361 9번)부터 — 이 앱의 fs_trash는 items(휴지통 안 경로)도 돌려준다. */
         val FS_OPS = listOf("fs_roots", "fs_list", "fs_stat", "fs_preview", "fs_mkdir", "fs_rename", "fs_trash", "fs_send", "fs_recv", "fs_search", "fs_move",
-            "fs_read", "fs_usage", "fs_scan")
+            "fs_read", "fs_usage", "fs_scan", "fs_restore")
         /** fs_read 한 번의 최대 바이트(서버 rc.FS_READ_MAX와 같다). */
         const val FS_READ_MAX = 1024 * 1024
         private val INPUT_OPS = setOf("move", "click", "drag", "scroll", "type", "key", "focus", "copy")
