@@ -565,11 +565,17 @@ def _truncated(f: RangeFile, facts: dict[str, Any]) -> dict[str, Any]:
             name, _ = _name(f.pread(at + 30, nlen), flags)
             last = name
             if flags & 8 and csize == 0:  # 크기를 데이터 뒤에 적는 꼴 — 다음 머리를 찾아 건너뛴다
-                nxt = _scan(f, at + 30 + nlen + xlen)
+                start = at + 30 + nlen + xlen
+                nxt = _scan(f, start)
                 if nxt is None:
-                    break
+                    # 다음 자리가 없어도 파일 끝 16바이트가 이 항목의 꼬리표(PK\x07\x08 + 크기)면 항목은 온전하다
+                    tail = f.pread(size - 16, 16) if size - 16 >= start else b""
+                    if tail[:4] != b"PK\x07\x08" or _u("<I", tail, 8)[0] != size - 16 - start:
+                        break
+                    nxt = size
                 whole += 1
                 at = nxt
+                last = None
                 continue
             end = at + 30 + nlen + xlen + csize
             if end > size:
@@ -577,11 +583,18 @@ def _truncated(f: RangeFile, facts: dict[str, Any]) -> dict[str, Any]:
             whole += 1
             at = end + (16 if flags & 8 else 0)
             last = None
+        # 멈춘 자리가 가운데 목록이거나 항목 바로 뒤에서 파일이 끝났으면 항목은 모두 온전하고 목차에서 잘린 것(#1074)
+        in_dir = last is None and whole > 0 and (at >= size or (at + 4 <= size and f.pread(at, 4) == CEN))
     except Stop:
-        pass
+        in_dir = False
     facts["whole_entries"] = whole
-    cut = f"'{last}'" if last else f"{whole + 1}번째 항목"
-    return _verdict(f"zip 끝 목록(EOCD)이 없어요 — 파일이 끝에서 잘렸어요(받다가 끊긴 것 같아요). 앞에서 {whole}개는 온전하고 {cut}에서 끊겼어요"
+    if in_dir:
+        facts["cut_in"] = "central_directory"
+        where = f"항목 {whole}개는 모두 온전하고, 맨 끝 목차(가운데 목록)에서 끊겼어요"
+    else:
+        cut = f"'{last}'" if last else f"{whole + 1}번째 항목"
+        where = f"앞에서 {whole}개는 온전하고 {cut}에서 끊겼어요"
+    return _verdict(f"zip 끝 목록(EOCD)이 없어요 — 파일이 끝에서 잘렸어요(받다가 끊긴 것 같아요). {where}"
                     f"(파일 크기 {size}바이트)", ["끝 목록이 없어서 보통 앱은 아예 못 열어요 — 원본을 다시 받는 것이 가장 확실해요"], facts, [])
 
 
@@ -591,7 +604,7 @@ def _scan(f: RangeFile, start: int) -> int | None:
         chunk = f.pread(pos, BLOCK + 3)
         hit = [i for i in (chunk.find(LOC), chunk.find(CEN)) if i >= 0]
         if hit:
-            return pos + min(hit) if chunk[min(hit):min(hit) + 4] == LOC else None
+            return pos + min(hit)  # 다음 머리 또는 가운데 목록 자리 — 어느 쪽인지는 부르는 쪽이 본다
         if len(chunk) <= 3:
             return None
         pos += len(chunk) - 3
