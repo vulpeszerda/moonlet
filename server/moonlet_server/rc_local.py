@@ -134,6 +134,8 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
             await stock_nova.announce(public_app, owner, data["id"])
         if op == "draft_mandate" and isinstance(data.get("id"), int):
             await stock_nova.tell_home(public_app, owner)
+        if op in ("watchlist_add", "watchlist_remove") and data.get("ok"):  # 관심 종목 화면을 연 기기가 다시 받게(LEADER-1356)
+            await stock_nova.tell_home(public_app, owner, ["stock/watch", "stock/report"])
         return {"ok": True, "data": data}
 
     # 생일·기념일 노바 도구(LEADER-1344, UP-397) — 엔진 훅 `/v1/hook/people`(ccengine/peopledesk.py)이 부른다. 엔진이 세션 대상

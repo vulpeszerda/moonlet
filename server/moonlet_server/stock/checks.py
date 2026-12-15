@@ -207,3 +207,24 @@ def check(stock: StockService, user_id: int, asked: Asked, now_ms: int) -> Check
         warnings.append("calendar_unknown" if session is None else "market_closed")
     name = str(info.get("name") or asked.symbol)[:100]
     return Checked(name, currency, amount, krw, last, as_of, tuple(warnings), room, session)
+
+
+def regular_market(stock: StockService, user_id: int, market: str, day: date) -> tuple[datetime, datetime] | bool | None:
+    """그날 정규장 (시작, 끝) — 시각은 토스 값 그대로 KST. 휴장이면 False, 장 정보를 못 받으면 None.
+    day는 국내 = 한국 날짜, 미국 = 미국 현지 날짜(한국 저녁 D에 여는 미국 장이 미국 D다).
+    session_now와 같은 토스 장 운영 정보(market_calendar)를 읽는다 — 서머타임·국내 늦은 개장일(수능·새해 첫날)은 토스 값이 알려 준다.
+    찬반 토론 예약과 아침 정리(stock/ai_agent.py, LEADER-1356)가 쓴다."""
+    try:
+        out = stock.market_calendar(user_id, market, day)
+    except StockError:
+        return None
+    for key in ("today", "previousBusinessDay", "nextBusinessDay"):
+        d = as_dict(out.get(key))
+        if d.get("date") != day.isoformat():
+            continue
+        s = as_dict((as_dict(d.get("integrated")) if market == "KR" else d).get("regularMarket"))
+        try:
+            return datetime.fromisoformat(s["startTime"]), datetime.fromisoformat(s["endTime"])
+        except (KeyError, TypeError, ValueError):
+            return False  # 그날은 있는데 정규장이 없다 — 휴장
+    return False if as_dict(out.get("today")).get("date") else None

@@ -36,6 +36,8 @@ from .routers import admin, app_updates, auth, cc as cc_router, claude, cooking 
 from .security import GoogleIdTokenVerifier, GoogleVerifier, LoginRateLimiter
 from . import nova_packs
 from .stock import StockService
+from .stock.ai_agent import StockAi
+from .stock.ai_agent import claude_ask as stock_ai_ask
 from .stock.mandate_runner import MandateRunner, claude_ask
 from .tf import TfCli, TfWatcher
 from .tools import StudioWatcher, ToolCli
@@ -129,6 +131,11 @@ def create_app(
         people_scheduler = PeopleScheduler(db, app.state.hub, app.state.messenger, app.state.people_ask) if settings.people_watch else None
         if people_scheduler:
             people_scheduler.start()
+        # 주식 AI 에이전트(LEADER-1356, 결정 UP-405~408): 국장·미장 장 시작 전 찬반 토론(보유 + 관심 종목), 9:00 보유 종목 아침 정리 → 집주인 Android
+        stock_ai = StockAi(app.state.stock, app.state.hub, app.state.messenger, stock_ai_ask(settings, nova_packs.MODEL)) \
+            if settings.stock_ai_watch else None
+        if stock_ai:
+            stock_ai.start()
         app.state.claude_login = ClaudeLoginManager(
             settings.claude_bin, settings.claude_config_dir, settings.claude_login_ttl_seconds
         )
@@ -183,6 +190,8 @@ def create_app(
         await mandate_runner.close()
         if people_scheduler:
             await people_scheduler.close()
+        if stock_ai:
+            await stock_ai.close()
         await app.state.files.close()
         if tf_watcher:
             await tf_watcher.close()

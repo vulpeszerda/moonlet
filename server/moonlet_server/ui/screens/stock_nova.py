@@ -353,6 +353,28 @@ def draft_mandate(stock, user_id: int, a: dict[str, Any]) -> dict[str, Any]:
             "note": "초안만 만들었다. 집주인이 위임장 화면에서 지문으로 서명해야 시작한다. 24시간 안에 서명하지 않으면 버려진다."}
 
 
+def watch(stock, user_id: int, op: str, symbol: str) -> dict[str, Any]:
+    """관심 종목 보기·넣기·빼기(LEADER-1356). 넣기는 10개·보유 종목이면 넣지 않고 까닭(ok False — 노바가 그대로 전한다)."""
+    from ...stock import ai_agent as ai
+    out: dict[str, Any] = {}
+    if op == "watchlist_add":
+        added = ai.watch_add(stock, user_id, symbol, "nova")
+        out = {"ok": added.ok, "message": added.message} if added.ok else {"ok": False, "error": added.message}
+    elif op == "watchlist_remove":
+        gone = ai.watch_remove(stock._db, user_id, symbol)
+        out = {"ok": gone, "message": "관심 종목에서 뺐어요"} if gone else {"ok": False, "error": "관심 종목에 없는 종목이에요"}
+    have = ai.watchlist(stock._db, user_id)
+    out["watchlist"] = [{"symbol": w.symbol, "name": w.name, "market": w.market} for w in have]
+    out["count"] = f"{len(have)}/{ai.WATCH_MAX}"
+    if op == "watchlist_list":
+        try:
+            out["held"] = [{"symbol": s, "name": n, "market": m} for s, n, m in ai.held(stock, user_id)]
+        except StockError as e:
+            out["held"] = e.message
+        out["note"] = "찬반 토론은 매일 보유 + 관심 종목으로 돈다(국장 장 시작 60분 전 · 미장 90분 전). 관심은 10개까지"
+    return out
+
+
 def run(stock, user_id: int, op: str, a: dict[str, Any]) -> dict[str, Any]:
     """로컬 창구 /stock/<op>의 본체. 주식 오류는 {ok: False, error}(노바가 그 글을 전한다)."""
     try:
@@ -372,6 +394,8 @@ def run(stock, user_id: int, op: str, a: dict[str, Any]) -> dict[str, Any]:
             return draft_cancel(stock, user_id, str(a.get("order_id") or ""))
         if op == "draft_modify":
             return draft_modify(stock, user_id, str(a.get("order_id") or ""), a.get("price"))
+        if op in ("watchlist_list", "watchlist_add", "watchlist_remove"):
+            return watch(stock, user_id, op, str(a.get("symbol") or ""))
         symbol = str(a.get("symbol") or "")
         if op == "quote":
             return quote(stock, user_id, symbol)
@@ -415,11 +439,11 @@ async def announce(app, user_id: int, order_id: int) -> None:
     task.add_done_callback(ui._TASKS.discard)
 
 
-async def tell_home(app, user_id: int) -> None:
-    """새 위임장 초안을 집주인 기기의 주식 홈에 알린다(서명 대기 줄)."""
+async def tell_home(app, user_id: int, topics: list[str] | None = None) -> None:
+    """새 위임장 초안을 집주인 기기의 주식 홈에 알린다(서명 대기 줄). topics를 주면 그 화면들에(관심 종목 — LEADER-1356)."""
     from . import stock as ui
     try:
-        await app.state.hub.broadcast({"type": "ui", "topics": [ui.HOME]}, user_ids={user_id})
+        await app.state.hub.broadcast({"type": "ui", "topics": topics or [ui.HOME]}, user_ids={user_id})
     except Exception as e:
         ui.log.warning("stock nova: 갱신 알림을 보내지 못함 %s", type(e).__name__)
 

@@ -16,10 +16,14 @@ from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_stock"
 OPS = ("find_stock", "market_status", "quote", "orderbook", "holdings", "realized_pnl", "orders", "news", "filings", "earnings", "price_history",
-       "draft_order", "draft_cancel", "draft_modify", "draft_mandate")
+       "draft_order", "draft_cancel", "draft_modify", "draft_mandate", "watchlist_list", "watchlist_add", "watchlist_remove")
+# 관심 종목 넣기·빼기(LEADER-1356) — owner_said가 이 대화의 사람 메시지에 있어야 넘긴다(people MCP와 같은 꼴, stockdesk.py)
+WRITE_OPS = ("watchlist_add", "watchlist_remove")
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 
 _SYMBOL = {"type": "string", "description": "종목 코드(국내 6자리 예 005930, 미국 티커 예 AAPL). 모르면 find_stock"}
+_OWNER_SAID = {"type": "string", "description": "이 대화에서 집주인이 넣거나 빼라고 한 말, 원문 그대로 — 엔진이 그 말이 이 대화의 사람 메시지에 "
+                                               "있는지 맞대 보고 없으면 거절한다"}
 _TOOLS = [
     {"name": "find_stock", "description": "종목 이름·코드 일부로 찾는다(받아 둔 목록에서). 한글 이름·미국 종목 영문 회사 이름(예 Apple)·"
                                          "티커(예 AAPL) 모두 된다. 결과: symbol·name·market.",
@@ -101,6 +105,13 @@ _TOOLS = [
          "until": {"type": "string", "description": "만료일 YYYY-MM-DD(국내는 그날 15:30 KST까지, 미국은 그날 밤 미국 장이 끝나는 다음 날 07:00 KST까지, 1년 안)"},
          "owner_said": {"type": "string", "description": "집주인이 맡긴 말 원문 그대로"},
      }, "required": ["symbol", "sides", "max_quantity", "price_min", "day_count", "day_amount", "until", "owner_said"]}},
+    {"name": "watchlist_list", "description": "관심 종목 목록(최대 10개)과 보유 종목. 찬반 토론은 매일 보유 + 관심 종목으로 돈다(국장·미장 장 시작 전).",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "watchlist_add", "description": "관심 종목 하나 넣기. 10개가 차 있으면 넣지 않고 그 까닭을 돌려준다(자동으로 빼지 않는다). "
+                                             "보유 종목은 늘 토론하므로 넣지 않는다.",
+     "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL, "owner_said": _OWNER_SAID}, "required": ["symbol", "owner_said"]}},
+    {"name": "watchlist_remove", "description": "관심 종목 하나 빼기.",
+     "inputSchema": {"type": "object", "properties": {"symbol": _SYMBOL, "owner_said": _OWNER_SAID}, "required": ["symbol", "owner_said"]}},
 ]
 
 

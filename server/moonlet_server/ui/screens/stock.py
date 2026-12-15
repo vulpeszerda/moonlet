@@ -449,7 +449,9 @@ def _menu() -> list[Node]:
         icon_item("올해 손익", "calculate", action=navigate(PNL), more=True),  # LEADER-1354 5번 · 입구 UP-400 안 A
         icon_item("주문 내역", "history", action=navigate(ORDERS), more=True),
         icon_item("주문용 휴대폰", "person", action=navigate(DEVICE), more=True),
-        icon_item("증권 키", "key", action=navigate(KEY), more=True), padding="none", spacing="none")), description="주식 메뉴")]
+        icon_item("증권 키", "key", action=navigate(KEY), more=True),
+        icon_item("AI 리포트", "auto_awesome", action=navigate("stock/report"), more=True),  # 찬반 토론·아침 정리(LEADER-1356, UP-405 A — 맨 아래)
+        padding="none", spacing="none")), description="주식 메뉴")]
 
 
 def _amount(h: Any, path: str, currency: str) -> Decimal | None:
@@ -782,19 +784,25 @@ def _country(market: Any) -> str:
 
 def _find_screen(ctx: UiContext, q: str) -> dict:
     stock, me = _stock(ctx), ctx.user.id
+    # pick=watch(관심 종목 › ＋ 종목 찾아 넣기, LEADER-1356 UP-406 A): 같은 화면이고 줄을 누르면 종목 화면 대신 관심 종목에 넣는다
+    pick = ctx.params.get("pick") == "watch"
+
+    def open_(symbol: str) -> Command:
+        return call("watch_add", symbol=symbol) if pick else navigate(ITEM, symbol=symbol)
+
     body: list[Node | None] = [text_field("q", label="이름 또는 코드", value=q, submit=call("find")), button("찾기", call("find"), width="fill")]
     if q:
         found = stock.search(me, q)
         if found:
             body += [section(f"찾은 종목 {len(found)}개"), card(*[list_item(x["name"], supporting=f"{x['symbol']} · {_country(x['market'])}", trailing=_chevron(),
-                                                              action=navigate(ITEM, symbol=x["symbol"])) for x in found], padding="none", spacing="none")]
+                                                              action=open_(x["symbol"])) for x in found], padding="none", spacing="none")]
         elif not stock.has_listings():
             body.append(_muted("종목 목록을 받는 중이에요. 잠시 뒤 다시 찾아 주세요"))
         else:
             body.append(empty_state("search", "찾은 종목이 없어요. 한글·영문 이름이나 코드(예: 000001, ALFA)로 찾아 주세요."))
     if held := _HELD.get((me,)):
         body += [section("가진 종목"), card(*[list_item(name, supporting=f"{symbol} · {_country(country)}", trailing=_chevron(),
-                                                  action=navigate(ITEM, symbol=symbol)) for symbol, name, country in held], padding="none", spacing="none")]
+                                                  action=open_(symbol)) for symbol, name, country in held], padding="none", spacing="none")]
     return screen("종목 찾기", *body, bg=BG, max_width=FORM_WIDTH)
 
 
@@ -869,6 +877,8 @@ def item_screen(ctx: UiContext) -> dict:
             ("손익", t.signed(pnl.get("amount"), cur), t.tint(pnl.get("amount")), t.percent(pnl.get("rate"))))))
     elif unsure:
         body.append(card(text("내 보유", style="title_medium"), _muted(t.NOT_GOT)))
+    from .stock_ai import item_card  # 토론 대상 종목이면 '내 보유' 아래·진행 중 주문 위에 찬반 토론 카드(LEADER-1356)
+    body.append(item_card(ctx, symbol, mine is not None))
     if opened := _ok(got["open"], []):
         body += [section("진행 중 주문"), card(*[_toss_row(o, name, now, short=True) for o in opened], padding="none", spacing="none")]
     body += _book_section(got["book"], got["trades"], got["kr" if cur == "KRW" else "us"], last, was, cur)
