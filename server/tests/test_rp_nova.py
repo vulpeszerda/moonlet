@@ -25,7 +25,7 @@ from test_ccengine import _bare_engine
 from test_nova import _nova, engine
 from ui_fixtures import env  # noqa: F401  (fixture 재사용)
 
-GREETING = "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요.\ntf에 보내거나 답하기 전엔 먼저 물어봐요"
+GREETING = "이 롤플레이의 페르소나·상황·씬을 말로 바꿔요\n고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요\ntf에 보내거나 답하기 전엔 먼저 물어봐요"
 
 
 def _git(path: Path, *args: str) -> str:
@@ -276,7 +276,7 @@ def test_mcp_server_relays_tools(monkeypatch):
 
 # ── 롤플레이 홈 노바(집주인 지시 LEADER-1229, 화면 UX-375): 대상 정확히 `rp` — 롤플레이 전반(공통 파일) ──
 
-HOME_GREETING = ("롤플레이 전체 규칙과 각 롤플레이의 캐릭터·씬을 말로 바꾸거나, 롤플레이 메뉴 개선을 tf에 맡겨요. 고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요."
+HOME_GREETING = ("롤플레이 전체 규칙과 각 롤플레이의 캐릭터·씬을 말로 바꾸거나, 롤플레이 메뉴 개선을 tf에 맡겨요\n고치기 전에 바뀔 내용을 보여 주고 먼저 물어봐요"
                  "\ntf에 보내거나 답하기 전엔 먼저 물어봐요")
 
 

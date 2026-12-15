@@ -387,3 +387,13 @@ def test_mcp_server_relays_tools(monkeypatch):
     out = calc_mcp.handle({"id": 2, "method": "tools/call", "params": {"name": "list_calcs", "arguments": {}}}, {})
     assert seen == [("/v1/hook/calc", {"op": "list_calcs", "args": {}})] and "isError" not in out["result"]
     assert calc_mcp.handle({"id": 3, "method": "tools/call", "params": {"name": "rm"}}, {})["error"]["code"] == -32602
+
+
+def test_every_greeting_is_one_sentence_per_line():
+    """새 대화 안내는 한 문장에 한 줄, 끝 마침표 없음(UX-438) — 두 문장을 한 줄로 이으면 360dp에서 줄 끝에서 섞여 접힌다."""
+    packs = [*nova_packs.PACKS.values(), nova_packs.RP_HOME]
+    assert len(packs) >= 11
+    for p in packs:
+        for line in nova_packs.greeting(p).split("\n"):
+            assert line and not line.endswith("."), (p.menu, line)
+            assert ". " not in line, (p.menu, line)

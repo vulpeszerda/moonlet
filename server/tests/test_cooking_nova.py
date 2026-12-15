@@ -93,7 +93,7 @@ def test_app_bar_nova_owner_only_new_chat(client, ai):  # noqa: F811
 def test_pack_targets_and_tools_match_engine():
     p = nova_packs.pack(f"{nova_packs.COOKING}:5")
     assert p is nova_packs.PACKS["cooking"] and p.label == "요리"
-    assert p.greeting == "레시피를 찾고 장보기를 맡겨요. 넣기 전에 먼저 보여 주고 물어봐요."
+    assert p.greeting == "레시피를 찾고 장보기를 맡겨요\n넣기 전에 먼저 보여 주고 물어봐요"
     assert nova_packs.greeting(p).endswith(nova_packs.NOTE)
     assert nova_packs.COOKING_TOOLS == profile.COOKING_TOOLS == cooking_mcp.TOOLS
     assert p.tools == nova_packs.COOKING_TOOLS + nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS

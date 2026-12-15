@@ -300,7 +300,7 @@ def test_pack_and_targets():
     p = nova_packs.pack("people:u3:7")
     assert p is nova_packs.PACKS["people"] and p.label == "생일·기념일"
     assert nova_packs.PEOPLE_TOOLS == profile.PEOPLE_TOOLS == people_mcp.TOOLS
-    assert p.greeting == "챙길 사람과 날짜를 말로 알려 주세요. 바꾸기 전에 먼저 보여 주고 물어봐요."
+    assert p.greeting == "챙길 사람과 날짜를 말로 알려 주세요\n바꾸기 전에 먼저 보여 주고 물어봐요"
     for words in ("1. 이대로 · 2. 다르게 · 3. 그만", "owner_said", "check_dates", "예산", "말투 예시"):
         assert words in p.prompt, words
     assert nova_packs.parse_people("people:u3") == (3, None) and nova_packs.parse_people("people:u3:7") == (3, 7)
