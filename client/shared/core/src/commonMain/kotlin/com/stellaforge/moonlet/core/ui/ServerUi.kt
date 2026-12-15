@@ -100,8 +100,10 @@ import kotlinx.serialization.json.JsonObject
  *     서버가 위임장 화면에 지문 단추 대신 "앱을 업데이트해 주세요"를 보인다(compat.MANDATE_RENDERER).
  * 43: 노드 grid(카드 여러 열 — min_column·max_columns, 같은 줄 카드 높이 맞춤), 브리핑 목록 넓은 창(LEADER-1173·UX-351, 결정 UP-357).
  *     서버는 42 이하 앱에 카드를 지금처럼 평평하게 보낸다(compat.GRID_RENDERER — fallback 대신 버전 분기).
+ * 44: 노드 month_calendar(한 달 달력 — 요일 줄·날짜 7열·점·범례, LEADER-1354 10번 · UX-430 · 결정 UP-403 모양 B).
+ *     서버는 43 이하 앱에 달력 없이 그달 일정을 날짜별 목록으로 보낸다(compat.CALENDAR_RENDERER, ui/screens/stock_schedule.py).
  */
-const val UI_RENDERER_VERSION = 43
+const val UI_RENDERER_VERSION = 44
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

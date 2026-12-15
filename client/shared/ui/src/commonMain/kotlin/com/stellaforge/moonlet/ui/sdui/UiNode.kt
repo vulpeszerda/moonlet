@@ -192,7 +192,7 @@ private val JsonObject.pressable: Boolean
     get() = type in PRESS_TYPES || commands("click").isNotEmpty() || commands("long_click").isNotEmpty() ||
         (type == "list_item" && commands("action").isNotEmpty()) || pressableFigure
 
-private val PRESS_TYPES = setOf("button", "icon_button", "text_field", "switch", "checkbox", "chips", "image_picker", "video")
+private val PRESS_TYPES = setOf("button", "icon_button", "text_field", "switch", "checkbox", "chips", "image_picker", "video", "month_calendar")
 
 @Composable
 private fun UiNodeContent(node: JsonObject, scope: RenderScope, modifier: Modifier) {
@@ -265,6 +265,7 @@ private fun UiNodeContent(node: JsonObject, scope: RenderScope, modifier: Modifi
         )
         "chart" -> UiChart(node, scope, modifier) // 렌더러 39(LEADER-1092)
         "canvas" -> UiCanvas(node, scope, modifier) // 렌더러 39
+        "month_calendar" -> UiMonthCalendar(node, scope, modifier) // 렌더러 44(LEADER-1354 10번) — 한 달 달력
         "section" -> SectionHeader(node.str("title").orEmpty(), modifier.common(node, scope))
         "empty_state" -> EmptyState(
             node.str("text").orEmpty(),
