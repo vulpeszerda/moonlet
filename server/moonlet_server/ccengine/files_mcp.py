@@ -19,8 +19,12 @@ FIND_PER_TURN = 5  # 한 답에서 find를 부를 수 있는 횟수(UX-435) — 
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
 # 주간 정리안(LEADER-1362 3번, 서버 files_tidy.py): 보기·끝내기 + 때 바꾸기(owner_said — 엔진이 맞댄다)
 TIDY_OPS = ("tidy_plan", "tidy_close", "tidy_schedule")
-SAID_OPS = WRITE_OPS + ("tidy_schedule",)  # 엔진이 owner_said를 맞대 보는 도구
-OPS = READ_OPS + WRITE_OPS + TIDY_OPS
+# 읽을 폴더 목록(LEADER-1362 1번 2단계, 집주인 결정 UP-417 D — 서버 files_scope.py) · 두 버전 비교(2번)
+SCOPE_OPS = ("read_scope", "allow_folder", "disallow_folder")
+COMPARE = "compare"
+SAID_OPS = WRITE_OPS + ("tidy_schedule", "allow_folder", "disallow_folder")  # 엔진이 owner_said를 맞대 보는 도구
+OPS = READ_OPS + WRITE_OPS + TIDY_OPS + SCOPE_OPS + (COMPARE,)
+READ_TEXT_MAX = 1024 * 1024  # 한 답에서 한 파일을 읽는 글 양(UX-435 3절) — filesdesk가 센다
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in OPS)
 PATHS_MAX = 100  # 한 계획 건수 한도(휴지통 API 한도와 같다)
 
@@ -31,6 +35,13 @@ _TARGET = {"type": "string", "description": "기기: 맥미니는 \"server\", �
 _PATH = {"type": "string", "description": "절대 경로(그 기기의 구분자 그대로)"}
 _FILE = {"type": "string", "description": "파일의 절대 경로(그 기기의 구분자 그대로)"}
 _OFFSET = {"type": "integer", "minimum": 0, "description": "이어 읽을 바이트 자리(앞 결과의 next_offset). 처음이면 비운다"}
+_WHY = {"type": "string", "enum": ["pointed", "self"],
+        "description": "pointed = 집주인이 가리킨 파일('보던 화면'·고른 파일에 있거나 집주인이 이름·경로를 말함) · self = 노바가 find 등으로 스스로 고름. "
+                       "엔진이 맞대 보고 근거가 없으면 self로 다룬다. self는 기본 세 폴더(문서·다운로드·데스크톱)와 읽기 목록 폴더만 읽고, "
+                       "그 밖이면 내용 없이 need_permission을 준다"}
+_SIDE = {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "why": _WHY}, "required": ["target", "path"]}
+_FOLDER = {"type": "string", "description": "폴더 전체 경로(그 기기의 구분자 그대로 — need_permission의 folder 그대로)"}
+_DEVICE = {"type": "string", "description": "기기 id(need_permission·read_scope의 target — 맥미니 \"server\", 이 기기 \"local\")"}
 _PATHS = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": PATHS_MAX, "description": f"절대 경로 목록({PATHS_MAX}개까지)"}
 _TOOLS = [
     {"name": "find", "description": "이름을 모르는 파일 찾기 — 켜진 모든 기기(맥미니·연결된 PC, 집주인 기기만)에서 이름(맥미니는 글 내용까지)으로 찾는다. "
@@ -51,20 +62,37 @@ _TOOLS = [
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH}, "required": ["target", "path"]}},
     {"name": "inspect", "description": "파일 하나의 크기·바꾼 때와, 앞 바이트 서명으로 본 실제 종류(kind_label). 이름과 내용이 다르면 note "
                                       "(예: 이름은 .zip인데 실은 HTML).",
-     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE}, "required": ["target", "path"]}},
-    {"name": "read", "description": "파일 내용 읽기. 글이면 offset부터 64KB(인코딩 짐작, 더 있으면 next_offset) · PDF면 글 앞부분(글 없는 스캔이면 note) · "
-                                   "그림이면 축소 그림 한 장 · 압축·바이너리는 종류만(속은 archive_list·zip_check).",
-     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "offset": _OFFSET}, "required": ["target", "path"]}},
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "why": _WHY}, "required": ["target", "path", "why"]}},
+    {"name": "read", "description": "파일 내용 읽기. 글이면 offset부터 64KB(인코딩 짐작, 더 있으면 next_offset) · PDF면 page쪽부터 글 64KB(더 있으면 next_page) · "
+                                   "docx면 글만 offset부터 64KB · 그림이면 축소 그림 한 장 · 압축·바이너리는 종류만(속은 archive_list·zip_check). "
+                                   f"한 답에서 한 파일은 글 {READ_TEXT_MAX // 1024 // 1024}MB까지.",
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "why": _WHY, "offset": _OFFSET,
+                                                      "page": {"type": "integer", "minimum": 1, "description": "PDF 이어 읽을 쪽(앞 결과의 next_page). 처음이면 비운다"}},
+                     "required": ["target", "path", "why"]}},
     {"name": "archive_list", "description": "압축 속 목록(zip·cbz·jar·apk 등 zip 꼴, tar·tar.gz): 이름·크기·압축 방식, 1,000줄까지(넘으면 more). "
                                            "7z·rar는 속을 못 본다.",
-     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE}, "required": ["target", "path"]}},
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "why": _WHY}, "required": ["target", "path", "why"]}},
     {"name": "archive_read", "description": "압축 속 파일 하나를 read와 같은 꼴로(offset부터 64KB). 서버 메모리에서만 풀고 기기에 풀어 쓰지 않는다.",
-     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE,
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "why": _WHY,
                                                       "member": {"type": "string", "description": "압축 속 이름(archive_list의 name 그대로)"},
-                                                      "offset": _OFFSET}, "required": ["target", "path", "member"]}},
+                                                      "offset": _OFFSET}, "required": ["target", "path", "member", "why"]}},
     {"name": "zip_check", "description": "zip이 왜 안 열리는지 진단: 끝 목록(EOCD)·가운데 목록 잘림, 머리(local header) 깨짐, 압축 방식, 암호, zip64, "
                                         "항목별 CRC. summary(결론 한 줄)·more·broken을 한국어로 준다. 큰 zip도 필요한 자리만 읽는다.",
-     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE}, "required": ["target", "path"]}},
+     "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _FILE, "why": _WHY}, "required": ["target", "path", "why"]}},
+    {"name": "compare", "description": "두 파일(다른 기기여도 된다)의 글을 뽑아 바뀐 줄만(앞뒤 한 줄씩) 준다. 글·PDF(글 있는 것)·docx만 — hwp·스캔 PDF는 "
+                                      "'글을 뽑을 수 없어요'. 결과: changes(바뀐 곳 수)·diff(@@ 전 <쪽|줄> → 후 <쪽|줄>, '- ' 전 · '+ ' 후)·"
+                                      "64KB가 넘으면 앞부분만과 more(남은 곳 수). 읽기 규칙(why)은 read와 같다.",
+     "inputSchema": {"type": "object", "properties": {"a": {**_SIDE, "description": "전(옛) 버전"}, "b": {**_SIDE, "description": "후(새) 버전"}},
+                     "required": ["a", "b"]}},
+    {"name": "read_scope", "description": "노바가 스스로 읽는 폴더 목록: 기기마다 기본 세 폴더(문서·다운로드·데스크톱)와 뺀 것(removed)·허락한 폴더(allowed).",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "allow_folder", "description": "읽기 목록에 폴더를 더한다(하위 폴더 포함). need_permission을 받아 집주인에게 묻고 허락받은 말로만. "
+                                           "숨김·보호 폴더는 넣을 수 없다.",
+     "inputSchema": {"type": "object", "properties": {"device": _DEVICE, "folder": _FOLDER, "owner_said": _OWNER_SAID},
+                     "required": ["device", "folder", "owner_said"]}},
+    {"name": "disallow_folder", "description": "읽기 목록에서 폴더를 뺀다(기본 세 폴더도 뺄 수 있다). 바뀐 목록을 먼저 보이고 집주인이 확인한 말로만.",
+     "inputSchema": {"type": "object", "properties": {"device": _DEVICE, "folder": _FOLDER, "owner_said": _OWNER_SAID},
+                     "required": ["device", "folder", "owner_said"]}},
     {"name": "rename", "description": "같은 폴더 안에서 이름 바꾸기(name은 새 이름만 — 경로 아님). 같은 이름이 있으면 실패. 확인받은 계획에 있는 줄만.",
      "inputSchema": {"type": "object", "properties": {"target": _TARGET, "path": _PATH, "name": {"type": "string"}, "owner_said": _OWNER_SAID},
                      "required": ["target", "path", "name", "owner_said"]}},
@@ -91,6 +119,7 @@ _TOOLS = [
          "hour": {"type": "integer", "minimum": 0, "maximum": 23, "description": "시(0~23, 한국 시간)"},
          "owner_said": _OWNER_SAID}, "required": ["weekday", "hour", "owner_said"]}},
 ]
+_TOOLS.sort(key=lambda t: OPS.index(t["name"]))  # 목록 순서 = OPS(팩 FILES_TOOLS와 같게)
 
 
 def call(op: str, args: dict, env: dict) -> dict:

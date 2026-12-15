@@ -24,7 +24,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from . import files_read
+from . import files_read, files_scope
 from .files import ERRORS, FilesError, check_name, check_path, check_query, is_within
 from .files_local import entry as local_entry
 from .rc import FS_PATHS_MAX
@@ -144,7 +144,9 @@ READ_OPS = ("find", "list_dir", "stat") + FILE_OPS
 WRITE_OPS = ("rename", "move", "trash", "mkdir")
 # 주간 정리안(LEADER-1362 3번, files_tidy.py): 정리안 보기·끝내기·때 바꾸기(tidy_schedule은 엔진이 owner_said를 본다)
 TIDY_OPS = ("tidy_plan", "tidy_close", "tidy_schedule")
-OPS = READ_OPS + WRITE_OPS + TIDY_OPS
+# 읽을 폴더 목록(LEADER-1362 1번 2단계, files_scope.py — 집주인 결정 UP-417 D) · 두 버전 비교(2번)
+SCOPE_OPS = ("read_scope", "allow_folder", "disallow_folder")
+OPS = READ_OPS + WRITE_OPS + TIDY_OPS + SCOPE_OPS + ("compare",)
 LOCAL = "local"
 SERVER_BUDGET = 512 * 1024 * 1024  # 맥미니는 디스크라 한 호출에 많이 읽어도 싸다(zip 진단 CRC). 기기는 files_read.Source 기본(64MB)
 TOPIC = "files"  # 쓰기 뒤 집주인 앱에 보내는 ui 알림 주제(앱 FilesNova.TOPIC — 열린 폴더 화면이 다시 읽는다)
@@ -230,9 +232,95 @@ async def _local_source(bridge, session: int | None, path: str) -> files_read.So
                              lambda side: bridge.thumb(session, path, side))
 
 
+def _device_name(app: FastAPI, target: str, path: str = "") -> str:
+    """노바가 말할 기기 이름(위치 줄은 늘 기기 이름부터 — UX-435)."""
+    if target == SERVER:
+        return SERVER_LABEL
+    if target == LOCAL:
+        return "이 휴대폰" if str(path).startswith(("/storage/", "/sdcard")) else "이 PC"
+    d = next((d for d in app.state.rc.devices() if d["id"] == target), None)
+    return (d.get("alias") or d.get("host") or f"기기 {target[:8]}") if d else f"기기 {target[:8]}"
+
+
+def _owner_devices(app: FastAPI) -> list[tuple[str, str]]:
+    """읽기 목록을 둘 수 있는 기기 [(target, 이름)] — 맥미니·이 기기·집주인 계정 연결 PC(가족 기기 not_owner는 빼고)."""
+    out = [(SERVER, SERVER_LABEL), (LOCAL, "이 휴대폰/이 PC")]
+    for d in app.state.rc.devices():
+        if d["reason"] != "not_owner":
+            out.append((d["id"], d.get("alias") or d.get("host") or f"기기 {d['id'][:8]}"))
+    return out
+
+
+async def _scope_error(app: FastAPI, target: str, path: str, why: Any) -> dict[str, Any] | None:
+    """읽을 폴더 규칙(files_scope) — 읽어도 되면 None. why는 엔진이 맞대 본 값(pointed|self), 그 밖은 self로."""
+    if target == SERVER and files_scope.never_read(os.path.realpath(path)):  # 링크로 숨김·보호 폴더를 가리켜도
+        return {"ok": False, "code": "protected", "error": "숨김·보호 폴더(설정·비밀)라 노바가 읽지 않아요 — 그대로 알려라"}
+    why = "pointed" if why == "pointed" else "self"
+    return await asyncio.to_thread(files_scope.check, app.state.db, target, _device_name(app, target, path), path, why)
+
+
+async def _scope_tool(app: FastAPI, op: str, args: dict) -> dict[str, Any]:
+    """read_scope · allow_folder · disallow_folder(뒤 둘은 엔진이 owner_said를 맞대 봤다)."""
+    devices = _owner_devices(app)
+    if op == "read_scope":
+        return await asyncio.to_thread(files_scope.scope, app.state.db, devices)
+    target = str(args.get("device") or "")
+    if target not in dict(devices):
+        return {"ok": False, "error": "device는 기기 id다(맥미니 server · 이 기기 local · 연결된 PC는 read_scope의 target) — 집주인 기기만"}
+    fn = files_scope.allow if op == "allow_folder" else files_scope.disallow
+    try:
+        r = await asyncio.to_thread(fn, app.state.db, target, args.get("folder"))
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    if r.get("ok"):
+        r = {**r, "device": dict(devices)[target], "target": target}
+    return r
+
+
+async def _side_lines(app: FastAPI, user_id: int, side: dict, session: int | None) -> tuple[list[str], list[int | None], bool]:
+    """compare 한쪽: 그 기기 읽기 길로 글 줄을 뽑는다(files_log 한 줄, op compare). 못 하면 ValueError(한국어)."""
+    target, path = str(side.get("target") or ""), check_path(side.get("path"))
+    log = {"path": path, "by": "nova"}
+
+    async def lines(source):
+        return await files_read.text_lines(await source)
+
+    if target == LOCAL:
+        return await _local_logged(app, user_id, "compare", log,
+                                   lambda: lines(_local_source(app.state.files_bridge, session, path)))
+    return await perform(app, user_id, target, "compare", log,
+                         lambda f: lines(_server_source(f, path)), lambda f, d: lines(_remote_source(f, d, path)))
+
+
+async def _compare(app: FastAPI, user_id: int, args: dict, session: int | None) -> dict[str, Any]:
+    sides = [args.get("a"), args.get("b")]
+    if not all(isinstance(s, dict) and s.get("target") and s.get("path") for s in sides):
+        return {"ok": False, "error": "a·b는 각각 {target, path}다(두 파일은 다른 기기여도 된다)"}
+    for label, s in zip("ab", sides):
+        if bad := await _scope_error(app, str(s["target"]), str(s["path"]), s.get("why")):
+            return {**bad, "side": label}
+    got = []
+    for label, s in zip("ab", sides):
+        try:
+            got.append(await _side_lines(app, user_id, s, session))
+        except ValueError as e:
+            return {"ok": False, "side": label, "error": f"{s['path']}: {e}"}
+        except FilesError as e:
+            return {"ok": False, "side": label, "error": f"{_device_name(app, str(s['target']), str(s['path']))}: {_message(e)}"}
+    out = await asyncio.to_thread(files_read.diff, got[0][:2], got[1][:2])
+    names = [f"{_device_name(app, str(s['target']), str(s['path']))} · {s['path']}" for s in sides]
+    cut = [n for n, g in zip(names, got) if g[2]]
+    res: dict[str, Any] = {"ok": True, "a": names[0], "b": names[1], **out}
+    if cut:
+        res["cut"] = f"1MB가 넘어 앞부분만 비교했다: {', '.join(cut)}"
+    return res
+
+
 async def _read_file(app: FastAPI, user_id: int, target: str, op: str, args: dict, session: int | None) -> dict[str, Any]:
-    """읽기 도구(FILE_OPS) — 기기에 맞는 Source를 만들어 files_read에 넘긴다. 결과와 상관없이 files_log 한 줄(by nova)."""
+    """읽기 도구(FILE_OPS) — 읽을 폴더 규칙을 본 뒤 기기에 맞는 Source를 만들어 files_read에 넘긴다. 결과와 상관없이 files_log 한 줄(by nova)."""
     path = check_path(args.get("path"))
+    if bad := await _scope_error(app, target, path, args.get("why")):
+        return bad
     log = {"path": path, "by": "nova"} | ({"member": str(args.get("member"))[:300]} if args.get("member") else {})
     if target == LOCAL:
         return await _local_logged(app, user_id, op, log, lambda: _local_file(app, session, path, op, args))
@@ -290,6 +378,13 @@ async def run(app: FastAPI, user_id: int, op: str, args: dict[str, Any], session
     if op in TIDY_OPS:
         from . import files_tidy
         return await asyncio.to_thread(files_tidy.tool, app.state.db, user_id, op, args)
+    if op in SCOPE_OPS:
+        return await _scope_tool(app, op, args)
+    if op == "compare":
+        try:
+            return await _compare(app, user_id, args, session)
+        except FilesError as e:
+            return {"ok": False, "error": _message(e), "code": e.code}
     target = str(args.get("target") or "")
     if target == LOCAL and op in WRITE_OPS:
         return {"ok": False, "error": LOCAL_ERROR}

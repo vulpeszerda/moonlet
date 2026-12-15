@@ -81,6 +81,7 @@ def expects_echo(prompt: str) -> bool:
 
 SERVER_DIR = Path(__file__).resolve().parents[2]  # server/ — 훅·MCP 자식이 moonlet_server를 찾는 곳
 STRIPPED_ENV_PREFIXES = ("CLAUDE", "ANTHROPIC")
+SEEN_MAX = 40_000  # user 줄에 남기는 '보던 화면' 글 한도(서버 nova가 2만 자로 자른 것보다 넉넉히)
 # 턴 끝 뒤 "다음에 칠 법한 말" 한 줄(`prompt_suggestion`)을 받는다 — 입력창 흐린 글(LEADER-973·UX-267 A안). claude argv에만
 PROMPT_SUGGESTIONS = "--prompt-suggestions"
 RECOVER_NOTE = "(Moonlet 안내) 이전 턴이 엔진 재시작으로 끊겼다. 하던 일을 확인하고 이어서 해라."
@@ -751,6 +752,9 @@ class Engine:
         running = sid in self.tasks and not self.tasks[sid].done()
         busy = running and self._answered_turn(sid, prompt) is None
         data = {"text": text, "queued": busy, **({"cid": cid} if cid else {}), **({"origin": origin} if origin else {})}
+        # 파일 노바: 붙인 맥락('보던 화면')을 남긴다 — 읽기의 why=pointed 근거(filesdesk, UX-435). 대화 줄에는 안 보인다
+        if context.strip() and profile.files_allowed(s["scope"], s["scope_target"]):
+            data["seen"] = context[:SEEN_MAX]
         if busy:
             self._waiting_id += 1
             self.waiting.setdefault(sid, []).append({"id": self._waiting_id, "data": data, "prompt": prompt, "paths": []})
