@@ -62,6 +62,22 @@ class FilesRepository internal constructor(private val api: MoonletApi, private 
     /** 이 기기 파일의 [from]부터 최대 [len]바이트(뷰어). 끝이면 빈 배열. */
     suspend fun readLocal(path: String, from: Long, len: Int): ByteArray = onLocal {it.read(path, from, len) }
 
+    /**
+     * 이 기기 폴더에 쓰기(보내기 받는 쪽, LEADER-1361 7번). [onConflict]는 올리기와 같다(fail이면 같은 이름이 있을 때 code "exists").
+     * 쓰기·commit 실패도 [ApiException]으로.
+     */
+    suspend fun writeLocal(path: String, onConflict: String): LocalWriter = LocalWriter(onLocal { it.openWrite(path, onConflict) })
+
+    inner class LocalWriter internal constructor(private val w: com.stellaforge.moonlet.core.remote.RemoteFileWriter) {
+        suspend fun write(bytes: ByteArray) = onLocal { w.write(bytes) }
+        suspend fun commit(): String = onLocal { w.commit() }
+        suspend fun abort() { runCatching { w.abort() } }
+    }
+
+    /** 기기끼리 보내기(복사, 원본은 그대로) — 서버가 기기 사이를 잇는다. 같은 이름이면 ApiException code "exists". */
+    suspend fun copy(from: String, path: String, to: String, dir: String, onConflict: String = "fail"): Xfer =
+        api.fileCopy(CopyBody(from, path, to, dir, onConflict))
+
     /** 이 기기 파일 일 — 실패([RemoteError])는 화면이 쓰는 [ApiException](message 한국어 한 줄)으로 바꾼다. */
     private suspend fun <T> onLocal(block: suspend (RemoteFilesHost) -> T): T {
         val host = local ?: throw ApiException(0, "이 기기 파일은 열 수 없어요", "unsupported")

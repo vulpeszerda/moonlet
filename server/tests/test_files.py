@@ -393,6 +393,108 @@ def test_remote_round_trip(client):
         ws.__exit__(None, None, None)
 
 
+# ---- 기기끼리 보내기(LEADER-1361 7번) ----
+
+def _tmp_files(tmp_path):
+    return list((tmp_path / "data" / "files-tmp").iterdir())
+
+
+def test_copy_server_to_server(client, tmp_path):
+    owner = login(client, OWNER)
+    (tmp_path / "Downloads").mkdir()
+    (tmp_path / "Documents").mkdir()
+    src = tmp_path / "Downloads" / "보고서.pdf"
+    src.write_bytes(b"report")
+    copy = lambda **kw: client.post("/api/files/copy", json={"from_target": "server", "path": str(src), "to_target": "server",
+                                                            "dir": str(tmp_path / "Documents"), **kw}, headers=owner)
+    xfer = copy().json()["xfer"]
+    assert (xfer["dir"], xfer["state"], xfer["to_target"], xfer["to"]) == ("copy", "done", "server", str(tmp_path / "Documents" / "보고서.pdf"))
+    assert (tmp_path / "Documents" / "보고서.pdf").read_bytes() == b"report" and src.read_bytes() == b"report"  # 원본은 그대로
+    r = copy()
+    assert (r.status_code, r.json()["error"]) == (409, "exists")  # 같은 이름 — 앱이 묻고 다시 부른다
+    assert copy(on_conflict="rename").json()["xfer"]["to"] == str(tmp_path / "Documents" / "보고서 (2).pdf")
+    assert not _tmp_files(tmp_path)
+    entry = logs(client)[0]
+    assert (entry["op"], entry["target"], entry["to_target"], entry["path"], entry["to"], entry["ok"]) == \
+        ("copy", "server", "server", str(src), str(tmp_path / "Documents" / "보고서 (2).pdf"), True)
+    assert copy(dir=str(tmp_path / "nope")).json()["error"] == "not_found"
+
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    r = client.post("/api/files/copy", json={"from_target": "server", "path": str(src), "to_target": "server", "dir": str(tmp_path)},
+                    headers=kid)
+    assert (r.status_code, r.json()["error"]) == (403, "not_owner")  # 집주인만
+
+
+def test_copy_with_devices(client, tmp_path):
+    owner = login(client, OWNER)
+    ws, conn = connect(client, owner)
+    try:
+        fs_state(conn)
+        body = os.urandom(2500)
+        (tmp_path / "Documents").mkdir()
+
+        # 기기 → 맥미니: 받는 폴더 확인 → fs_send → 기기가 조각 PUT → 제자리로(앱은 끼지 않음)
+        pending = api(client, "POST", "/api/files/copy", owner,
+                      json={"from_target": DEVICE, "path": "C:\\Users\\stella\\a.bin", "to_target": "server", "dir": str(tmp_path / "Documents")})
+        frame = answer(conn, {"size": len(body), "name": "a.bin"})
+        assert frame["op"] == "fs_send" and frame["args"]["path"] == "C:\\Users\\stella\\a.bin"
+        xfer = pending.result(5).json()["xfer"]
+        assert (xfer["state"], xfer["size"], xfer["to"]) == ("receiving", 2500, str(tmp_path / "Documents" / "a.bin"))
+        dev = {**owner, "X-Moonlet-Xfer": frame["args"]["token"]}
+        assert client.put(f"/api/files/xfer/{xfer['id']}", params={"offset": 0}, content=body[:10], headers=owner).json()["error"] == "bad_token"
+        for off in (0, 1000, 2000):
+            client.put(f"/api/files/xfer/{xfer['id']}", params={"offset": off}, content=body[off:off + 1000], headers=dev)
+        done = client.get(f"/api/files/xfer/{xfer['id']}", headers=owner).json()["xfer"]
+        assert done["state"] == "done" and (tmp_path / "Documents" / "a.bin").read_bytes() == body
+        assert done["url"] is None and not _tmp_files(tmp_path)  # 받기 링크 없음 · 임시 파일 지움
+
+        # 맥미니 → 기기: 폴더·같은 이름 확인 → fs_recv → 기기가 원본을 바로 받아 감(임시 파일 없음) → finish
+        src = tmp_path / "Documents" / "a.bin"
+        pending = api(client, "POST", "/api/files/copy", owner,
+                      json={"from_target": "server", "path": str(src), "to_target": DEVICE, "dir": "C:\\Users\\stella\\Documents"})
+        assert answer(conn, {"kind": "dir"})["args"] == {"path": "C:\\Users\\stella\\Documents"}
+        assert answer(conn, ok=False, error={"code": "not_found", "message": "없음"})["args"] == {"path": "C:\\Users\\stella\\Documents\\a.bin"}
+        frame = answer(conn, {})
+        assert frame["op"] == "fs_recv" and frame["args"]["path"] == "C:\\Users\\stella\\Documents\\a.bin" and frame["args"]["size"] == 2500
+        xfer = pending.result(5).json()["xfer"]
+        assert xfer["state"] == "delivering" and not _tmp_files(tmp_path)
+        dev = {**owner, "X-Moonlet-Xfer": frame["args"]["token"]}
+        assert client.get(frame["args"]["url"], headers=dev).content == body
+        done = client.post(f"/api/files/xfer/{xfer['id']}/finish", json={"ok": True, "path": "C:\\Users\\stella\\Documents\\a.bin"},
+                           headers=dev).json()["xfer"]
+        assert done["state"] == "done" and src.read_bytes() == body  # 원본은 그대로
+
+        # 기기 → 기기(같은 기기 다른 폴더도): 조각이 다 모이면 받는 기기에 fs_recv, 받아 가면 임시 파일을 지운다
+        pending = api(client, "POST", "/api/files/copy", owner,
+                      json={"from_target": DEVICE, "path": "C:\\a.bin", "to_target": DEVICE, "dir": "D:\\"})
+        answer(conn, {"kind": "dir"})
+        answer(conn, ok=False, error={"code": "not_found", "message": "없음"})
+        frame = answer(conn, {"size": len(body), "name": "a.bin"})
+        assert frame["op"] == "fs_send"
+        xfer = pending.result(5).json()["xfer"]
+        dev = {**owner, "X-Moonlet-Xfer": frame["args"]["token"]}
+        pending = api(client, "PUT", f"/api/files/xfer/{xfer['id']}", dev, params={"offset": 0}, content=body)
+        frame = answer(conn, {})
+        assert frame["op"] == "fs_recv" and frame["args"]["path"] == "D:\\a.bin"
+        assert pending.result(5).json() == {"received": 2500, "state": "delivering"}
+        assert client.get(frame["args"]["url"], headers=dev).content == body
+        client.post(f"/api/files/xfer/{xfer['id']}/finish", json={"ok": True}, headers=dev)
+        assert client.get(f"/api/files/xfer/{xfer['id']}", headers=owner).json()["xfer"]["state"] == "done"
+        assert not _tmp_files(tmp_path)
+        entry = logs(client)[0]
+        assert (entry["op"], entry["target"], entry["to_target"], entry["path"], entry["to"]) == ("copy", DEVICE, DEVICE, "C:\\a.bin", "D:\\a.bin")
+
+        # 받는 기기에 같은 이름 — 조각을 보내기 전에 exists
+        pending = api(client, "POST", "/api/files/copy", owner,
+                      json={"from_target": "server", "path": str(src), "to_target": DEVICE, "dir": "C:\\"})
+        answer(conn, {"kind": "dir"})
+        answer(conn, {"kind": "file"})
+        assert pending.result(5).json()["error"] == "exists"
+    finally:
+        ws.__exit__(None, None, None)
+
+
 def test_log(client, tmp_path, monkeypatch):
     owner = login(client, OWNER)
     client.get("/api/files/server/list", params={"path": str(tmp_path)}, headers=owner)

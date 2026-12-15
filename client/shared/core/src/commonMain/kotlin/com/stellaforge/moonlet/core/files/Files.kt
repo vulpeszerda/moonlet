@@ -135,9 +135,22 @@ data class Xfer(
     val url: String? = null,
     val error: String? = null,
     val detail: String? = null,
+    /** 보내기(dir = "copy")만: 받는 대상과 받는 쪽 경로(끝나면 실제로 쓴 경로). */
+    @SerialName("to_target") val toTarget: String? = null,
+    val to: String? = null,
 ) {
     val ended: Boolean get() = state in setOf("done", "failed", "canceled")
 }
+
+/** 기기끼리 보내기(`POST /api/files/copy`, LEADER-1361 7번) — 원본은 그대로 두는 복사. */
+@Serializable
+internal data class CopyBody(
+    @SerialName("from_target") val fromTarget: String,
+    val path: String,
+    @SerialName("to_target") val toTarget: String,
+    val dir: String,
+    @SerialName("on_conflict") val onConflict: String = "fail",
+)
 
 @Serializable
 internal data class XferBox(val xfer: Xfer, val chunk: Int? = null)

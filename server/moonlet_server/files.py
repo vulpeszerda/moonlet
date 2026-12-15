@@ -166,9 +166,9 @@ def _sign(secret: str, user_id: int, xfer_id: str, exp: int) -> str:
 class Xfer:
     id: str
     user_id: int
-    target: str  # "server" 또는 기기 id
-    dir: str  # "down"(받기) | "up"(올리기)
-    path: str  # 받기: 원본 경로 · 올리기: 최종 경로(충돌 처리 전)
+    target: str  # "server" 또는 기기 id(보내기 copy면 보내는 쪽)
+    dir: str  # "down"(받기) | "up"(올리기) | "copy"(기기끼리 보내기 — target의 파일을 to_target 폴더로, LEADER-1361 7번)
+    path: str  # 받기·보내기: 원본 경로 · 올리기: 최종 경로(충돌 처리 전)
     name: str
     size: int
     state: str = "receiving"
@@ -187,11 +187,18 @@ class Xfer:
     host: str = ""
     # 기기 받기: fs_send 답(크기)이 오기 전에 기기의 첫 조각이 닿을 수 있다 — 조각 PUT은 이것이 켜질 때까지 기다린다.
     sized: asyncio.Event | None = None
+    # 보내기(copy): 받는 쪽 대상·최종 경로(충돌 처리 전)·이름
+    to_target: str | None = None
+    dest: str | None = None
+    to_host: str = ""
 
     def out(self, url: str | None = None) -> dict[str, Any]:
-        return {"id": self.id, "target": self.target, "dir": self.dir, "path": self.final or self.path, "name": self.name,
-                "size": self.size, "state": self.state, "received": self.received, "delivered": self.delivered,
-                "url": url, "error": self.error, "detail": self.detail}
+        out = {"id": self.id, "target": self.target, "dir": self.dir, "path": self.final or self.path, "name": self.name,
+               "size": self.size, "state": self.state, "received": self.received, "delivered": self.delivered,
+               "url": url, "error": self.error, "detail": self.detail}
+        if self.dir == "copy":
+            out.update(path=self.path, to_target=self.to_target, to=self.final or self.dest)
+        return out
 
 
 class Transfers:
@@ -252,7 +259,8 @@ class Transfers:
             raise FilesError("too_large")
         if sum(1 for x in self.items.values() if x.user_id == user_id and x.state in ACTIVE) >= OWNER_ACTIVE_MAX:
             raise FilesError("busy")
-        if target != "server" and sum(1 for x in self.items.values() if x.target == target and x.state in ACTIVE) >= DEVICE_ACTIVE_MAX:
+        if target != "server" and sum(1 for x in self.items.values()
+                                      if target in (x.target, x.to_target) and x.state in ACTIVE) >= DEVICE_ACTIVE_MAX:
             raise FilesError("busy")
         if not needs_tmp:
             return
@@ -311,10 +319,13 @@ class Transfers:
         xfer.ended_at = self.clock()
         if xfer.sized is not None:
             xfer.sized.set()
-        if xfer.dir == "up" or state != "done":
-            self._drop_tmp(xfer)
-        self.record({"op": "download" if xfer.dir == "down" else "upload", "target": xfer.target, "host": xfer.host,
-                     "path": xfer.path, "to": xfer.final, "bytes": xfer.received, "xfer": xfer.id, "state": state,
+        if xfer.dir != "down" or state != "done":
+            self._drop_tmp(xfer)  # 보내기는 맥미니에 남기지 않는다 — 끝나면(성공·실패) 중계 임시 파일을 지운다
+        op = {"down": "download", "up": "upload"}.get(xfer.dir, xfer.dir)
+        extra = {"to_target": xfer.to_target, "to_host": xfer.to_host} if xfer.dir == "copy" else {}
+        self.record({"op": op, "target": xfer.target, "host": xfer.host, **extra,
+                     "path": xfer.path, "to": xfer.final or xfer.dest, "bytes": xfer.received,
+                     "xfer": xfer.id, "state": state,
                      "ok": state == "done", "error": error, "ms": int((self.clock() - xfer.started) * 1000)},
                     user_id=xfer.user_id)
 

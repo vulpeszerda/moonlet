@@ -48,6 +48,7 @@ import com.stellaforge.moonlet.core.usage.UsageBatch
 import com.stellaforge.moonlet.core.usage.UsageEvent
 import com.stellaforge.moonlet.core.vpn.VpnPeerRequest
 import com.stellaforge.moonlet.core.vpn.VpnProfile
+import com.stellaforge.moonlet.core.files.CopyBody
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileList
 import com.stellaforge.moonlet.core.files.FileSearch
@@ -372,6 +373,9 @@ class MoonletApi(
 
     internal suspend fun fileUpload(target: String, dir: String, name: String, size: Long, onConflict: String): XferBox =
         call(HttpMethod.Post, "${filesPath(target)}/upload") { setBody(UploadBody(dir, name, size, onConflict)) }
+
+    internal suspend fun fileCopy(body: CopyBody): Xfer =
+        call<XferBox>(HttpMethod.Post, "api/files/copy") { setBody(body) }.xfer
 
     internal suspend fun xfer(id: String): Xfer = call<XferBox>(HttpMethod.Get, "api/files/xfer/${id.encodeURLParameter()}").xfer
 

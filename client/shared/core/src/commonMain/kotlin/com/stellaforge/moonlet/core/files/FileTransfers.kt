@@ -35,9 +35,34 @@ data class TransferItem(
     val phase: String = "queued",
     val detail: String? = null,
     val xfer: String? = null,
+    /** 기기끼리 보내기 줄이면 그 묶음의 전송 띠 글("작업 PC → 맥미니 · 문서 · 3개", LEADER-1361 7번). [sent]는 끝까지의 진행 바이트. */
+    val send: String? = null,
 ) {
     val ended: Boolean get() = phase in setOf("done", "failed", "canceled")
-    val toDevice: Boolean get() = up && target != SERVER_TARGET
+    val toDevice: Boolean get() = up && target != SERVER_TARGET && send == null
+}
+
+/** 보낼 곳: 기기 [target]의 폴더 [dir]. [place]는 알림 글의 폴더 이름("문서"), [sep]·[root]는 [열기]로 그 폴더 화면을 열 때. */
+data class SendDest(val target: String, val targetName: String, val dir: String, val place: String, val sep: String, val root: String?)
+
+/** 보내기 한 묶음이 끝남 — [done]개 보냄, [failed]개 실패(건너뛴 것은 둘 다 아님). */
+data class SendDone(val dest: SendDest, val done: Int, val failed: Int)
+
+/** 전송 띠 한 줄 글(UX-434 7번): "작업 PC → 맥미니 · 문서 · 3개". */
+fun sendLabel(fromName: String, dest: SendDest, count: Int): String = "$fromName → ${dest.targetName} · ${dest.place} · ${count}개"
+
+/** 받침이 있으면(ㄹ 빼고) "으로", 없으면 "로" — "문서로"·"홈으로"·"다운로드로". 한글이 아니면 "로". */
+fun withRo(word: String): String {
+    val last = word.lastOrNull() ?: return word
+    if (last !in '가'..'힣') return "${word}로"
+    val jong = (last - '가') % 28
+    return if (jong == 0 || jong == 8) "${word}로" else "${word}으로"
+}
+
+/** 끝난 뒤 알림 글(스낵바): "맥미니 문서로 보냈어요". 일부 실패면 수를 밝힌다. */
+fun sentMessage(d: SendDone): String {
+    val where = "${d.dest.targetName} ${withRo(d.dest.place)}"
+    return if (d.failed == 0) "$where 보냈어요" else "$where ${d.done}개 보냈어요(${d.failed}개 실패)"
 }
 
 /**
@@ -157,6 +182,138 @@ class FileTransfers(private val files: FilesRepository, private val scope: Corou
                 throw e
             } catch (e: ApiException) {
                 fail(key, e.message)
+            }
+        }
+    }
+
+    private val _sent = MutableSharedFlow<SendDone>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** 보내기 한 묶음이 끝났을 때 — 화면이 "맥미니 문서로 보냈어요" + [열기]를 띄운다. */
+    val sent: SharedFlow<SendDone> = _sent
+
+    /**
+     * 기기끼리 보내기(LEADER-1361 7번, UX-434): [from] 기기의 파일들을 [dest] 폴더로 복사한다(원본은 그대로). 한 파일씩 차례로.
+     * - 서버 대상끼리(맥미니·연결된 PC): 서버가 바로 잇는다 — 이 앱은 진행만 본다(휴대폰에 내려받지 않음).
+     * - 이 휴대폰/이 PC가 보내면: 지금의 올리기 그대로. 받으면: 서버 받기 → 이 기기에 쓰기를 이어서.
+     * 같은 이름이면 올리기와 같은 [ask]로 묻는다.
+     */
+    fun send(from: String, fromName: String, entries: List<FileEntry>, dest: SendDest, ask: suspend (String, Int) -> Pair<Conflict, Boolean>) {
+        val files = entries.filter { !it.isDir }
+        if (files.isEmpty()) return
+        val label = sendLabel(fromName, dest, files.size)
+        val keys = files.map { add(TransferItem(nextKey++, it.name, dest.target, dest.targetName, up = false, size = it.size, send = label)) }
+        jobs[keys.first()] = scope.launch {
+            val asker = Asker(ask)
+            var done = 0
+            var failed = 0
+            files.forEachIndexed { i, e ->
+                val key = keys[i]
+                asker.name = e.name
+                asker.rest = files.size - i - 1
+                val outcome = try {
+                    set(key) { it.copy(phase = "sending") }
+                    sendOne(key, from, e, dest, asker)
+                } catch (x: CancellationException) {
+                    throw x
+                } catch (x: ApiException) {
+                    fail(key, x.message); false
+                } catch (x: Throwable) {
+                    fail(key, "보내지 못했어요"); false
+                }
+                when (outcome) {
+                    true -> { done++; set(key) { it.copy(phase = "done", sent = it.size) } }
+                    false -> failed++
+                    null -> set(key) { it.copy(phase = "canceled", detail = "건너뜀") }
+                }
+            }
+            if (done > 0) _changed.tryEmit(dest.target to dest.dir)
+            if (done + failed > 0) _sent.tryEmit(SendDone(dest, done, failed))
+        }
+    }
+
+    /** 같은 이름 묻기(올리기와 같은 물음) — "남은 N개도 같게"면 다음 파일부터 묻지 않는다. */
+    private class Asker(private val ask: suspend (String, Int) -> Pair<Conflict, Boolean>) {
+        var name = ""
+        var rest = 0
+        private var always: Conflict? = null
+
+        /** [start]("fail") → 같은 이름이면 물어 고른 방식으로 다시. 건너뛰기면 null. */
+        suspend fun <T> run(start: suspend (String) -> T): T? = try {
+            start("fail")
+        } catch (x: ApiException) {
+            if (x.code != "exists") throw x
+            val choice = always ?: ask(name, rest).let { (c, all) -> if (all) always = c; c }
+            choice.wire?.let { start(it) }
+        }
+    }
+
+    /** 파일 하나 보내기. true = 보냄 · false = 실패(줄에 적음) · null = 건너뜀. */
+    private suspend fun sendOne(key: Int, from: String, e: FileEntry, dest: SendDest, asker: Asker): Boolean? {
+        val local = from == LOCAL_TARGET
+        val toLocal = dest.target == LOCAL_TARGET
+        val path = dest.dir.trimEnd(dest.sep.first()) + dest.sep + e.name
+        when {
+            !local && !toLocal -> {
+                var x = asker.run { mode -> files.copy(from, e.path, dest.target, dest.dir, mode) } ?: return null
+                set(key) { it.copy(xfer = x.id, size = x.size) }
+                while (!x.ended) {
+                    // 기기에서 맥미니까지(received)와 맥미니에서 받는 쪽까지(delivered)의 평균 — 맥미니 원본이면 delivered만
+                    val p = if (from == SERVER_TARGET) x.delivered else if (dest.target == SERVER_TARGET) x.received else (x.received + x.delivered) / 2
+                    set(key) { it.copy(sent = p, size = x.size) }
+                    delay(POLL_MS)
+                    x = files.xfer(x.id)
+                }
+                if (x.state != "done") { fail(key, x.detail ?: "보내지 못했어요"); return false }
+                return true
+            }
+            local && !toLocal -> {
+                val (xfer, chunk) = asker.run { mode -> files.startUpload(dest.target, dest.dir, e.name, e.size, mode) } ?: return null
+                set(key) { it.copy(xfer = xfer.id) }
+                var x = files.sendChunks(xfer, chunk, { off, max -> files.readLocal(e.path, off, max) }) { s ->
+                    set(key) { it.copy(sent = if (dest.target == SERVER_TARGET) s else s / 2) }
+                }
+                while (x.state == "delivering" || x.state == "receiving") {
+                    set(key) { it.copy(sent = (x.received + x.delivered) / 2) }
+                    delay(POLL_MS)
+                    x = files.xfer(x.id)
+                }
+                if (x.state != "done") { fail(key, x.detail ?: "보내지 못했어요"); return false }
+                return true
+            }
+            else -> {
+                val writer = asker.run { mode -> files.writeLocal(path, mode) } ?: return null
+                try {
+                    if (local) {
+                        var at = 0L
+                        while (at < e.size) {
+                            val b = files.readLocal(e.path, at, FILE_CHUNK)
+                            if (b.isEmpty()) break
+                            writer.write(b); at += b.size
+                            set(key) { it.copy(sent = at) }
+                        }
+                    } else {
+                        // 서버 받기(기기면 맥미니까지 올라옴) → 받기 링크에서 조각씩 이 기기에 쓴다. 링크는 10분이라 조각마다 새로 받는다
+                        var x = files.download(from, e.path)
+                        set(key) { it.copy(xfer = x.id, size = x.size) }
+                        while (x.state == "receiving") {
+                            set(key) { it.copy(sent = x.received / 2, size = x.size) }
+                            delay(POLL_MS)
+                            x = files.xfer(x.id)
+                        }
+                        if (x.state != "ready") { writer.abort(); fail(key, x.detail ?: "보내지 못했어요"); return false }
+                        var at = 0L
+                        while (at < x.size) {
+                            val b = files.range(files.xfer(x.id), at, FILE_CHUNK)
+                            if (b.isEmpty()) break
+                            writer.write(b); at += b.size
+                            set(key) { it.copy(sent = x.size / 2 + at / 2) }
+                        }
+                    }
+                    writer.commit()
+                    return true
+                } catch (t: Throwable) {
+                    writer.abort()
+                    throw t
+                }
             }
         }
     }

@@ -30,7 +30,7 @@ import java.io.RandomAccessFile
 /**
  * '파일'·뷰어의 "이 휴대폰"(UX-304 3절) — 내장 저장소를 `java.io.File`로 바로 읽는다(서버를 거치지 않음).
  * "모든 파일 접근"([AndroidFileAccess])을 받아야 다운로드·문서의 txt·zip이 보인다.
- * 지우기는 휴지통이 없어 `no_trash`로 거절한다(영구 삭제 없음 — 파일 탐색기 규칙과 같다). 올리기는 없다.
+ * 지우기는 휴지통이 없어 `no_trash`로 거절한다(영구 삭제 없음 — 파일 탐색기 규칙과 같다). 쓰기는 다른 기기에서 보내기 받는 쪽만([openWrite]).
  */
 class AndroidFilesHost : RemoteFilesHost {
     override val hostName: String = Build.MODEL ?: "휴대폰"
@@ -141,8 +141,55 @@ class AndroidFilesHost : RemoteFilesHost {
         }
     }
 
-    override suspend fun openWrite(path: String, onConflict: String): RemoteFileWriter =
-        throw RemoteError("permission", "이 휴대폰으로 올리기는 없어요")
+    /**
+     * 다른 기기에서 이 휴대폰으로 보내기(LEADER-1361 7번) — `<이름>.moonlet-part`에 쓰고 끝나면 이름을 바꾼다(데스크톱 JvmFilesHost와 같다).
+     * 휴대폰에는 휴지통이 없어 "바꾸기"(replace)는 `no_trash`로 거절한다(있던 파일을 지우지 않는다).
+     */
+    override suspend fun openWrite(path: String, onConflict: String): RemoteFileWriter = io {
+        val final = file(path)
+        val name = final.name
+        if (name.isBlank() || name == "." || name == ".." || name.length > 255 || name.endsWith(PART)) throw RemoteError("bad_name", "쓸 수 없는 이름이에요")
+        val dir = final.parentFile ?: throw RemoteError("bad_args", "경로가 올바르지 않아요")
+        if (!dir.isDirectory) throw RemoteError("not_found", "폴더가 없어요")
+        if (final.exists() && onConflict == "fail") throw RemoteError("exists", "같은 이름이 이미 있어요")
+        if (final.exists() && onConflict == "replace") throw RemoteError("no_trash", "휴대폰에는 휴지통이 없어 있던 파일을 바꾸지 않아요")
+        val part = File(dir, name + PART)
+        part.delete()
+        Writer(final, part, onConflict, part.outputStream())
+    }
+
+    private inner class Writer(private val final: File, private val part: File, private val onConflict: String,
+                               private val out: java.io.OutputStream) : RemoteFileWriter {
+        override suspend fun write(bytes: ByteArray) = io { out.write(bytes) }
+
+        override suspend fun commit(): String = io {
+            out.close()
+            var target = final
+            if (target.exists()) {
+                if (onConflict != "rename") throw RemoteError("exists", "같은 이름이 이미 있어요")
+                var n = 2
+                while (target.exists()) target = File(final.parentFile, numbered(final.name, n++))
+            }
+            if (!part.renameTo(target)) throw RemoteError("permission", "파일을 쓸 수 없어요")
+            target.path
+        }
+
+        override suspend fun abort() = io {
+            runCatching { out.close() }
+            part.delete()
+            Unit
+        }
+    }
+
+    private companion object {
+        const val PART = ".moonlet-part"
+
+        /** '보고서.pdf' → '보고서 (2).pdf'(서버 files.numbered와 같다). */
+        fun numbered(name: String, n: Int): String {
+            val dot = name.lastIndexOf('.')
+            return if (dot <= 0) "$name ($n)" else "${name.substring(0, dot)} ($n)${name.substring(dot)}"
+        }
+    }
 }
 
 /** "모든 파일 접근"(Android 11+) · 저장소 읽기(10 이하). [request]는 설정 화면(또는 권한 창)을 연다. */

@@ -372,7 +372,8 @@ class LocalFiles:
 
     # ---- 전송 ----
 
-    async def download(self, user_id: int, path: str) -> Xfer:
+    async def readable(self, path: str) -> tuple[Path, int]:
+        """보낼 수 있는 파일인가(받기·보내기) — (절대 경로, 크기)."""
         p = self._abs(path)
 
         def go():
@@ -383,15 +384,10 @@ class LocalFiles:
             if not os.access(p, os.R_OK):
                 raise FilesError("permission", "이 파일을 읽을 권한이 없어요")
             return p.stat().st_size
-        size = await self._run(go)
-        self.transfers.reserve(size, user_id, "server", needs_tmp=False)
-        xfer = self.transfers.create(user_id=user_id, target="server", dir="down", path=str(p), name=p.name, size=size,
-                                     source=p, host="맥미니")
-        xfer.received = size
-        self.transfers.mark_ready(xfer)
-        return xfer
+        return p, await self._run(go)
 
-    async def upload(self, user_id: int, dir: str, name: str, size: int, on_conflict: str) -> Xfer:
+    async def writable(self, dir: str, name: str, on_conflict: str) -> str:
+        """[dir]에 [name]을 쓸 수 있나(올리기·보내기 받는 쪽, 조각을 보내기 전에) — 최종 경로(충돌 처리 전)."""
         d = self._abs(dir)
         check_name(name)
         self._guard(d / name)
@@ -404,8 +400,32 @@ class LocalFiles:
             if on_conflict == "fail" and ((d / name).exists() or (d / name).is_symlink()):
                 raise FilesError("exists")
         await self._run(go)
+        return str(d / name)
+
+    async def copy_in(self, xfer: Xfer) -> None:
+        """보내기(copy) 받는 쪽이 맥미니: 맥미니 원본이면 임시 파일로 복사한 뒤, 기기 원본이면 모인 조각을 그대로 제자리로."""
+        if xfer.tmp is None and xfer.source is not None:
+            xfer.tmp = self.transfers.tmp_dir / f"{xfer.id}.part"
+            try:
+                await self._run(shutil.copyfile, xfer.source, xfer.tmp)
+            except FilesError as e:  # _run이 OSError를 FilesError로 바꾼다
+                self.transfers.end(xfer, "failed", e.code, e.detail)
+                return
+        await self.finish_upload(xfer)
+
+    async def download(self, user_id: int, path: str) -> Xfer:
+        p, size = await self.readable(path)
+        self.transfers.reserve(size, user_id, "server", needs_tmp=False)
+        xfer = self.transfers.create(user_id=user_id, target="server", dir="down", path=str(p), name=p.name, size=size,
+                                     source=p, host="맥미니")
+        xfer.received = size
+        self.transfers.mark_ready(xfer)
+        return xfer
+
+    async def upload(self, user_id: int, dir: str, name: str, size: int, on_conflict: str) -> Xfer:
+        final = await self.writable(dir, name, on_conflict)
         self.transfers.reserve(size, user_id, "server")
-        xfer = self.transfers.create(user_id=user_id, target="server", dir="up", path=str(d / name), name=name, size=size,
+        xfer = self.transfers.create(user_id=user_id, target="server", dir="up", path=final, name=name, size=size,
                                      on_conflict=on_conflict, host="맥미니")
         if size == 0:
             await self.finish_upload(xfer)
@@ -413,7 +433,7 @@ class LocalFiles:
 
     async def finish_upload(self, xfer: Xfer) -> None:
         """조각을 다 받았다: 충돌을 다시 보고(그 사이 생겼을 수 있다) 제자리로 옮긴다."""
-        final = Path(xfer.path)
+        final = Path(xfer.dest or xfer.path)  # 보내기(copy)는 dest, 올리기는 path
 
         def go():
             target = final

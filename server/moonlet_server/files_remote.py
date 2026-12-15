@@ -119,9 +119,16 @@ class RemoteFiles:
         name = re.split(r"[\\/]", path.rstrip("\\/"))[-1] or path
         xfer = self.transfers.create(user_id=user_id, target=device_id, dir="down", path=path, name=name, size=0,
                                      host=self.rc.host(device_id), sized=asyncio.Event())
+        await self.send(xfer)
+        if xfer.size == 0:
+            self.transfers.mark_ready(xfer)
+        return xfer
+
+    async def send(self, xfer: Xfer) -> None:
+        """기기에 fs_send — 기기가 [xfer.path] 조각을 맥미니로 올리기 시작한다(받기·보내기). 크기를 받아 xfer에 적는다. 실패면 xfer를 끝내고 FilesError."""
         try:
-            data = await self._call(device_id, "fs_send", {"path": path, "xfer": xfer.id, "token": xfer.token,
-                                                           "url": f"/api/files/xfer/{xfer.id}"})
+            data = await self._call(xfer.target, "fs_send", {"path": xfer.path, "xfer": xfer.id, "token": xfer.token,
+                                                             "url": f"/api/files/xfer/{xfer.id}"})
         except FilesError as e:
             self.transfers.end(xfer, "failed", e.code, e.detail)
             raise
@@ -130,23 +137,22 @@ class RemoteFiles:
             self.transfers.end(xfer, "failed", "failed", "기기가 크기를 알려 주지 않았어요")
             raise FilesError("failed", "기기가 크기를 알려 주지 않았어요")
         try:
-            self.transfers.reserve(size, user_id, "server")  # 기기 수는 이미 셌다 — 크기·공간만 다시
+            self.transfers.reserve(size, xfer.user_id, "server")  # 기기 수는 이미 셌다 — 크기·공간만 다시
         except FilesError as e:
             if e.code != "busy":
                 self.transfers.end(xfer, "failed", e.code, e.detail)
                 raise
         xfer.size = size
-        xfer.name = str(data.get("name") or name)
-        xfer.sized.set()
-        if size == 0:
-            self.transfers.mark_ready(xfer)
-        return xfer
+        if xfer.dir == "down":
+            xfer.name = str(data.get("name") or xfer.name)
+        if xfer.sized is not None:
+            xfer.sized.set()
 
-    async def upload(self, user_id: int, device_id: str, dir: str, name: str, size: int, on_conflict: str) -> Xfer:
+    async def writable(self, device_id: str, dir: str, name: str, on_conflict: str) -> str:
+        """폴더가 있는지·같은 이름이 있는지 먼저 기기에 묻는다(조각을 다 올린 뒤에야 알면 헛걸음). 최종 경로(충돌 처리 전)."""
         check_path(dir)
         check_name(name)
         final = join(dir, name)
-        # 폴더가 있는지·같은 이름이 있는지 먼저 기기에 묻는다(조각을 다 올린 뒤에야 알면 헛걸음).
         folder = await self.stat(device_id, dir)
         if folder.get("kind") not in ("dir", "link"):
             raise FilesError("not_dir")
@@ -157,6 +163,10 @@ class RemoteFiles:
             except FilesError as e:
                 if e.code != "not_found":
                     raise
+        return final
+
+    async def upload(self, user_id: int, device_id: str, dir: str, name: str, size: int, on_conflict: str) -> Xfer:
+        final = await self.writable(device_id, dir, name, on_conflict)
         self.transfers.reserve(size, user_id, device_id)
         xfer = self.transfers.create(user_id=user_id, target=device_id, dir="up", path=final, name=name, size=size,
                                      on_conflict=on_conflict, host=self.rc.host(device_id))
@@ -165,12 +175,13 @@ class RemoteFiles:
         return xfer
 
     async def deliver(self, xfer: Xfer) -> None:
-        """올리기 조각을 다 받았다 → 기기에 fs_recv. 기기는 data를 받아 쓰고 finish로 끝을 알린다."""
+        """올리기(또는 보내기) 조각을 다 받았다 → 받는 기기에 fs_recv. 기기는 data를 받아 쓰고 finish로 끝을 알린다."""
         xfer.state = "delivering"
+        device = xfer.to_target if xfer.dir == "copy" else xfer.target
         try:
-            await self._call(xfer.target, "fs_recv", {"path": xfer.path, "xfer": xfer.id, "token": xfer.token,
-                                                      "url": f"/api/files/xfer/{xfer.id}/data", "size": xfer.size,
-                                                      "on_conflict": xfer.on_conflict})
+            await self._call(device, "fs_recv", {"path": xfer.dest or xfer.path, "xfer": xfer.id, "token": xfer.token,
+                                                 "url": f"/api/files/xfer/{xfer.id}/data", "size": xfer.size,
+                                                 "on_conflict": xfer.on_conflict})
         except FilesError as e:
             self.transfers.end(xfer, "failed", e.code, e.detail)
 
@@ -178,7 +189,7 @@ class RemoteFiles:
         if xfer.state != "delivering":
             raise FilesError("bad_state")
         if ok:
-            xfer.final = final or xfer.path
+            xfer.final = final or xfer.dest or xfer.path
             xfer.delivered = xfer.size
             self.transfers.end(xfer, "done")
         else:
