@@ -301,6 +301,13 @@ def test_director_screen_shape_and_saves_each_change(env):
     s2 = _screen(client, owner, "admin.cc/rp/director", s=350)
     rows2 = [n for n in _walk(s2) if n["type"] == "list_item"]
     assert rows2[0]["trailing"]["value"] is False and rows2[4]["trailing"]["enabled"] is False  # 기억이 꺼지면 "모르는 것"은 흐리게
+    assert rows2[4]["trailing"]["value"] is True  # 흐리게 둔 칸의 값은 그대로(다시 켜면 그 값으로)
+    # 적극성 ← 자율(UX 보충): 자율이 꺼지면 적극성 분할 버튼을 흐리게 · 사건은 연출과 상관없이 돌아 그대로
+    assert all("enabled" not in p for p in picks)
+    _act(client, owner, "admin.cc/rp/director", "director_set", params, args={"k": "자율"}, form={rows[3]["trailing"]["id"]: False})
+    _act(client, owner, "admin.cc/rp/director", "director_set", params, args={"k": "연출"}, form={rows[7]["trailing"]["id"]: False})
+    picks3 = [n for n in _walk(_screen(client, owner, "admin.cc/rp/director", s=350)) if n["type"] == "chips"]
+    assert [p.get("enabled") for p in picks3] == [None, False, None] and picks3[1]["value"] == "3"
     assert rows2[8]["trailing"]["children"][0]["text"] == "3턴마다"
     # 저장 실패: 알림 뒤 다시 그린다(파일 값으로)
     bad = _act(client, owner, "admin.cc/rp/director", "director_set", params, args={"k": "적극성"}, form={picks[1]["id"]: "9"})

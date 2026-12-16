@@ -286,10 +286,19 @@ FEATURES = (
     ("연출", "멈춘 장면에 전개·떡밥 회수를 넣어요"),
 )
 DIGEST_EVERY = (1, 2, 3, 5)  # 정리 주기 고르기(매 턴 / 2 / 3 / 5턴)
+# 다른 칸이 꺼지면 돌지 않는 칸 → 그 칸(흐리게, 값은 그대로 — UX 보충 note). rp.py 실제 관계(DV-14883 확인):
+# 모르는 것은 기억 항목에 붙어 know_on = 기억 ∧ 모르는 것 · 적극성은 "하려는 것" 칸(자율이 켜져야 실림)에만 쓰인다.
+# 사건은 연출과 상관없이 사건 카드 확률로 늘 쓰인다(연출은 정체 때 +0.35만) — 흐리게 두지 않는다.
+LEANS_ON = {"모르는 것": "기억", "적극성": "자율"}
 DIRECTOR_NOTE = "바꾸면 바로 저장돼요. 다음 턴부터 반영돼요."
 SAVES_NOTE = ("불러오면 그 장면에서 새 롤플레이가 시작돼요.", "이 롤플레이는 그대로예요.")  # 두 줄 — 360dp에서 한 줄이면 잘렸다(DV-14771)
 SAVES_EMPTY = "아직 세이브가 없어요. 위 버튼으로 지금 장면을 남겨 두세요."
 KEYS = {k: f"dir{i}" for i, k in enumerate([p[0] for p in PICKS] + [f[0] for f in FEATURES] + ["정리 주기"])}  # 폼 칸 id
+
+
+def _dim(v: dict, name: str) -> bool | None:
+    """기대는 칸(LEANS_ON)이 꺼졌으면 False(흐리게) — 아니면 None(칸 없음)."""
+    return False if name in LEANS_ON and not v[LEANS_ON[name]] else None
 
 
 def _every(n: int) -> str:
@@ -317,12 +326,13 @@ def director_screen(ctx: UiContext) -> dict:
     v = d["director"]
     picks = [column(
         row(text(name, style="title_small"), sub and text(sub, style="body_small", color="text_muted"), spacing="sm", align="center"),
-        chips(KEYS[name], opts, str(v[name]), action=call("director_set", k=name), style="segmented"),
+        chips(KEYS[name], opts, str(v[name]), action=call("director_set", k=name), style="segmented",
+              enabled=_dim(v, name)),
         spacing="sm") for name, sub, opts in PICKS]
     every = int(v["정리 주기"])
     choices = sorted(set(DIGEST_EVERY) | {every})
     feats = [list_item(name, supporting=note, trailing=switch(KEYS[name], bool(v[name]), action=call("director_set", k=name),
-                                                             enabled=False if name == "모르는 것" and not v["기억"] else None))
+                                                             enabled=_dim(v, name)))
              for name, note in FEATURES]
     feats.append(list_item("정리 주기",
                            trailing=row(text(_every(every), style="body_medium", color="text_muted"),

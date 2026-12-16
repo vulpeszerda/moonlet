@@ -633,6 +633,7 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
                 scope.onCommands(latestWins(node.commands("action")))
             },
             modifier = modifier.common(node, scope),
+            enabled = node.bool("enabled") != false, // 기대는 칸이 꺼지면 흐리게(DV-14883 적극성 ← 자율)
         )
         return
     }
