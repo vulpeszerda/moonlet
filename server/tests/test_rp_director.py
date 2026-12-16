@@ -308,6 +308,11 @@ def test_director_screen_shape_and_saves_each_change(env):
     _act(client, owner, "admin.cc/rp/director", "director_set", params, args={"k": "연출"}, form={rows[7]["trailing"]["id"]: False})
     picks3 = [n for n in _walk(_screen(client, owner, "admin.cc/rp/director", s=350)) if n["type"] == "chips"]
     assert [p.get("enabled") for p in picks3] == [None, False, None] and picks3[1]["value"] == "3"
+    # 흐린 적극성은 이름 옆 부제가 이유(issue #1103) — 자율이 켜지면 원래 부제
+    texts3 = [n["text"] for n in _walk(_screen(client, owner, "admin.cc/rp/director", s=350)) if n["type"] == "text"]
+    assert "자율이 켜져 있어야 해요" in texts3 and "캐릭터가 먼저 움직이는 정도" not in texts3
+    assert "뜻밖의 일이 일어나는 빈도" in texts3  # 사건은 연출과 상관없이 그대로
+    assert "자율이 켜져 있어야 해요" not in texts
     assert rows2[8]["trailing"]["children"][0]["text"] == "3턴마다"
     # 저장 실패: 알림 뒤 다시 그린다(파일 값으로)
     bad = _act(client, owner, "admin.cc/rp/director", "director_set", params, args={"k": "적극성"}, form={picks[1]["id"]: "9"})

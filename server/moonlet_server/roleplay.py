@@ -324,11 +324,15 @@ def director_screen(ctx: UiContext) -> dict:
     except EngineOff:
         return ui.engine_off("디렉터", topics)
     v = d["director"]
+
+    def sub_of(name: str, sub: str | None) -> str | None:  # 흐린 칸은 이유를 부제로(issue #1103)
+        return f"{LEANS_ON[name]}이 켜져 있어야 해요" if _dim(v, name) is False else sub
+
     picks = [column(
         row(text(name, style="title_small"), sub and text(sub, style="body_small", color="text_muted"), spacing="sm", align="center"),
         chips(KEYS[name], opts, str(v[name]), action=call("director_set", k=name), style="segmented",
               enabled=_dim(v, name)),
-        spacing="sm") for name, sub, opts in PICKS]
+        spacing="sm") for name, sub, opts in ((n, sub_of(n, s), o) for n, s, o in PICKS)]
     every = int(v["정리 주기"])
     choices = sorted(set(DIGEST_EVERY) | {every})
     feats = [list_item(name, supporting=note, trailing=switch(KEYS[name], bool(v[name]), action=call("director_set", k=name),

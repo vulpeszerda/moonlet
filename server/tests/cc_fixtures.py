@@ -763,6 +763,8 @@ class FakeEngine:
             if k == "적극성" and v not in "12345":
                 raise EngineError("rp_failed", "적극성은 1~5", 409)
             self.rp_dir[k] = int(v) if k in ("적극성", "정리 주기") else v if k in ("사건", "묘사") else v == "켬"
+        if sid == 352:  # 스냅샷 장면 "자율·기억 끔"(rp-director-dim): 적극성·모르는 것이 흐린 판(issue #1103)
+            return {"director": {**self.rp_dir, "자율": False, "기억": False}, "play": True, "title": "새벽 세 시의 편의점"}
         return {"director": dict(self.rp_dir), "play": True, "title": "비 오는 포장마차"}
 
     def stop_job(self, sid, job_id):
