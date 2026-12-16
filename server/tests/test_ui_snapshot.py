@@ -495,6 +495,7 @@ SNAPSHOTS = [
     ("admin-cc-rename", "admin.cc/rename", {"s": "2"}),
     # 롤플레이 디렉터·세이브(AR-67 단계 ④, UX 명세 DV-14883 2·3절): 패널(조절 셋 + 기능 8줄) · 세이브 없음 · 세이브 한 줄
     ("rp-director", "admin.cc/rp/director", {"s": "350"}),
+    ("rp-director-dim", "admin.cc/rp/director", {"s": "352"}),  # 자율·기억 끔: 적극성 부제 = 흐린 이유(issue #1103)
     ("rp-saves-empty", "admin.cc/rp/saves", {"s": "350"}),
     ("rp-saves", "admin.cc/rp/saves", {"s": "352"}),
     ("admin-cc-repo-2", "admin.cc/repo", {"r": "2"}),  # 끊긴 세션(에러 아이콘) · 대기 중(진행 중 아이콘), LEADER-581
