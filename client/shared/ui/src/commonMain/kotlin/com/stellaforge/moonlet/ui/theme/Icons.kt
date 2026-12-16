@@ -192,6 +192,11 @@ object MoonletIcons {
             "s0.45,-1 1,-1s1,0.45 1,1S14.55,8.03 14,8.03zM19,8.03c-0.55,0 -1,-0.45 -1,-1s0.45,-1 1,-1s1,0.45 1,1S19.55,8.03 19,8.03z",
     )
 
+    // 롤플레이 평행세계·디렉터(AR-67 단계 ④, DV-14883): [⋮] "디렉터" 줄(Material tune — 서버 ui/icons.py와 같은 경로) ·
+    // 내 말풍선 [⑂ 여기서 갈라 내기](Material call_split)
+    val Tune = icon("Tune", "M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2h10zM15,9h2V7h4V5h-4V3h-2v6z")
+    val CallSplit = icon("CallSplit", "M14,4l2.29,2.29 -2.88,2.88 1.42,1.42 2.88,-2.88L20,10V4zM10,4H4v6l2.29,-2.29 4.71,4.7V20h2v-8.41l-5.29,-5.3z")
+
     /** 서버 데이터의 아이콘 이름(ui/icons.py 이름) → 앱 아이콘. 모르는 이름은 null(그 칸을 비운다). */
     fun named(name: String?): ImageVector? = when (name) {
         "chat" -> Chat
@@ -216,6 +221,7 @@ object MoonletIcons {
         "task_alt" -> TaskAlt
         "history" -> History
         "theater_comedy" -> TheaterComedy
+        "tune" -> Tune
         else -> null
     }
 

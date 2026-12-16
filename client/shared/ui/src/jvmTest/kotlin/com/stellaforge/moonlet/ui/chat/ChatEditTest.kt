@@ -19,6 +19,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.stellaforge.moonlet.core.chat.ChatDo
 import com.stellaforge.moonlet.core.chat.ChatRepository
 import com.stellaforge.moonlet.core.chat.ChatView
 import com.stellaforge.moonlet.core.chat.OpResult
@@ -53,21 +54,22 @@ class ChatEditTest {
     private val json = Json { ignoreUnknownKeys = true }
     private fun res(name: String) = json.decodeFromString(ChatView.serializer(), javaClass.getResource("/griffin/$name.json")!!.readText())
 
-    private class Repo(val view: ChatView) : ChatRepository {
+    private class Repo(val view: ChatView, val result: (String) -> OpResult = { OpResult() }) : ChatRepository {
         val ops = mutableListOf<Pair<String, JsonObject>>()
         override suspend fun view(sid: Int, pages: Int, since: Int?) = view
-        override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = OpResult().also { ops += name to args }
+        override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = result(name).also { ops += name to args }
     }
 
     private inner class Scene(val session: ChatSession) : AutoCloseable {
         var bubble = 0
         private var t = 0L
+        val opened = mutableListOf<Pair<String, Map<String, String>>>()
         val scene = ImageComposeScene(W * D, H * D, Density(D.toFloat())) {
             MoonletTheme(ThemeMode.LIGHT, 1f) {
                 bubble = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp) {
                     Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                        ChatSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = null, onOpen = { _, _ -> },
+                        ChatSessionScreen(session, emptyFlow(), remember { LazyListState() }, "", onBack = null, onOpen = { r, p -> opened += r to p },
                             onOpenUrl = {}, onLeave = {}, live = false)
                     }
                 }
@@ -179,6 +181,62 @@ class ChatEditTest {
             sc.save("rp-3-busy")
             sc.press(Offset(right - 20f * D, bottom + (4f + 20f) * D))
             assertNull(s.editing, "흐린 [✎ 수정]은 안 눌린다")
+        }
+    }
+
+    /**
+     * 롤플레이 [⑂ 여기서 갈라 내기](AR-67 단계 ④, UX 명세 DV-14883 4절): 서버가 branch를 실은 롤플레이 대화에서 말풍선을 누르면
+     * [✎ 수정] 왼쪽 같은 줄에 뜬다(360dp) → 누르면 확인 창 없이 op branch(그 말 seq) → 서버가 준 새 대화를 열고 입력창 채울 말(대사·지시)을 넘긴다.
+     * 답을 만드는 중이면 흐리고 안 눌린다. branch가 없는 세션(옛 서버·그리핀)에는 없다 — 같은 자리를 눌러도 아무 일 없다.
+     */
+    @Test
+    fun roleplayBranchSitsLeftOfEditAndOpensNewPlayWithThatMessage() {
+        val view = res("rp-session").copy(branch = true)
+        val user = view.items.first { it.type == "user" }
+        val repo = Repo(view) { if (it == "branch") OpResult(open = ChatDo(route = "admin.cc/session", params = mapOf("s" to "360"))) else OpResult() }
+        val s = ChatSession(repo, view.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+        Scene(s).use { sc ->
+            sc.frames(40)
+            val (right, top, bottom) = sc.firstBubble()
+            sc.press(Offset(right - 20f * D, (top + bottom) / 2f))
+            assertEquals(user.key, s.picked)
+            sc.save("rp-5-branch-picked")
+            // 같은 줄(말풍선 아래 40dp 칸의 가운데), [✎ 수정](오른쪽 끝 ~56dp)보다 왼쪽
+            sc.press(Offset(right - 120f * D, bottom + (4f + 20f) * D))
+            sc.frames(10)
+            assertNull(s.editing, "갈라 내기는 수정이 아니다")
+            val (name, args) = repo.ops.single()
+            assertEquals("branch", name)
+            assertEquals(user.key.removePrefix("ev:"), args["seq"].toString())
+            assertEquals(listOf("admin.cc/session" to mapOf("s" to "360")), sc.opened, "새 롤플레이 대화를 연다")
+            assertEquals((user.src ?: user.text.orEmpty()) to user.ooc.orEmpty(), ChatPrefill.take(360), "입력창에 그 말을 채운다(보내지 않음)")
+            // 새 대화 화면은 그 말을 입력창에 둔 채 열린다
+            ChatPrefill.put(360, "그 말", "그 지시")
+            val next = ChatSession(Repo(view), 360, CoroutineScope(Dispatchers.Unconfined))
+            assertEquals("그 말" to "그 지시", next.text.text to next.ooc.text)
+            assertTrue(next.oocOpen)
+            assertNull(ChatPrefill.take(360), "한 번만 채운다")
+        }
+        // 답을 만드는 중: 흐리고 안 눌린다
+        val busyRepo = Repo(view.copy(stoppable = true))
+        val busy = ChatSession(busyRepo, view.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+        Scene(busy).use { sc ->
+            sc.frames(40)
+            val (right, top, bottom) = sc.firstBubble()
+            sc.press(Offset(right - 20f * D, (top + bottom) / 2f))
+            sc.save("rp-6-branch-busy")
+            sc.press(Offset(right - 120f * D, bottom + (4f + 20f) * D))
+            assertTrue(busyRepo.ops.isEmpty(), "답을 만드는 중엔 갈라 내지 않는다")
+        }
+        // branch가 없으면(그리핀·옛 서버) 그 자리에 버튼이 없다
+        val plainRepo = Repo(view.copy(branch = false))
+        val plain = ChatSession(plainRepo, view.id, CoroutineScope(Dispatchers.Unconfined)).also { runBlocking { it.load() } }
+        Scene(plain).use { sc ->
+            sc.frames(40)
+            val (right, top, bottom) = sc.firstBubble()
+            sc.press(Offset(right - 20f * D, (top + bottom) / 2f))
+            sc.press(Offset(right - 120f * D, bottom + (4f + 20f) * D))
+            assertTrue(plainRepo.ops.isEmpty())
         }
     }
 

@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import VERSION, calcdesk, cookingdesk, filesdesk, menus, newsconf, peopledesk, rpdesk, stockdesk
+from . import VERSION, calcdesk, cookingdesk, filesdesk, menus, newsconf, peopledesk, rpdesk, rpsave, stockdesk
 from . import files as filestore
 from .backends import BACKENDS
 from .backends import view as backends_view
@@ -183,6 +183,16 @@ class TitleIn(BaseModel):
 
 class CloseIn(BaseModel):
     worktree: str = Field(default="keep", pattern="^(keep|remove)$")  # 보관 때 worktree를 남길지 지울지(DV-437)
+
+
+class BranchIn(BaseModel):
+    """롤플레이 내 말풍선 [⑂ 여기서 갈라 내기](DV-14883): 고른 내 말 seq."""
+    seq: int
+
+
+class DirectorIn(BaseModel):
+    """롤플레이 디렉터 패널(DV-14883): 바꿀 칸 {이름: 값 글} — 이름·값 검사는 롤플레이 도구(rp director)가 한다."""
+    sets: dict[str, str] = Field(default_factory=dict, max_length=12)
 
 
 class ChoiceIn(BaseModel):
@@ -425,7 +435,11 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         # regen: 마지막 답에 [다시 받기]를 붙일 수 있나(LEADER-641) — 대화 하나를 열 때만 센다(목록에는 없음)
         # waiting: 답하는 중에 보낸 대기 메시지와 [지금 보내기]가 되나(LEADER-656)
         # edit: 내 말에 [✎ 수정]을 띄우나(LEADER-1228) — 답 만드는 중이어도 true(앱이 흐리게)
-        return {"session": {**e.summary(s), "regen": e.can_regenerate(sid), "edit": e.can_edit(sid)},
+        # rp_branch: 롤플레이 내 말에 [⑂ 여기서 갈라 내기]를 띄우나(DV-14883) — [✎ 수정]이 되는 롤플레이 세션
+        # (요약의 branch는 git 브랜치 이름이라 다른 이름)
+        edit = e.can_edit(sid)
+        return {"session": {**e.summary(s), "regen": e.can_regenerate(sid), "edit": edit,
+                            "rp_branch": edit and rpsave.is_play(e, sid)},
                 "live": e.live_frame(sid), "asks": e.store.open_asks(sid),
                 "waiting": e.waiting_of(sid)}
 
@@ -502,6 +516,37 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     async def edit(request: Request, sid: int, body: EditIn):
         """내 말 [✎ 수정](LEADER-1228) → {ok, fork}: 그 말부터 뒤 대화를 가리고 고친 말로 새로 잇는다. 답 만드는 중이면 409."""
         return eng(request).edit(sid, body.seq, body.text, body.files, ooc=body.ooc, cid=body.cid)
+
+    # ── 롤플레이 평행세계·디렉터 패널(AR-67 단계 ④, DV-14883 — rpsave.py). 롤플레이 도구를 부르니 루프 밖(def)에서 ──
+    @app.post("/v1/sessions/{sid}/rp/branch")
+    def rp_branch(request: Request, sid: int, body: BranchIn):
+        """내 말 그 seq 직전 턴까지로 새 롤플레이 → {session, turn}. 원본은 그대로. 답 만드는 중이면 409."""
+        return rpsave.branch(eng(request), sid, body.seq)
+
+    @app.get("/v1/sessions/{sid}/rp/saves")
+    def rp_saves(request: Request, sid: int):
+        return rpsave.saves(eng(request), sid)
+
+    @app.post("/v1/sessions/{sid}/rp/saves")
+    def rp_save(request: Request, sid: int):
+        return rpsave.save(eng(request), sid)
+
+    @app.post("/v1/sessions/{sid}/rp/saves/{save_id}/delete")
+    def rp_unsave(request: Request, sid: int, save_id: str, undo: bool = False):
+        return rpsave.unsave(eng(request), sid, save_id, undo)
+
+    @app.post("/v1/sessions/{sid}/rp/saves/{save_id}/load")
+    def rp_load(request: Request, sid: int, save_id: str):
+        """세이브한 장면에서 새 롤플레이 → {session, turn}. 원본은 그대로."""
+        return rpsave.load(eng(request), sid, save_id)
+
+    @app.get("/v1/sessions/{sid}/rp/director")
+    def rp_director(request: Request, sid: int):
+        return rpsave.director(eng(request), sid)
+
+    @app.post("/v1/sessions/{sid}/rp/director")
+    def rp_director_set(request: Request, sid: int, body: DirectorIn):
+        return rpsave.director(eng(request), sid, body.sets)
 
     @app.post("/v1/sessions/{sid}/jobs/{job_id}/stop")
     async def stop_job(request: Request, sid: int, job_id: str):

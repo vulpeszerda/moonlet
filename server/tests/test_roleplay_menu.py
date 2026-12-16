@@ -167,8 +167,8 @@ def test_roleplay_session_drops_dev_slots(env):
     assert [t["type"] for t in v["composer"]["tools"]] == ["ooc", "model"]  # 브랜치 칩 없음 · OOC 칩이 맨 앞(UX-371)
     assert v["composer"]["plus"] == [] and v["composer"]["bang"] is False
     assert v["band"] is None and v["chips"] == []
-    # [⋮]: 제목 바꾸기 · 대화 링크 복사(그리핀과 같은 줄 — LEADER-1230, DV-5907) · 보관하기
-    assert [m["title"] for m in v["menu"]] == ["제목 바꾸기", "대화 링크 복사", "보관하기"]
+    # [⋮]: 제목 바꾸기 · 대화 링크 복사(그리핀과 같은 줄 — LEADER-1230, DV-5907) · 디렉터 · 세이브·불러오기(DV-14883) · 보관하기
+    assert [m["title"] for m in v["menu"]] == ["제목 바꾸기", "대화 링크 복사", "디렉터", "세이브·불러오기", "보관하기"]
     assert v["menu"][1]["do"] == {"copy": "moonlet://griffin/338", "message": "대화 링크를 복사했어요"}
     c = cc_view.slots(_rp(1, "x"))
     assert {"input.model", "input.stop", "input.queues", "session.regen", "session.menu", "session.link", "input.attach"} <= c

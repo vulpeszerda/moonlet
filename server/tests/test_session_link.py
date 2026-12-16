@@ -33,10 +33,14 @@ def test_tf_module_and_roleplay_menu_has_link_between_rename_and_archive():
     tf = {**CLAUDE, "scope": "tf_module", "target": "moonlet:/:/DV"}
     rp = {**CLAUDE, "menu": "roleplay"}
     for s in (tf, rp):
-        assert cc_view.menu_items(s) == [cc_view.menu_items(s)[0], LINK, cc_view.menu_items(s)[2]]
-        assert [i["title"] for i in cc_view.menu_items(s)] == ["제목 바꾸기", "대화 링크 복사", "보관하기"]
+        items = cc_view.menu_items(s)
+        assert items[:2] == [items[0], LINK] and items[-1]["icon"] == "archive"
         # 목록 줄 [⋮]도(list_menu가 menu_items를 쓴다)
         assert LINK in cc_view.list_menu(s)
+        assert [i["title"] for i in cc_view.list_menu(s)] == ["제목 바꾸기", "대화 링크 복사", "보관하기"]
+    assert [i["title"] for i in cc_view.menu_items(tf)] == ["제목 바꾸기", "대화 링크 복사", "보관하기"]
+    # 롤플레이 대화 안 [⋮]는 그 사이에 디렉터·세이브(DV-14883) — 목록 줄에는 없다
+    assert [i["title"] for i in cc_view.menu_items(rp)] == ["제목 바꾸기", "대화 링크 복사", "디렉터", "세이브·불러오기", "보관하기"]
 
 
 def test_nova_menu_every_pack_ends_with_link_only_when_session_exists():

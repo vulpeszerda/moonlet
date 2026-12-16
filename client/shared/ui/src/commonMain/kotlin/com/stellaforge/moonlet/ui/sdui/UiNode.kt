@@ -574,6 +574,8 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
     }
     val label = node.str("label")
     val isSwitch = node.type == "switch"
+    // enabled=false(DV-14883 디렉터 "모르는 것" — 기억이 꺼지면 흐리게): 흐린 모양으로 그리고 누르지 않는다. 체크는 지금처럼 늘 켠 상태로
+    val enabled = !isSwitch || node.bool("enabled") != false
     // 둥근 큰 체크(렌더러 3): 28dp 동그라미, 누르는 영역 48dp. 할 일 행의 앞자리에 쓴다.
     if (!isSwitch && node.str("shape") == "circle") {
         Row(modifier.common(node, scope), verticalAlignment = Alignment.CenterVertically) {
@@ -583,19 +585,19 @@ private fun UiToggle(node: JsonObject, scope: RenderScope, modifier: Modifier) {
         return
     }
     if (label == null) {
-        if (isSwitch) MoonletSwitch(checked, onChange, modifier.common(node, scope))
+        if (isSwitch) MoonletSwitch(checked, onChange, modifier.common(node, scope), enabled = enabled)
         else Checkbox(checked, onChange, modifier.common(node, scope))
         return
     }
     Row(
         // common()과 같은 순서 — 크기 → 모양(radius면 clip)·배경 → 클릭 → 안쪽 여백. 리플이 모서리를 따른다(#813)
-        modifier.common(node, scope, fillWidthByDefault = isSwitch, includePadding = false).clickable { onChange(!checked) }
+        modifier.common(node, scope, fillWidthByDefault = isSwitch, includePadding = false).clickable(enabled = enabled) { onChange(!checked) }
             .then(node.paddingValues()?.let { Modifier.padding(it) } ?: Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isSwitch) {
             Text(label.keepWords(), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            MoonletSwitch(checked, onChange)
+            MoonletSwitch(checked, onChange, enabled = enabled)
         } else {
             Checkbox(checked, onChange)
             Text(label.keepWords(), style = MaterialTheme.typography.bodyLarge)
@@ -631,6 +633,7 @@ private fun UiChips(node: JsonObject, scope: RenderScope, modifier: Modifier) {
                 scope.onCommands(latestWins(node.commands("action")))
             },
             modifier = modifier.common(node, scope),
+            enabled = node.bool("enabled") != false, // 기대는 칸이 꺼지면 흐리게(DV-14883 적극성 ← 자율)
         )
         return
     }

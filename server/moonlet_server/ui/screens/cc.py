@@ -405,10 +405,15 @@ def session_menu_items(s: dict, sid_arg: bool = False) -> list[dict]:
     sid_arg: 목록 화면에서 부르면 액션 인자로 세션을 넘긴다."""
     closed = s["status"] == "closed"
     sid = {"s": s["id"]} if sid_arg else {}
+    from ... import cc_view  # 늦은 가져오기 — cc_view가 이 파일을 가져온다
+    # 롤플레이 대화 [⋮]의 디렉터·세이브 줄(DV-14883) — 대화 안에서만(목록 줄 [⋮]인 sid_arg면 없음)
+    rp = [] if sid_arg else [icon_item(m["title"], m["icon"], supporting=m["note"], action=navigate(m["do"]["route"], **m["do"]["params"]))
+                             for m in cc_view.rp_menu_rows(s)]
     return [x for x in (
         icon_item("제목 바꾸기", "edit", supporting="목록에 보이는 이름을 고쳐요", action=navigate("admin.cc/rename", s=s["id"])),
         # 롤플레이 세션에도 링크 줄을 둔다(집주인 지시 LEADER-1230, UX 명세 DV-5907)
         icon_item(app_links.COPY_TITLE, "link", supporting=app_links.COPY_NOTE, action=copy_link(s["id"])),
+        *rp,
         icon_item("다시 시작", "unarchive", supporting="보관함에서 꺼내 이 대화를 이어 가요", action=call("reopen", **sid)) if closed else
         icon_item("보관하기", "archive", supporting="턴을 멈추고 보관함으로 옮겨요. 대화는 남아요",
                   action=archive_command(s, from_list=sid_arg)),

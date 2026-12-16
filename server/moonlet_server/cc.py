@@ -242,6 +242,31 @@ class EngineClient:
         body = {"seq": seq, "text": text, "files": files or [], "ooc": ooc, **({"cid": cid} if cid else {})}
         return self._req("POST", f"/v1/sessions/{sid}/edit", body)
 
+    # ── 롤플레이 평행세계·디렉터 패널(AR-67 단계 ④, DV-14883) ──
+    def rp_branch(self, sid: int, seq: int) -> dict:
+        """내 말풍선 [⑂ 여기서 갈라 내기] → {session, turn}(새 롤플레이)"""
+        return self._req("POST", f"/v1/sessions/{sid}/rp/branch", {"seq": seq})
+
+    def rp_saves(self, sid: int) -> dict:
+        """세이브 목록 → {saves: [{id, turn, head, at}], turn, busy, title}"""
+        return self._req("GET", f"/v1/sessions/{sid}/rp/saves")
+
+    def rp_save(self, sid: int) -> dict:
+        return self._req("POST", f"/v1/sessions/{sid}/rp/saves")
+
+    def rp_unsave(self, sid: int, save_id: str, undo: bool = False) -> dict:
+        return self._req("POST", f"/v1/sessions/{sid}/rp/saves/{save_id}/delete", params={"undo": "true"} if undo else None)
+
+    def rp_load(self, sid: int, save_id: str) -> dict:
+        """[불러오기] → {session, turn}(새 롤플레이)"""
+        return self._req("POST", f"/v1/sessions/{sid}/rp/saves/{save_id}/load")
+
+    def rp_director(self, sid: int, sets: dict[str, str] | None = None) -> dict:
+        """`## 디렉터` 칸 → {director: {이름: 값}, play, title}. sets가 있으면 그 칸만 바꾼 뒤."""
+        if sets:
+            return self._req("POST", f"/v1/sessions/{sid}/rp/director", {"sets": sets})
+        return self._req("GET", f"/v1/sessions/{sid}/rp/director")
+
     def stop_job(self, sid: int, job_id: str) -> dict:
         """답 뒤 남은 백그라운드 작업 하나만 멈춘다(AR-35). 엔진은 기다리지 않고 돌려준다 → {ok, label}"""
         return self._req("POST", f"/v1/sessions/{sid}/jobs/{quote(job_id, safe='')}/stop")

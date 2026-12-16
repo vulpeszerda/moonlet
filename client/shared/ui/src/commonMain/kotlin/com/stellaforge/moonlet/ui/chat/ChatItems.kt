@@ -356,7 +356,16 @@ internal fun ChatRow(item: ChatItem, session: ChatSession, open: OpenLink, copy:
             }
             if (session.picked == item.key) DisableSelection {
                 Spacer(Modifier.height(Space.XS))
-                EditButton(enabled = !session.editBlocked) { session.startEdit(item) }
+                // 롤플레이는 [✎ 수정] 왼쪽에 [⑂ 여기서 갈라 내기](AR-67 단계 ④, UX 명세 DV-14883 4절) — 같은 꼴, 한 줄
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
+                    if (session.view?.branch == true) BranchButton(enabled = !session.editBlocked) { session.branch(item) }
+                    EditButton(enabled = !session.editBlocked) { session.startEdit(item) }
+                }
+            }
+            if (session.branching == item.key) DisableSelection {
+                Spacer(Modifier.height(Space.XS))
+                Text("갈라 내는 중…", style = type.labelMedium, color = c.textMuted,
+                    modifier = Modifier.padding(vertical = Space.SM).testTag("branching"))
             }
             zoomed?.let { f -> ImageViewer(resolveUrl(base, f.url!!), f.name, onOriginal = { open(f.url!!) }, onDismiss = { zoomed = null }) }
         }
@@ -419,6 +428,22 @@ internal fun EditButton(enabled: Boolean, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
         Icon(MoonletIcons.Edit, contentDescription = null, tint = tint, modifier = Modifier.size(IconSize.M))
         Text("수정", style = MaterialTheme.typography.labelMedium, color = tint)
+    }
+}
+
+/**
+ * 롤플레이 내 말풍선 아래 [⑂ 여기서 갈라 내기](AR-67 단계 ④, UX 명세 DV-14883 4절): [EditButton]과 똑같은 꼴 —
+ * 갈래 아이콘 `IconSize.M` + "여기서 갈라 내기"(`labelMedium`, `textMuted`), 누르는 칸 높이 40dp, 바탕색 없음. 답을 만드는 중이면 흐리게.
+ */
+@Composable
+internal fun BranchButton(enabled: Boolean, onClick: () -> Unit) {
+    val c = MoonletTheme.colors
+    val tint = if (enabled) c.textMuted else c.textFaint
+    Row(Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(Radius.SM)).clickable(enabled = enabled, onClick = onClick)
+        .padding(horizontal = Space.XS).testTag("branch-message"),
+        horizontalArrangement = Arrangement.spacedBy(Space.XS), verticalAlignment = Alignment.CenterVertically) {
+        Icon(MoonletIcons.CallSplit, contentDescription = null, tint = tint, modifier = Modifier.size(IconSize.M))
+        Text("여기서 갈라 내기", style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1, softWrap = false)
     }
 }
 

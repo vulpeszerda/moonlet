@@ -504,6 +504,9 @@ class FakeEngine:
         self.schedules_ = None if schedules is None else list(schedules)
         self.waiting: dict[int, dict] = {}
         self.commands: dict[str, int] = {}
+        self.rp_saved: list[dict] = []  # 롤플레이 세이브(DV-14883)
+        self.rp_dir = {"기억": True, "마음": True, "반복 감시": True, "정리 주기": 1, "자율": True, "적극성": 3, "모르는 것": True,
+                       "시간": True, "검수": True, "연출": True, "사건": "드물게", "묘사": "보통"}
 
     def _go(self, name, *args):
         self.calls.append((name, *args))
@@ -620,7 +623,9 @@ class FakeEngine:
         regen = s["status"] == "idle" and s.get("backend") != "bash"
         # edit: 내 말 [✎ 수정](LEADER-1228) — 그리핀·bash 아님·열린 세션(답 만드는 중이어도 true, 앱이 흐리게)
         edit = s["status"] != "closed" and s.get("backend") != "bash" and (s.get("scope") or "griffin") == "griffin"
-        return {"session": {**s, "regen": regen, "edit": edit}, "live": live, "asks": ASKS.get(sid, []),
+        # rp_branch: 롤플레이 내 말 [⑂ 여기서 갈라 내기](DV-14883) — [✎ 수정]이 되는 롤플레이 세션(branch는 git 브랜치 이름)
+        rp_branch = edit and s.get("menu") == "roleplay"
+        return {"session": {**s, "regen": regen, "edit": edit, "rp_branch": rp_branch}, "live": live, "asks": ASKS.get(sid, []),
                 "waiting": self.waiting.get(sid)}  # 답하는 중에 보낸 대기 말풍선(LEADER-656)
 
     def send_now(self, sid):
@@ -717,6 +722,48 @@ class FakeEngine:
     def edit(self, sid, seq, text, files=None, ooc="", cid=""):
         self._go("edit", sid, seq, text, list(files or []), ooc, cid)
         return {"ok": True, "fork": True}
+
+    # 롤플레이 평행세계·디렉터 패널(DV-14883) — 엔진 rpsave.py와 같은 꼴. 세이브·디렉터 값은 이 가짜가 들고 있다
+    def _rp_new(self, nid, turn):
+        """갈라 낸 새 롤플레이 줄 — 열 수 있게 이 가짜의 세션에도 넣는다(에뮬레이터 찍기가 그 대화로 간다)."""
+        row = {**RP_PLAY, "id": nid, "title": f"{RP_PLAY['title']} · 턴 {turn}에서"}
+        self.scoped_ = [*(s for s in self.scoped_ if s["id"] != nid), row]
+        return {"session": row, "turn": turn}
+
+    def rp_branch(self, sid, seq):
+        self._go("rp_branch", sid, seq)
+        return self._rp_new(360, 1)
+
+    def rp_saves(self, sid):
+        self._go("rp_saves", sid)
+        if sid == 352:  # 스냅샷 장면 "세이브 한 줄"(rp-saves)
+            return {"saves": [{"id": "s1797300000000", "turn": 12, "head": "편의점 유리문 너머로 첫눈…", "at": 1797300000}],
+                    "turn": 18, "busy": False, "title": "새벽 세 시의 편의점"}
+        return {"saves": [s for s in self.rp_saved if not s.get("deleted")], "turn": 3, "busy": sid == 351, "title": "비 오는 포장마차"}
+
+    def rp_save(self, sid):
+        self._go("rp_save", sid)
+        s = {"id": f"s17970000{len(self.rp_saved):05d}", "turn": 3, "head": "…서연이? 너 맞지?", "at": 1797408000 + len(self.rp_saved)}
+        self.rp_saved.insert(0, s)
+        return {"save": s}
+
+    def rp_unsave(self, sid, save_id, undo=False):
+        self._go("rp_unsave", sid, save_id, undo)
+        s = next(s for s in self.rp_saved if s["id"] == save_id)
+        s["deleted"] = not undo
+        return {"save": s}
+
+    def rp_load(self, sid, save_id):
+        self._go("rp_load", sid, save_id)
+        return self._rp_new(361, 3)
+
+    def rp_director(self, sid, sets=None):
+        self._go("rp_director", sid, *([sets] if sets else []))
+        for k, v in (sets or {}).items():
+            if k == "적극성" and v not in "12345":
+                raise EngineError("rp_failed", "적극성은 1~5", 409)
+            self.rp_dir[k] = int(v) if k in ("적극성", "정리 주기") else v if k in ("사건", "묘사") else v == "켬"
+        return {"director": dict(self.rp_dir), "play": True, "title": "비 오는 포장마차"}
 
     def stop_job(self, sid, job_id):
         self._go("stop_job", sid, job_id)

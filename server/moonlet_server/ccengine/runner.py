@@ -40,7 +40,7 @@ from datetime import datetime
 from pathlib import Path, PurePath
 
 from .. import claude_token
-from . import bang, cron, menus, profile, regen, share_mcp, worker, workspace
+from . import bang, cron, menus, profile, regen, rpsave, share_mcp, worker, workspace
 from . import files as filestore
 from . import screen as screenlink
 from .backends import BACKENDS, Backend
@@ -917,6 +917,7 @@ class Engine:
             raise EngineError("no_edit", "이 메시지는 고칠 수 없어요", 409)
         self.suggestions.pop(sid, None)
         context = b.regen(self, sid, p)  # 새 대화에 붙일 앞 대화 맥락(없으면 "")
+        self._branch_done(sid)
         self.emit(sid, None, "regen", {"after": p["after"], "fork": p["at"], "edit": seq})
         data = {"text": text, "queued": False, **({"cid": cid} if cid else {}), **({"ooc": ooc} if ooc else {})}
         if paths:
@@ -925,6 +926,11 @@ class Engine:
         prompt, sent = self._resend(sid, b, [*p["messages"], data])
         self.enqueue(sid, f"{context}\n\n{prompt}" if context else prompt, sent)
         return {"ok": True, "fork": bool(p["at"])}
+
+    def _branch_done(self, sid: int) -> None:
+        """갈라 낸 롤플레이(DV-14883)에서 첫 턴 전에 [다시 받기]·[✎ 수정]을 했다 — 그 맥락이 옮겨 적은 대화를 이미 담으니 표시를 거둔다."""
+        if self._session(sid)["recover_pending"] == rpsave.BRANCHED:
+            self.store.update_session(sid, recover_pending=0)
 
     def _resend(self, sid: int, b: Backend, messages: list[dict]) -> tuple[str, list[Path]]:
         """대화 줄 `user` data들 → 한 턴으로 다시 보낼 글과 붙일 파일(보내기와 같은 꼴 — OOC 지시 머리 포함)."""
@@ -952,6 +958,7 @@ class Engine:
         b = BACKENDS[self._session(sid)["backend"]]
         p = self._regen_plan(sid)
         context = b.regen(self, sid, p)  # 새 대화에 붙일 앞 대화 맥락(없으면 "")
+        self._branch_done(sid)
         self.emit(sid, None, "regen", {"after": p["after"], "fork": p["at"]})
         prompt, paths = self._resend(sid, b, p["messages"])
         self.enqueue(sid, f"{context}\n\n{prompt}" if context else prompt, paths)
@@ -1051,15 +1058,16 @@ class Engine:
         self._state(sid, "idle")
         return self.summary(self.store.session(sid))
 
-    def _history(self, sid: int, before: int | None = None, who: str = "Claude") -> str:
+    def _history(self, sid: int, before: int | None = None, who: str = "Claude", note: str = "") -> str:
         """마지막으로 다시 연 자리 앞의 지난 대화(집주인·Claude 글) — 새 대화에 맥락으로 붙인다.
-        before: [다시 받기](LEADER-642)가 다시 보낼 첫 질문 seq — 그 앞 대화 전부(다시 연 자리와 상관없이), who는 답한 backend 이름."""
+        before: [다시 받기](LEADER-642)가 다시 보낼 첫 질문 seq — 그 앞 대화 전부(다시 연 자리와 상관없이), who는 답한 backend 이름.
+        note: 맥락 머리 글(없으면 다시 엶·다시 받기 글) — 갈라 낸 롤플레이(DV-14883)가 제 글을 준다."""
         evs = regen.shown(self.store.session_events(sid, None, 400))  # [다시 받기]로 바뀐 옛 답은 빼고
         if before is None:
             cut = max((i for i, e in enumerate(evs) if e["kind"] == "notice" and e["data"].get("reopened")), default=len(evs))
-            evs, note = evs[:cut], HISTORY_NOTE
+            evs, note = evs[:cut], note or HISTORY_NOTE
         else:
-            evs, note = [e for e in evs if e["seq"] < before], REGEN_NOTE.format(who=who)
+            evs, note = [e for e in evs if e["seq"] < before], note or REGEN_NOTE.format(who=who)
         lines = [f"[{'집주인' if e['kind'] == 'user' else who}] {agent_refs(sid, e['data']['text'].strip())}"
                  for e in evs if e["kind"] in ("user", "text") and (e["data"].get("text") or "").strip()]
         body = "\n\n".join(lines)[-HISTORY_MAX:]
@@ -1272,6 +1280,9 @@ class Engine:
         if recover == REOPENED:
             repo = self.store.repo(s["repo_id"]) or {}
             prompt = f"{REOPEN_NOTE.format(cwd=s['worktree_path'] or repo.get('path', ''))}\n\n{prompt}"
+        elif recover == rpsave.BRANCHED:  # 갈라 낸 롤플레이 첫 턴(DV-14883): 옮겨 적은 대화를 맥락으로 — [다시 받기]와 같은 꼴
+            if context := rpsave.branch_context(self, sid):
+                prompt = f"{context}\n\n{prompt}"
         elif recover:
             prompt = f"{RECOVER_NOTE}\n\n{prompt}"
         if notes := self.bg_notes.pop(sid, None):
@@ -1281,7 +1292,7 @@ class Engine:
         self.suggestions.pop(sid, None)  # 새 턴 — 앞 턴 추천은 지운다(이 턴 뒤 추천이 다시 채운다)
         self._state(sid, "running", turn.id)
         resume = bool(s["started"])
-        may_retry = bool(recover)
+        may_retry = bool(recover) and recover != rpsave.BRANCHED  # 갈라 낸 롤플레이는 붙을 앞 대화가 없다(새 대화로 시작)
         turn.fork = self.forks.pop(sid, None)
         try:
             while True:
