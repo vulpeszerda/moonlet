@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -54,8 +55,10 @@ elif args[:2] == ["auth", "login"]:
         sys.exit(1)
 elif args == ["setup-token"]:
     assert sys.stdin.isatty()
+    # 2.1.331의 setup-token은 글자 사이 띄어쓰기를 커서 이동(ESC[1C)으로 그린다 — 정리하면 "Pastecodehere…"(#1097)
     sys.stdout.write("Opening browser to sign in…\r\nIf the browser didn't open, visit:\r\n"
-                     f"\x1b]8;;{NEW}\x07{NEW}\x1b]8;;\x07\r\nPaste code here if prompted > ")
+                     f"\x1b]8;;{NEW}\x07{NEW}\x1b]8;;\x07\r\n"
+                     "Paste\x1b[1Ccode\x1b[1Chere\x1b[1Cif\x1b[1Cprompted\r\n\x1b[2C> ")
     sys.stdout.flush()
     code = sys.stdin.readline().strip()
     if code == "GOOD":
@@ -176,7 +179,10 @@ def test_setup_token_flow_writes_0600_file_and_never_shows_token(client, caplog)
     token_file = Path(os.environ["MOONLET_CLAUDE_TOKEN_FILE"])
     assert not token_file.exists()
     with caplog.at_level(logging.DEBUG):
+        started = time.monotonic()
         r = _usage_action(client, owner, "token_start")
+        # 프롬프트를 바로 알아봐야 한다 — 30초 대기로 끝나면 Android(읽기 한도 10초)가 먼저 끊는다(#1097)
+        assert time.monotonic() - started < 8
         assert r.json()["effects"] == [{"type": "open_url", "url": NEW_URL}, {"type": "reload"}]
         manager = client.app.state.claude_login
         assert manager.pending_of(claude_login.SETUP_TOKEN).url == NEW_URL
@@ -262,6 +268,13 @@ def test_auth_url_prefers_manual_code_url():
     both = f"https://claude.ai/oauth/authorize?client_id=x&redirect_uri=http://localhost:5555\n{OLD_URL}"
     assert _auth_url(both) == OLD_URL
     assert _auth_url("https://claude.ai/login?next=x") is None
+
+
+def test_code_prompt_ignores_spacing():
+    # 옛 CLI(띄어쓰기 있음)와 2.1.331 setup-token(커서 이동을 지워 붙은 글) 둘 다 프롬프트로 본다(#1097)
+    assert claude_login._code_prompt("Paste code here if prompted > ")
+    assert claude_login._code_prompt("Pastecodehereifprompted\n╭──")
+    assert not claude_login._code_prompt("Opening browser to sign in…\nhttps://claude.ai/oauth/authorize?x")
 
 
 def test_missing_url_is_logged_with_cli_version(client, monkeypatch, caplog):
