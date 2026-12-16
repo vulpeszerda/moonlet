@@ -175,7 +175,9 @@ internal fun Loading(name: String, wait: Float?, error: String?, onRetry: () -> 
     // 데스크톱: 만화 Dialog가 Esc로 닫히지 않게 해 두었으니(뷰어가 단계로 받는다) 불러오는 동안은 여기서 Esc = 닫기
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val desktop = LocalDesktopViewer.current != null
-    if (desktop) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    // 창이 포커스를 얻을 때도 다시(issue #1106 — 앱을 새로 켜며 책을 열면 창보다 먼저 떠 첫 요청을 놓친다)
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    if (desktop) LaunchedEffect(windowFocused) { runCatching { focus.requestFocus() } }
     val esc = if (!desktop) Modifier else Modifier.focusRequester(focus).focusable().onKeyEvent { e ->
         (e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) onClose() }
     }

@@ -23,6 +23,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed as pointerCtrl
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
@@ -224,9 +225,11 @@ internal fun ComicReader(
 
     val focus = remember { FocusRequester() }
     var refocus by remember { mutableStateOf(0) }
-    // 메뉴·팝오버가 닫히면 뷰어에 키 포커스를 돌린다
+    // 메뉴·팝오버가 닫히면 뷰어에 키 포커스를 돌린다.
+    // 창이 포커스를 얻을 때도 다시 — 앱을 새로 켜며 책을 열면 창보다 뷰어가 먼저 떠 첫 요청을 놓친다(issue #1106)
     val menuOpen = ui.anyMenu
-    if (desktop != null) LaunchedEffect(menuOpen, refocus) {
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    if (desktop != null) LaunchedEffect(menuOpen, refocus, windowFocused) {
         if (menuOpen) return@LaunchedEffect
         runCatching { focus.requestFocus() }
         // 메뉴 popup은 닫히는 애니메이션 동안 포커스를 쥐고 있다 — 사라진 뒤 한 번 더(안 하면 Esc·키가 뷰어로 안 온다)

@@ -251,6 +251,40 @@ class ComicDesktopTest {
         }
     }
 
+    /**
+     * issue #1106: Windows에서 앱을 새로 켜며 zip을 열면 뷰어가 창보다 먼저 떠 키 포커스 요청을 놓쳤다 —
+     * 창이 포커스를 얻는 순간(isWindowFocused false → true) 뷰어가 키 포커스를 다시 잡아 F11·Space가 바로 듣는다.
+     */
+    @Test
+    fun keysWorkWhenWindowFocusArrivesAfterViewer() {
+        val desktop = DesktopViewer()
+        val window = FakeWindowInfo(focused = false)
+        var focusManager: androidx.compose.ui.focus.FocusManager? = null
+        val scene = scene(1600, 881) {
+            focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+            CompositionLocalProvider(LocalDesktopViewer provides desktop, androidx.compose.ui.platform.LocalWindowInfo provides window) {
+                ComicReader("원피스 01권.cbz", pages, rec, prefs(), null, {}, {}, {}, {}, cache = remember { cache() })
+            }
+        }
+        try {
+            settle(scene)
+            // 창에 포커스가 오기 전이라 뷰어의 요청이 사라진 상태(Windows 새로 켜기)
+            focusManager!!.clearFocus(force = true); frames(scene)
+            key(scene, Key.F11); frames(scene)
+            assertFalse(desktop.fullscreen, "전제: 포커스를 놓치면 키가 안 듣는다")
+            // 창이 포커스를 얻으면 뷰어가 다시 잡는다
+            window.isWindowFocused = true; settle(scene)
+            key(scene, Key.F11); frames(scene)
+            assertTrue(desktop.fullscreen, "창 포커스를 얻은 뒤 F11 첫 번에 전체화면")
+        } finally {
+            scene.close()
+        }
+    }
+
+    private class FakeWindowInfo(focused: Boolean) : androidx.compose.ui.platform.WindowInfo {
+        override var isWindowFocused by mutableStateOf(focused)
+    }
+
     /** DV-12256: OS 버튼(맥 초록 버튼·Ctrl+Cmd+F)으로 창 전체화면을 켜고 끄면 뷰어도 따라, Esc·F11이 첫 번에 듣는다. */
     @Test
     fun osFullscreenButtonSyncsViewer() {
