@@ -167,7 +167,7 @@ class ClaudeLoginManager:
             now = time.time()
             pending = PendingLogin("", now, now + self.ttl_seconds, process, master, slave, bytearray(), kind)
             self._pending = pending
-            text = await self._read_until(pending, lambda t: _auth_url(t) and "Paste code" in t, timeout=30)
+            text = await self._read_until(pending, lambda t: _auth_url(t) and _code_prompt(t), timeout=30)
             url = _auth_url(text)
             if url is None:
                 self._discard()
@@ -313,6 +313,12 @@ def _clean(raw: bytes | bytearray) -> str:
 def _auth_url(text: str) -> str | None:
     match = _AUTH_URL_MANUAL.search(text) or _AUTH_URL.search(text)
     return match.group(0) if match else None
+
+
+def _code_prompt(text: str) -> bool:
+    """CLI가 코드 입력 프롬프트("Paste code here if prompted")를 그렸나.
+    2.1.331의 setup-token은 글자 사이 띄어쓰기를 커서 이동으로 그려 정리하면 `Pastecodehere…`가 되므로 공백을 지우고 본다(#1097)."""
+    return "pastecode" in re.sub(r"\s+", "", text).lower()
 
 
 def _redact(text: str) -> str:
