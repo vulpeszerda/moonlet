@@ -71,6 +71,20 @@ private fun ChatLocal.spot(): ScrollSpot? = anchor?.let { ScrollSpot(it, offset,
 /** 입력창에 쓰던 것(글·지시·지시 칸 열림·첨부) — [✎ 수정] 동안 따로 둔다. */
 internal data class Draft(val text: TextFieldValue, val ooc: TextFieldValue, val oocOpen: Boolean, val files: List<ComposerFile>)
 
+/**
+ * 갈라 낸 롤플레이(AR-67 단계 ④, DV-14883)의 입력창에 처음 채울 말 — 새 대화 화면이 처음 만들어질 때 한 번 꺼낸다.
+ * 기기에 두지 않는다(메모리만): 한 번 채운 뒤에는 입력창 글이 지금처럼 [ChatLocal.draft]로 남는다.
+ */
+internal object ChatPrefill {
+    private val pending = mutableMapOf<Int, Pair<String, String>>()
+
+    fun put(sid: Int, text: String, ooc: String) {
+        pending[sid] = text to ooc
+    }
+
+    fun take(sid: Int): Pair<String, String>? = pending.remove(sid)
+}
+
 /** 고치는 내 말(LEADER-1228): 서버 이벤트 번호 [seq] · 대화 줄 [key](테두리·흐림 기준) · 수정 전에 쓰던 것 [saved]. */
 internal data class EditTarget(val seq: Int, val key: String, val saved: Draft)
 
@@ -348,6 +362,15 @@ internal class ChatSession(
 
     /** 지시 칸이 열려 있나(OOC 칩을 켰거나 지시 글이 남아 있음). 보내면 닫는다. */
     var oocOpen by mutableStateOf(false)
+
+    init {
+        // 갈라 낸 롤플레이(DV-14883): 갈라 낸 그 말을 입력창에 채워 둔다(보내지 않음 — [✎ 수정]과 같은 꼴, 대사·지시 칸)
+        ChatPrefill.take(sid)?.let { (body, note) ->
+            text = TextFieldValue(body, TextRange(body.length))
+            ooc = TextFieldValue(note, TextRange(note.length))
+            oocOpen = note.isNotEmpty()
+        }
+    }
 
     /** 누른 동작의 이름+인자 → 응답을 기다리는 중. 그동안 같은 버튼을 또 누르면 무시한다(DV-151과 같은 이유). */
     val busy = mutableStateMapOf<String, Boolean>()
@@ -761,6 +784,42 @@ internal class ChatSession(
         attachments.restore(item.files.mapNotNull { f -> f.id?.let { ComposerFile("sent:$it", f.name, f.mime(), fileId = it) } })
         editing = EditTarget(seq, item.key, saved)
         focusAsks++
+    }
+
+    /** [⑂ 여기서 갈라 내기]로 새 롤플레이를 만드는 중인 내 말 key — 그 말풍선 아래 "갈라 내는 중…", 그동안 다시 누르지 않는다. */
+    var branching by mutableStateOf<String?>(null)
+        private set
+
+    /**
+     * 롤플레이 내 말풍선 [⑂ 여기서 갈라 내기](AR-67 단계 ④, UX 명세 DV-14883 4절): 확인 창 없이 서버가 그 말 직전 턴까지를 가진
+     * 새 롤플레이를 만들고(원본은 그대로) → 그 대화를 열고 → 입력창에 그 말(대사·OOC 지시)을 채워 둔다(보내지 않음, [✎ 수정]과 같은 꼴).
+     * 답을 만드는 중이면 [✎ 수정]처럼 막는다(서버도 거절). 실패하면 이유를 알림으로.
+     */
+    fun branch(item: ChatItem) {
+        val seq = item.key.removePrefix("ev:").toIntOrNull() ?: return
+        if (editBlocked || branching != null) return
+        picked = null
+        branching = item.key
+        work.launch {
+            try {
+                val r = repo.op(sid, "branch", JsonObject(mapOf("seq" to JsonPrimitive(seq))))
+                val open = r.open
+                val nid = open?.params?.get("s")?.toIntOrNull()
+                if (open?.route == null || nid == null) {
+                    _events.send(ChatSessionEvent.Toast("갈라 낸 롤플레이를 열지 못했어요"))
+                    return@launch
+                }
+                ChatPrefill.put(nid, item.src ?: item.text.orEmpty(), item.ooc.orEmpty())
+                _events.send(ChatSessionEvent.Open(open.route!!, open.params))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                onError(e)
+                _events.send(ChatSessionEvent.Toast(e.message))
+            } finally {
+                branching = null
+            }
+        }
     }
 
     /** 수정 그만두기(띠의 ✕, 데스크톱 Esc). 대화는 그대로, 입력창은 쓰던 글로. */

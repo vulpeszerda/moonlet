@@ -45,6 +45,7 @@ def test_every_registered_screen_uses_only_known_types(client):
     )
     params = {"checklist/item": {"id": item_id}, "admin.cc/session": {"s": "1"}, "admin.cc/options": {"s": "1"},
               "admin.cc/menu": {"s": "1"}, "admin.cc/close": {"s": "1"}, "admin.cc/rename": {"s": "1"}, "admin.cc/session/tickets": {"s": "1"},
+              "admin.cc/rp/director": {"s": "350"}, "admin.cc/rp/saves": {"s": "350"},
               "admin.cc/schedule": {"id": "1"}, "home/releases/version": {"platform": "android", "version": "0.1.6"},  # 옛 기록
               "calc/form": {"slug": "acquisition"}, "calc/result": {"slug": "acquisition"}}
     for route in SCREENS:

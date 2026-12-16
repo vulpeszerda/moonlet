@@ -364,7 +364,8 @@ internal fun openMenuEvent(command: JsonObject): UiEvent.OpenMenu? {
     return UiEvent.OpenMenu(key, command.str("route"), params)
 }
 
-internal class PendingConfirm(val message: String, val commands: List<JsonObject>, val origin: UiEntry? = null)
+/** [label]: 확인 버튼 글(call의 confirm_label, 없으면 "확인" — DV-14883 "턴 N에서 새 롤플레이를 열까요?" [열기]). */
+internal class PendingConfirm(val message: String, val commands: List<JsonObject>, val origin: UiEntry? = null, val label: String? = null)
 
 /**
  * 메뉴 키 → 그 메뉴의 화면 스택. 화면 틀이 탭을 누른 순간 그 메뉴를 첫 화면으로 되돌리는 데 쓴다(LEADER-575).
@@ -701,7 +702,8 @@ internal class ServerScreenViewModel(
                     val message = command.str("confirm")
                     if (message != null) {
                         // 확인을 받은 뒤 이 명령(확인 없이)부터 나머지를 이어서 실행한다.
-                        confirm = PendingConfirm(message, listOf(JsonObject(command - "confirm")) + commands.drop(index + 1), at)
+                        confirm = PendingConfirm(message, listOf(JsonObject(command - "confirm")) + commands.drop(index + 1), at,
+                            label = command.str("confirm_label"))
                         return
                     }
                     if (!call(command, quiet, at)) return
@@ -1182,7 +1184,7 @@ internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) ->
         AlertDialog(
             onDismissRequest = { vm.answerConfirm(false) },
             text = { Text(pending.message) },
-            confirmButton = { TextButton(onClick = { vm.answerConfirm(true) }) { Text("확인") } },
+            confirmButton = { TextButton(onClick = { vm.answerConfirm(true) }) { Text(pending.label ?: "확인") } },
             dismissButton = { TextButton(onClick = { vm.answerConfirm(false) }) { Text("취소") } },
         )
     }

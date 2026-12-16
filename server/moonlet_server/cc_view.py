@@ -20,7 +20,7 @@ from typing import Any
 
 from . import chat_plugins, nova_packs
 from . import tf as tfcore
-from .cc import ROLEPLAY_MENU, EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
+from .cc import ROLEPLAY_MENU, ROLEPLAY_TOPIC, EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
 from .ui import delta as fingerprint
 from .ui import links as app_links
 from .ui.compat import QUEUE_RENDERER
@@ -638,8 +638,23 @@ def plus_items(s: dict) -> list[dict]:
     return [{"icon": "account_tree", "title": "작업 위치", "note": where}]
 
 
-def menu_items(s: dict) -> list[dict]:
-    """[⋮] 세션 메뉴(SDUI session_menu_items와 같은 줄). 링크 줄은 slots의 session.link가 있을 때만."""
+def rp_menu_rows(s: dict) -> list[dict]:
+    """롤플레이 대화 [⋮]의 디렉터·세이브 두 줄(AR-67 단계 ④, UX 명세 DV-14883 1절 — 집주인 결정 UP-429 안 A).
+    롤플레이 세션이고 열려 있을 때만(보관된 것은 다시 시작한 뒤). 목록 줄 [⋮]에는 넣지 않는다 — 대화 안에서만."""
+    if not is_roleplay(s) or s["status"] == "closed":
+        return []
+    return [{"icon": "tune", "title": "디렉터", "note": "묘사·적극성·사건 빈도, 기능 켜고 끄기", "do": go(RP_DIRECTOR, s=s["id"])},
+            {"icon": "history", "title": "세이브·불러오기", "note": "지금 장면을 저장하고, 새 롤플레이로 불러와요",
+             "do": go(RP_SAVES, s=s["id"])}]
+
+
+RP_DIRECTOR = "admin.cc/rp/director"  # SDUI 화면(roleplay.py)
+RP_SAVES = "admin.cc/rp/saves"
+
+
+def menu_items(s: dict, in_chat: bool = True) -> list[dict]:
+    """[⋮] 세션 메뉴(SDUI session_menu_items와 같은 줄). 링크 줄은 slots의 session.link가 있을 때만.
+    in_chat: 대화 안 [⋮]인가(목록 줄 [⋮]이면 False — 롤플레이 디렉터·세이브 줄을 뺀다)."""
     closed = s["status"] == "closed"
     archive = (go("admin.cc/close", s=s["id"], **{"from": "session"}) if s.get("worktree_path") else
                op("archive", "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."))
@@ -647,6 +662,7 @@ def menu_items(s: dict) -> list[dict]:
     return [x for x in (
         {"icon": "edit", "title": "제목 바꾸기", "note": "목록에 보이는 이름을 고쳐요", "do": go("admin.cc/rename", s=s["id"])},
         link,
+        *(rp_menu_rows(s) if in_chat else []),
         {"icon": "unarchive", "title": "다시 시작", "note": "보관함에서 꺼내 이 대화를 이어 가요", "do": op("reopen")} if closed else
         {"icon": "archive", "title": "보관하기", "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", "do": archive},
     ) if x]
@@ -717,6 +733,8 @@ def view(ctx: UiContext, sid: int, pages: int = 1, since: int | None = None, hav
         # 내 말풍선을 누르면 [✎ 수정](LEADER-1228·UX-374) — 그리핀 세션(다시 받기 칸이 있는 소속)·되감는 backend·열린 세션.
         # 답 만드는 중이면 앱이 흐리게 그린다(stoppable·live·waiting)
         **({"edit": True} if s.get("edit") and "session.regen" in c and not closed and not offline else {}),
+        # 그 왼쪽 [⑂ 여기서 갈라 내기](AR-67 단계 ④, UX 명세 DV-14883 4절) — 롤플레이 세션만(엔진이 branch를 싣는다). 옛 앱은 모르는 칸이라 무시
+        **({"branch": True} if s.get("rp_branch") and is_roleplay(s) and "session.regen" in c and not closed and not offline else {}),
         "more": more,
         "pages": pages,
         "seq": seq,
@@ -887,10 +905,11 @@ def list_menu(s: dict) -> list[dict]:
     """목록 줄 [⋮](SDUI session_menu_items(sid_arg=True)와 같은 줄). op는 그 줄 세션의 동작이다.
     보관함의 [다시 시작]은 SDUI 보관함처럼 꺼낸 뒤 그 대화를 연다(from=archive → run_op가 open을 싣는다)."""
     if s["status"] == "closed":
-        return [{**item, "do": op("reopen", **{"from": "archive"})} if item["icon"] == "unarchive" else item for item in menu_items(s)]
+        return [{**item, "do": op("reopen", **{"from": "archive"})} if item["icon"] == "unarchive" else item
+                for item in menu_items(s, in_chat=False)]
     archive = (go("admin.cc/close", s=s["id"], **{"from": "list"}) if s.get("worktree_path") else
                op("archive", "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."))
-    return [item for item in menu_items(s) if item["icon"] != "archive"] + [
+    return [item for item in menu_items(s, in_chat=False) if item["icon"] != "archive"] + [
         {"icon": "archive", "title": "보관하기", "note": "턴을 멈추고 보관함으로 옮겨요. 대화는 남아요", "do": archive}]
 
 
@@ -1780,7 +1799,7 @@ def page_view(ctx: UiContext) -> dict:
 OPS = {"send", "edit", "stop", "send_now", "regen", "stop_job", "answer", "tf_answer", "tf_upload", "tf_summarize", "options", "git", "strict",
        "archive", "reopen", "upload", "tf_delegate"}
 # 대화 화면 액션이 아닌 세션 동작(DV-957) — run_op가 직접 한다
-OWN_OPS = {"rename", "cancel_waiting", "dismiss"}
+OWN_OPS = {"rename", "cancel_waiting", "dismiss", "branch"}
 # 응답에 바뀐 상태(head — 상단 바·지금 턴·질문·입력창)를 싣는 동작(DV-1080). 앱은 먼저 바꾼 화면을 이것으로 맞추고 전체를 다시 받지 않는다
 STATE_OPS = {"stop", "answer", "dismiss", "options", "git", "strict", "stop_job", "send_now", "cancel_waiting"}
 # 그중 입력창 칩(모델·브랜치·strict)을 바꾸는 동작 — 칩도 다시 만든다
@@ -1852,6 +1871,15 @@ def _run_op(ctx: UiContext, name: str) -> dict:
         s = ui._call(ui._engine(ctx).rename, sid, str(ctx.args.get("title") or ""))
         ctx.invalidate(ui.TOPIC, session_topic(sid))
         return {"toast": "제목을 바꿨어요", "session": session_summary(s)}
+    if name == "branch":  # 롤플레이 내 말풍선 [⑂ 여기서 갈라 내기](DV-14883) — 새 롤플레이를 만들고 그 대화로(입력창 채우기는 앱이)
+        ui._owner_only(ctx)
+        try:
+            seq = int(ctx.arg("seq"))
+        except (TypeError, ValueError):
+            raise UiError("잘못된 요청입니다") from None
+        r = ui._call(ui._engine(ctx).rp_branch, ui._sid(ctx), seq)
+        ctx.invalidate(ROLEPLAY_TOPIC, ui.TOPIC)
+        return {"open": go(ROUTE, s=r["session"]["id"]), "session": session_summary(r["session"])}
     if name not in OPS:
         raise UiError("없는 동작입니다")
     ctx.form = _form(name, ctx.args)

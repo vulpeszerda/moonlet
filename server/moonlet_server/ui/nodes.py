@@ -486,9 +486,10 @@ def sheet(title: str, *body: Node | None) -> Command:
     return {"type": "sheet", "title": title, "body": _children(body)}
 
 
-def call(name: str, confirm: str | None = None, **args: Any) -> Command:
-    """서버 액션 호출(POST /api/ui/action). confirm이 있으면 확인 창을 먼저 띄운다."""
-    return _node("call", name=name, args=args, confirm=confirm)
+def call(name: str, confirm: str | None = None, confirm_label: str | None = None, **args: Any) -> Command:
+    """서버 액션 호출(POST /api/ui/action). confirm이 있으면 확인 창을 먼저 띄운다.
+    confirm_label: 확인 창의 확인 버튼 글(없으면 "확인", DV-14883 — 모르는 앱은 "확인")."""
+    return _node("call", name=name, args=args, confirm=confirm, confirm_label=confirm_label if confirm else None)
 
 
 def navigate(route: str, **params: Any) -> Command:

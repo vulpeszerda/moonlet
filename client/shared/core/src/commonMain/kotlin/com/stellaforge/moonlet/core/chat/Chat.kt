@@ -702,6 +702,8 @@ data class ChatView(
     val chips: List<Chip> = emptyList(),
     /** 내 말풍선을 누르면 [✎ 수정](LEADER-1228·UX-374 안 C)이 뜨는 세션(그리핀·되감는 에이전트·열린 세션). 옛 서버는 false. */
     val edit: Boolean = false,
+    /** [✎ 수정] 왼쪽에 [⑂ 여기서 갈라 내기](AR-67 단계 ④, DV-14883)도 뜨는 롤플레이 세션. 옛 서버는 false. */
+    val branch: Boolean = false,
     val more: Boolean = false,
     val pages: Int = 1,
     /** 받은 마지막 이벤트 번호. 다음에 since로 물으면 서버가 바뀐 줄만 준다(DV-782). 옛 서버는 0. */
