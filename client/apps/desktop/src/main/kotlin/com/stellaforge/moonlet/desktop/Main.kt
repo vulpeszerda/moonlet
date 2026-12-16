@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,6 +38,8 @@ import com.stellaforge.moonlet.ui.reader.LocalBook
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import java.io.File
 import javax.swing.JOptionPane
 
@@ -142,6 +145,17 @@ fun main(args: Array<String>) {
                     if (on && windowState.placement != WindowPlacement.Fullscreen) windowState.placement = WindowPlacement.Fullscreen
                     else if (!on && windowState.placement == WindowPlacement.Fullscreen) windowState.placement = before
                 }
+            }
+            // Windows 전체화면: 남는 테두리 틈(약 7픽셀)으로 작업 표시줄이 비치지 않게 그리는 자리를 화면 끝까지(issue #1107)
+            if (isWindows()) DisposableEffect(window) {
+                val l = object : ComponentAdapter() {
+                    fun fit() { if (window.placement == WindowPlacement.Fullscreen) coverScreen(window) }
+                    override fun componentResized(e: ComponentEvent) = fit()
+                    override fun componentMoved(e: ComponentEvent) = fit()
+                    override fun componentShown(e: ComponentEvent) = fit()
+                }
+                window.addComponentListener(l)
+                onDispose { window.removeComponentListener(l) }
             }
             val windowsTitleBar = remember { if (isWindows()) installWindowsTitleBar(window) else null }
             // 메뉴 막대는 OS 제목 표시줄을 못 없앨 때(JetBrains Runtime이 아님)만 둔다. 없앴으면 그 항목은 제목 줄 버튼으로 옮겼다(DV-658).
