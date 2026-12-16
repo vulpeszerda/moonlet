@@ -36,7 +36,9 @@ import com.stellaforge.moonlet.ui.news.DesktopWeb
 import com.stellaforge.moonlet.ui.reader.DesktopViewer
 import com.stellaforge.moonlet.ui.reader.LocalBook
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
@@ -122,8 +124,15 @@ fun main(args: Array<String>) {
         ) {
             // 책을 받으면 켜진 창을 앞으로(최소화면 되돌리고, B4)
             LaunchedEffect(Unit) {
+                // 앱을 새로 켜며 책을 들고 오면 raise가 창이 뜨기 전부터 1이다. 창이 막 뜨는 중에 아래 올리기·포커스 요청을 하면
+                // Windows에서 창은 맨 앞·활성인데 Java가 키 포커스를 놓쳐, 창을 바꿨다 오기 전까지 뷰어 키가 안 먹었다(issue #1106,
+                // 책 없이 켠 뒤 넘기면 먹음 — 집주인 PC 1.0.123에서 비교). 창이 뜨고 OS가 포커스를 넘길 때까지(최대 2초) 기다린 뒤에 본다
+                while (!window.isShowing) delay(50)
+                withTimeoutOrNull(2_000) { while (!window.isFocused) delay(50) }
                 raise.collect { if (it > 0) {
                     windowState.isMinimized = false
+                    // 이미 맨 앞에서 포커스를 가진 창은 더 올리지 않는다(포커스 요청이 키를 받는 자리를 흔들지 않게)
+                    if (window.isFocused) return@collect
                     // Windows는 뒤에 있던 앱의 toFront를 작업 표시줄 깜빡임으로만 바꾸곤 해서, 잠깐 맨 위로 올렸다 내린다
                     window.isAlwaysOnTop = true
                     window.toFront()
