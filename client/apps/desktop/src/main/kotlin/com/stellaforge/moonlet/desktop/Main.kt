@@ -149,7 +149,12 @@ fun main(args: Array<String>) {
             // Windows 전체화면: 남는 테두리 틈(약 7픽셀)으로 작업 표시줄이 비치지 않게 그리는 자리를 화면 끝까지(issue #1107)
             if (isWindows()) DisposableEffect(window) {
                 val l = object : ComponentAdapter() {
-                    fun fit() { if (window.placement == WindowPlacement.Fullscreen) coverScreen(window) }
+                    // 한 번 청한 크기를 OS가 되돌리면 다시 청하지 않는다(크기 바꾸기가 끝없이 되풀이되지 않게). 전체화면을 나오면 잊는다
+                    var asked: java.awt.Rectangle? = null
+                    fun fit() {
+                        if (window.placement != WindowPlacement.Fullscreen) { asked = null; return }
+                        asked = coverScreen(window, asked) ?: asked
+                    }
                     override fun componentResized(e: ComponentEvent) = fit()
                     override fun componentMoved(e: ComponentEvent) = fit()
                     override fun componentShown(e: ComponentEvent) = fit()

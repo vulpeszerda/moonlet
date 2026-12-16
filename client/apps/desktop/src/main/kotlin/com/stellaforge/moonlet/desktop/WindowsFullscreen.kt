@@ -13,14 +13,18 @@ import javax.swing.RootPaneContainer
  * 창은 화면 크기인데 그리는 자리는 그 테두리만큼 안쪽이라, 틈으로 뒤 창·작업 표시줄이 비쳤다.
  * Windows가 최대화한 창을 화면 밖으로 테두리만큼 내미는 것처럼, 창을 그 틈만큼 화면 밖으로 넓힌다.
  * 전체화면에서 나오면 AWT가 전체화면 전 창 위치·크기로 되돌린다.
+ *
+ * 창 크기를 바꿔 청했으면 그 값을 돌려준다. 이미 덮었거나, 앞서 청한 값([asked])과 같으면(OS가 받아 주지 않음) 아무것도 않고 null.
  */
-internal fun coverScreen(window: Window) {
-    val content = (window as? RootPaneContainer)?.contentPane ?: return
-    if (!window.isShowing || !content.isShowing) return
-    val screen = window.graphicsConfiguration?.bounds ?: return
+internal fun coverScreen(window: Window, asked: Rectangle? = null): Rectangle? {
+    val content = (window as? RootPaneContainer)?.contentPane ?: return null
+    if (!window.isShowing || !content.isShowing) return null
+    val screen = window.graphicsConfiguration?.bounds ?: return null
     val at: Point = content.locationOnScreen
     val next = coverScreenBounds(window.bounds, Rectangle(at.x, at.y, content.width, content.height), screen)
-    if (next != window.bounds) window.bounds = next
+    if (next == window.bounds || next == asked) return null
+    window.bounds = next
+    return next
 }
 
 /**
