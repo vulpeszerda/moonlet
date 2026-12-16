@@ -12,7 +12,13 @@ import java.util.concurrent.TimeUnit
 internal class WindowsExplorerMenu(private val exe: String, private val reg: Reg = Reg.System) : ExplorerMenu {
     override fun isOn(): Boolean = KEYS.all { reg.query("$it\\command") != null }
 
-    override fun set(on: Boolean): Boolean = if (on) KEYS.all { write(it) } else KEYS.map { reg.delete(it) }.all { it }
+    /** 켜다가 하나라도 실패하면 쓴 키를 모두 지운다 — 명령 없는 반쪽 메뉴를 남기지 않는다(issue #1105). */
+    override fun set(on: Boolean): Boolean {
+        if (!on) return KEYS.map { reg.delete(it) }.all { it }
+        if (KEYS.all { write(it) }) return true
+        KEYS.forEach { reg.delete(it) }
+        return false
+    }
 
     /** 앱을 켤 때: 켜져 있는데 가리키는 exe가 지금 것과 다르면(업데이트로 경로가 바뀜) 다시 쓴다. 다시 썼으면 true. */
     fun refresh(): Boolean {
@@ -50,7 +56,7 @@ internal class WindowsExplorerMenu(private val exe: String, private val reg: Reg
             }
 
             private fun run(vararg cmd: String): Pair<Int, String> = runCatching {
-                val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+                val p = ProcessBuilder(cmd.map(::windowsArg)).redirectErrorStream(true).start()
                 // reg.exe는 OS 코드 페이지로 쓴다(한국어 Windows = MS949) — 경로에 한글이 있어도 읽히게
                 val cs = java.lang.System.getProperty("native.encoding")?.let { runCatching { charset(it) }.getOrNull() } ?: Charsets.UTF_8
                 val out = p.inputStream.bufferedReader(cs).readText()
@@ -62,6 +68,26 @@ internal class WindowsExplorerMenu(private val exe: String, private val reg: Reg
     companion object {
         const val LABEL = "Moonlet으로 보기"
         val KEYS = listOf(".zip", ".cbz").map { "HKCU\\Software\\Classes\\SystemFileAssociations\\$it\\shell\\Moonlet" }
+
+        /**
+         * Java(Windows)가 인자를 명령줄 한 줄로 이을 때 값 안의 `"`가 살아남게 `\"`로 바꾼다(issue #1105).
+         * Java는 따옴표로 시작·끝나는 인자(`"<exe>" "%1"`)를 "이미 감쌈"으로 보고 그대로 두어서,
+         * reg.exe가 `/d "<exe>"`까지만 값으로 읽고 남은 `"%1"` 때문에 실패했다.
+         * Windows 명령줄 규칙: `"` 앞의 역슬래시 n개는 2n개로 늘리고 `\"`를 붙인다. 끝 역슬래시는 Java가 처리한다.
+         */
+        internal fun windowsArg(s: String): String {
+            if ('"' !in s) return s
+            val b = StringBuilder()
+            var slashes = 0
+            for (c in s) {
+                when (c) {
+                    '\\' -> { slashes++; b.append(c) }
+                    '"' -> { repeat(slashes + 1) { b.append('\\') }; b.append('"'); slashes = 0 }
+                    else -> { slashes = 0; b.append(c) }
+                }
+            }
+            return b.toString()
+        }
 
         /** 설치본(jpackage)으로 돈 Windows 앱만 — 개발 실행은 가리킬 exe가 없다. */
         fun forThisApp(): WindowsExplorerMenu? {
