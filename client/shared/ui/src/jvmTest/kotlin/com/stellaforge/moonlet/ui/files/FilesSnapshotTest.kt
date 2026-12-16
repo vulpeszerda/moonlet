@@ -398,13 +398,14 @@ class FilesSnapshotTest {
         }
     }
 
-    /** 앱 틀의 스낵바 자리에 [되돌리기] 스낵바를 띄운 화면. */
+    /** 앱 틀의 스낵바 자리에 [되돌리기] 스낵바를 띄운 화면. 앱 틀처럼 화면이 알린 🔍·[+] 위 끝 위에 뜬다(UX-447, issue #1096). */
     @Composable
     private fun Undo(message: String, content: @Composable () -> Unit) {
         val spot = remember { com.stellaforge.moonlet.ui.common.SnackbarSpot() }
         Box(Modifier.fillMaxSize()) {
-            content()
-            com.stellaforge.moonlet.ui.common.FrameSnackbar(spot, 0.dp, Modifier.align(Alignment.BottomCenter))
+            androidx.compose.runtime.CompositionLocalProvider(com.stellaforge.moonlet.ui.common.LocalSnackbar provides spot) { content() }
+            com.stellaforge.moonlet.ui.common.FrameSnackbar(spot,
+                com.stellaforge.moonlet.ui.common.snackbarBottom(0.dp, 0f, spot.composerHeight, spot.floatingTop), Modifier.align(Alignment.BottomCenter))
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 spot.host.showSnackbar(message, actionLabel = UNDO, duration = androidx.compose.material3.SnackbarDuration.Indefinite)
             }
