@@ -58,6 +58,7 @@ import com.stellaforge.moonlet.core.ui.DEFAULT_SKELETON
 import com.stellaforge.moonlet.core.ui.ServerUiRepository
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.ReportFloatingTop
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.ScreenContentPadding
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
@@ -769,7 +770,10 @@ private fun ListBody(
         }
         // 떠 있는 버튼·거르기 칸(같은 자리·같은 높이)·탭 바 뒤로 줄이 바탕색에 옅어지며 들어간다 — 한 겹, 맨 위 것 기준(LEADER-862)
         val fab = if (recentTab) d.recentFab else d.fab
-        BottomFade(c.bg, barInset, if (fab != null || searchable) searchBottom(barInset) + FloatingHeight else 0.dp)
+        val floatingTop = if (fab != null || searchable) searchBottom(barInset) + FloatingHeight else 0.dp
+        BottomFade(c.bg, barInset, floatingTop)
+        // 스낵바(보관·고정 되돌리기 등)는 🔍·[+ 새 세션] 위에 뜬다(UX-447)
+        ReportFloatingTop(floatingTop)
         // 거르는 동안 [+ 새 세션]·[+ 새 대화]는 치우고 아래 칸만 둔다(SDUI 목록과 같다). [+ 레포 추가]는 레포 탭에서만(UX-154) — 칸이 없어 안 숨는다,
         // 최근 대화 탭은 [+ 새 대화](같은 자리 — LEADER-791. 옛 서버는 주지 않아 없다).
         // 치우고 돌릴 때는 SDUI 목록처럼 흐려지며 작아졌다가 돌아온다(issue #603) — 그림자 몫만큼 넓힌 판을 offset으로 되돌린다

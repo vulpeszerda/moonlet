@@ -148,6 +148,7 @@ Material 3 글자 크기를 그대로 쓴다(`display`·`headline`·`title`·`bo
 - **하단 탭 바(폰)**: 화면 끝에서 좌우 16·아래 12dp 떨어져 떠 있는 알약(높이 64dp). 라이트는 `surface_raised` + 그림자, 다크는 `surface_raised` + 1dp `line` 테두리.
   본문은 탭 바 뒤까지 이어지고, 스크롤 목록 끝·떠 있는 버튼은 탭 바 높이(64 + 12dp + 시스템 내비)만큼 위로 올린다(`LocalBottomBarInset`).
   탭 바가 스크롤로 숨으면 떠 있는 버튼·거르기 버튼도 같이 내려가 내비게이션 바 위 16dp에서 멈춘다(스낵바·입력창과 같다, LEADER-778).
+  스낵바는 보이는 탭 바·입력창·떠 있는 버튼(거르기 칸·전송 띠 포함) 중 가장 높은 것의 위 끝 + 8dp에 뜬다 — 떠 있는 버튼을 가리지 않는다(UX-447).
 - **띄운 면의 높이(다크)**(LEADER-802): 테마 `surfaceTint` = `text`(라이트는 끔). 잠깐 열리는 면은 높이로 밝힌다 — 드롭다운 3dp, 스낵바·툴팁 6dp — 그리고 `floatingEdge` 테두리. 새 메뉴는 `MoonletDropdownMenu`. 바텀시트는 면 0dp(= `surface`), 안 카드·타일 3dp, 안 원형 아이콘 면 `line_strong`을 색으로 칠한다(`SheetFrame`, LEADER-850·857). 라이트는 Material 기본(그림자).
   다크 밝기 순서: `bg`(#0B0F14) < 카드 `surface` = 시트 면 < 입력창·대화상자 `surface_raised` < 시트 안 카드·메뉴(3dp) < 스낵바·툴팁(6dp). 시트 안 아이콘 면 `line_strong`은 작은 그림 요소다. 6dp 면 위에는 `text_muted`를 쓰지 않는다(4.45:1).
   **다크 겹친 면은 한 단계마다 ΔL* 5 이상**(CIE 명도 차, ContrastTest `darkLayersDifferByLStar`, LEADER-857 — 시트 1dp/카드 3dp가 ΔL* 2.8로 구분이 안 됐다).

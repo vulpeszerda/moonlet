@@ -106,6 +106,7 @@ import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalFrameBackground
 import com.stellaforge.moonlet.ui.common.LocalPaneMoving
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.ReportFloatingTop
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.TopBarState
@@ -1498,6 +1499,8 @@ internal fun ServerScreenContent(
                         else -> 0.dp
                     }
                     BottomFade(bg, barInset, floatingTop)
+                    // 스낵바는 떠 있는 버튼·🔍 위에 뜬다(UX-447). 입력창 화면은 composerHeight로 이미 알린다 — 여기서는 빼 그 자리를 그대로 둔다
+                    ReportFloatingTop(if (composer != null) 0.dp else floatingTop)
                     // 위로 올려 읽는 동안만 "맨 아래로"(DV-431). 따라가는 동안은 새 답이 와도 알아서 내려간다. 입력창 바로 위에 뜬다.
                     // 내 말을 붙여 둔 동안도 아래에 답이 더 있으면 뜬다. [+ 새 세션]과 같은 움직임으로 생기고 사라진다(issue #603).
                     if (stick != null) {

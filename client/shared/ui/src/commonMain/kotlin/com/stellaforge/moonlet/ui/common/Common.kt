@@ -48,6 +48,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -347,12 +348,42 @@ class SnackbarSpot {
 
     /** 지금 뜬 스낵바가 화면 아래에서 차지하는 높이. 없으면 0 — 데스크톱 웹뷰가 그만큼 줄어 스낵바를 가리지 않는다(LEADER-1101). */
     var shownHeight by mutableStateOf(0.dp)
+
+    // 화면마다 알린 떠 있는 것(🔍·[+]·전송 띠)의 위 끝. 화면(칸)이 여럿 떠 있어도 서로 지우지 않게 알린 쪽마다 따로 둔다.
+    private val floating = mutableStateMapOf<Any, Dp>()
+
+    /** 아래에 떠 있는 버튼·거르기 칸·전송 띠 중 가장 높은 것의 위 끝(화면 아래에서). 없으면 0 — [ReportFloatingTop]이 알린다(UX-447). */
+    val floatingTop: Dp get() = floating.values.maxOrNull() ?: 0.dp
+
+    internal fun reportFloating(owner: Any, top: Dp) {
+        if (top > 0.dp) floating[owner] = top else floating.remove(owner)
+    }
+
+    internal fun clearFloating(owner: Any) {
+        floating.remove(owner)
+    }
 }
 
 val LocalSnackbar = staticCompositionLocalOf<SnackbarSpot?> { null }
 
-/** 스낵바 아래 여백: 보이는 만큼의 탭 바([barInset] × (1 − [hidden]))와 입력창 높이 중 큰 쪽 — 둘 다 가리지 않는다. */
-fun snackbarBottom(barInset: Dp, hidden: Float, composerHeight: Dp): Dp = maxOf(barInset * (1f - hidden), composerHeight)
+/**
+ * 이 화면의 떠 있는 것(🔍·[+]·전송 띠) 위 끝 [top]을 화면 틀에 알려 스낵바가 그 위에 뜨게 한다(UX-447, issue #1096).
+ * [BottomFade]에 넘기는 값과 같은 것을 준다. 화면을 떠나면 지운다. 입력창은 [SnackbarSpot.composerHeight]로 따로 알린다.
+ */
+@Composable
+fun ReportFloatingTop(top: Dp) {
+    val spot = LocalSnackbar.current ?: return
+    val owner = remember { Any() }
+    SideEffect { spot.reportFloating(owner, top) }
+    DisposableEffect(spot) { onDispose { spot.clearFloating(owner) } }
+}
+
+/**
+ * 스낵바 아래 여백: 보이는 만큼의 탭 바([barInset] × (1 − [hidden])), 입력창 높이, 떠 있는 것의 위 끝 + [Space.SM] 중 가장 큰 것 —
+ * 어느 것도 가리지 않는다(UX-447). [floatingTop]이 0이면 예전과 같다.
+ */
+fun snackbarBottom(barInset: Dp, hidden: Float, composerHeight: Dp, floatingTop: Dp = 0.dp): Dp =
+    maxOf(barInset * (1f - hidden), composerHeight, if (floatingTop > 0.dp) floatingTop + Space.SM else 0.dp)
 
 /**
  * 화면 틀의 스낵바. [bottom] 위에 화면 너비로 뜬다(폰·넓은 화면이 같이 쓴다). 넓은 화면은 [SnackbarMaxWidth]로 가운데.

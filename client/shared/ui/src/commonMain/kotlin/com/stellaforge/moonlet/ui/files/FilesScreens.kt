@@ -97,6 +97,7 @@ import androidx.compose.material3.SnackbarResult
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalSnackbar
+import com.stellaforge.moonlet.ui.common.ReportFloatingTop
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
@@ -548,6 +549,8 @@ private class HomeScreen(private val host: NativeHost) : NativeScreen {
                     }
                     // 폴더 화면의 🔍와 같은 자리·같은 부품 — 바닥에 떠 있다(고정 영역은 앱 바 하나 그대로)
                     ScreenSearch(ALL_SEARCH_SPEC, search, Modifier.align(Alignment.BottomStart).padding(bottom = searchBottom(barInset)).testTag("files-search"))
+                    // 스낵바는 🔍 위에 뜬다(UX-447)
+                    ReportFloatingTop(searchBottom(barInset) + FloatingHeight)
                 }
             }
         }
@@ -1336,6 +1339,8 @@ internal fun FolderBody(
         }
         // 본문이 떠 있는 버튼·제스처 막대 뒤로 바탕색에 옅어지며 들어간다(LEADER-862) — 목록 다음, 버튼보다 앞에 한 겹
         BottomFade(c.bg, barInset, floatingTop)
+        // 스낵바(되돌리기 등)는 🔍·[+]·전송 띠 위에 뜬다 — 누르려는 버튼을 덮지 않는다(UX-447)
+        ReportFloatingTop(floatingTop)
         // 🔍 왼쪽 아래 거르기 · [+] 오른쪽 아래(UX 2-3) — 둘 다 56dp 원, 같은 아래 끝(LEADER-971)
         ScreenSearch(SEARCH_SPEC, s.search, Modifier.align(Alignment.BottomStart).padding(horizontal = Inset.PAGE).padding(bottom = searchBottom(barInset)))
         if (!s.search.open && onAdd != null) FloatingAction("", onAdd, Modifier.align(Alignment.BottomEnd).padding(end = Inset.PAGE, bottom = searchBottom(barInset)).testTag("files-add"),

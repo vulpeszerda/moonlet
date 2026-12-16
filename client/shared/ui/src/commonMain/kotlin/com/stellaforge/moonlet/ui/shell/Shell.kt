@@ -365,10 +365,10 @@ internal fun PhoneFrame(
     }
 }
 
-/** 폰 스낵바: 탭 바가 숨는 만큼 같이 내려온다. 숨는 정도는 여기서만 읽는다(#601). */
+/** 폰 스낵바: 탭 바가 숨는 만큼 같이 내려온다. 숨는 정도는 여기서만 읽는다(#601). 떠 있는 🔍·[+]가 있으면 그 위(UX-447). */
 @Composable
 private fun PhoneSnackbar(snackbar: SnackbarSpot, chrome: ChromeVisibility?, barInset: Dp, modifier: Modifier) {
-    FrameSnackbar(snackbar, maxOf(snackbarBottom(barInset, chrome?.hidden ?: 0f, snackbar.composerHeight), safeBottom), modifier)
+    FrameSnackbar(snackbar, maxOf(snackbarBottom(barInset, chrome?.hidden ?: 0f, snackbar.composerHeight, snackbar.floatingTop), safeBottom), modifier)
 }
 
 /**
@@ -507,7 +507,7 @@ internal fun WideFrame(sidebar: @Composable () -> Unit, snackbar: SnackbarSpot, 
             val bottom = padding.calculateBottomPadding()
             Box(Modifier.padding(top = padding.calculateTopPadding()).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.End))) {
                 CompositionLocalProvider(LocalSnackbar provides snackbar, LocalFrameBackground provides frameBackground, LocalBottomBarInset provides bottom) { Column { content() } }
-                FrameSnackbar(snackbar, snackbarBottom(bottom, 0f, snackbar.composerHeight), Modifier.align(Alignment.BottomCenter))
+                FrameSnackbar(snackbar, snackbarBottom(bottom, 0f, snackbar.composerHeight, snackbar.floatingTop), Modifier.align(Alignment.BottomCenter))
             }
         }
     }
