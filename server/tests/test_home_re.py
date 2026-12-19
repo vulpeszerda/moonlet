@@ -313,7 +313,7 @@ def test_nova_context_has_ledger_and_last_taxes(client):  # noqa: F811
     h = [c for c in e.calls if c[0] == "create_session"][-1][4]["harness"]
     assert "## 지금 대장" in h["prompt"] and '"price_manwon": 250000' in h["prompt"]
     assert "## 마지막 세금 결과" in h["prompt"] and '"total_text": "1,101만원"' in h["prompt"]
-    assert h["tools"][:4] == list(nova_packs.HOME_RE_TOOLS)
+    assert h["tools"][:len(nova_packs.HOME_RE_TOOLS)] == list(nova_packs.HOME_RE_TOOLS)
 
 
 def _local(client, op, args):

@@ -436,12 +436,15 @@ def nova_context(s: Session, uid: int) -> str:
 
 
 WRITE_OPS = ("home_save", "home_delete", "home_household")
-OPS = ("home_list",) + WRITE_OPS
+OPS = ("home_list", "home_article") + WRITE_OPS
 
 
 def nova(s: Session, uid: int, op: str, args: dict[str, Any], today: date) -> dict[str, Any]:
-    """노바 도구 하나(엔진 MCP moonlet_calc의 list_assets·save_asset·delete_asset·save_household). 쓰기는 바로 다시 계산한다.
-    거절은 {ok: False, error}."""
+    """노바 도구 하나(엔진 MCP moonlet_calc의 list_assets·read_article·save_asset·delete_asset·save_household). 쓰기는 바로 다시 계산한다.
+    read_article(2단계 기사 해설, DV-16924)은 DB에 아무것도 쓰지 않는다. 거절은 {ok: False, error}."""
+    if op == "home_article":
+        from . import article
+        return article.read((args or {}).get("url"))
     try:
         if op == "home_list":
             return ledger_out(s, uid)

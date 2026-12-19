@@ -14,7 +14,8 @@ from .errors import EngineError
 
 OPS = {"list_calcs": "list", "describe_calc": "describe", "calculate": "calculate"}
 # 우리 집 부동산 대장(LEADER-1434, DV-16923) — 대상 `home_re`만. 서버 로컬 창구 /calc/home_*에 인자를 그대로 넘긴다
-HOME_OPS = {"list_assets": "home_list", "save_asset": "home_save", "delete_asset": "home_delete", "save_household": "home_household"}
+HOME_OPS = {"list_assets": "home_list", "save_asset": "home_save", "delete_asset": "home_delete", "save_household": "home_household",
+            "read_article": "home_article"}  # 기사 링크 읽기(2단계 기사 해설, DV-16924) — 원문은 저장하지 않는다
 
 
 async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
