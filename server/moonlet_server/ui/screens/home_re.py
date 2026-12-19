@@ -62,7 +62,12 @@ def _taxes(h) -> list:
     if not t:
         return [section("올해 낼 세금"), card(text("아직 계산하지 않았어요", style="body_medium", color="text_muted"),
                                             button("지금 계산", call("recalc"), variant="text"), spacing="xs")]
-    head = store.won_text(t["total"]) if t.get("complete", True) else f"{store.won_text(t['total'])} + 계산 못 한 줄"
+    if t.get("complete", True):
+        head = store.won_text(t["total"])
+    elif all(ln["won"] is None for ln in t["lines"]):  # 한 줄도 못 했으면 '0원 + …'이 아니라 못 했다고만
+        head = "계산하지 못했어요"
+    else:
+        head = f"{store.won_text(t['total'])} + 계산 못 한 줄"
     return [section("올해 낼 세금"),
             card(text(head, style="title_large", font_weight="bold"),
                  *[_tax_row(ln) for ln in t["lines"]],

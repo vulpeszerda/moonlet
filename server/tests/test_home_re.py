@@ -204,6 +204,8 @@ def test_api_failure_shows_retry_rows(client):  # noqa: F811
     rows = {r["headline"]: r for r in items(screen(client, owner, "home_re"))}
     assert rows["재산세"]["trailing"]["text"] == "다시 계산" and rows["재산세"]["action"]["name"] == "recalc"
     assert "한도" in rows["재산세"]["supporting"]
+    raw = json.dumps(screen(client, owner, "home_re"), ensure_ascii=False)  # 한 줄도 못 했으면 '0원 + …'을 쓰지 않는다
+    assert "계산하지 못했어요" in raw and "0원 + 계산 못 한 줄" not in raw
     with fake_api():
         action(client, owner, "home_re", "recalc")
     assert items(screen(client, owner, "home_re"))[0]["trailing"]["text"] == "622만원"
