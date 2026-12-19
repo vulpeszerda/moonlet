@@ -48,3 +48,40 @@ class HomeHousehold(Base):
     joint: Mapped[bool] = mapped_column(Boolean, default=False)  # 부부 공동명의
     taxes: Mapped[dict | None] = mapped_column(JSON)
     computed_at: Mapped[datetime | None]
+
+
+# ---- 3단계: 정책 영향 알림(DV-16925) — 새 빈 표 둘(UP-76) ----
+
+
+class HomePolicy(Base):
+    """브리핑 '부동산' 관점 이슈 하나를 AI가 판정한 결과(이슈마다 한 줄 — 다시 판정하지 않는다).
+    change = 세법·대출 규제 변경. 원문은 두지 않고 제목·요약·링크만(UX-462)."""
+
+    __tablename__ = "home_re_policies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    issue_id: Mapped[int] = mapped_column(Integer, unique=True)  # news_issues.id(브리핑 묶음 = 같은 개정 기사 여럿)
+    change: Mapped[bool] = mapped_column(Boolean, default=False)
+    title: Mapped[str] = mapped_column(String(512))
+    summary: Mapped[str | None] = mapped_column(String(512))
+    url: Mapped[str | None] = mapped_column(String(2048))
+    seen_at: Mapped[datetime]  # 이슈가 처음 잡힌 때(UTC) — 화면의 날짜
+    judged_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class HomePolicyCheck(Base):
+    """개정 하나 × 대장이 있는 사람 하나: 그 사람 세금에 반영됐나.
+    state: pending(아직 다시 계산 안 함 — 하루 한도로 밀림 포함) · same(다시 계산했는데 금액 그대로 = '계산 반영 전') · changed(금액이 바뀜).
+    checked_at은 자동 다시 계산을 한 때 — 한 번의 다시 계산이 그 사람의 열린 줄을 함께 적으므로 (사람, checked_at) 쌍이 한 번이다."""
+
+    __tablename__ = "home_re_policy_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    policy_id: Mapped[int] = mapped_column(ForeignKey("home_re_policies.id", ondelete="CASCADE"), index=True)
+    owner_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    state: Mapped[str] = mapped_column(String(8), default="pending")
+    before_won: Mapped[int | None] = mapped_column(Integer)
+    after_won: Mapped[int | None] = mapped_column(Integer)
+    checked_at: Mapped[datetime | None]
+    changed_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)

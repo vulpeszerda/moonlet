@@ -327,6 +327,7 @@ SNAPSHOTS = [
     # 4단계 관심 단지(DV-16926): 첫 화면 '관심 단지' 칸은 위 home_re 장면에 함께. 단지 넣기 · 브리핑(최근 주, 지난 브리핑 둘)
     ("home_re-watch-new", "home_re/watch", {}),
     ("home_re-brief", "home_re/brief", {"id": "{home_re-watch}"}),
+    ("home_re-policies", "home_re/policies", {}),  # '바뀐 정책' 모두 보기(3단계 DV-16925)
     # 요리(LEADER-1343, UX-422 안 A): A1 첫 화면(이번 주 · 레시피북 · 실패 줄, [＋ 넣기] → -fabsheet A2) · A3 넣기 · A4 장조림(#401 재료 둘 맞춤 띠,
     # ⋮ -menusheet · 재료 줄 -havesheet A5 · [이번 주에 해 먹기] -buysheet A6) · 옮긴 바질페스토 · A7 입력 · 결과. AI는 가짜(cooking_fixtures)
     ("cooking", "cooking", {}),
@@ -1117,8 +1118,26 @@ def fill_home_re(app, uid) -> dict[str, str]:
         home_store.save_household(s, uid, {"one_house": False, "age": 52})
         s.commit()
         home_store.recompute(s, uid, today_kst())
+        fill_home_re_policies(s, uid)
         watch_id = fill_home_re_watch(s, uid)
         return {"{home_re-officetel}": str(office.id), "{home_re-watch}": str(watch_id)}
+
+
+def fill_home_re_policies(s, uid) -> None:
+    """3단계 '바뀐 정책'(DV-16925): 우리 집 세금을 바꾼 개정 4건 → 첫 화면은 3건 + '모두 보기', 긴 제목은 한 줄로 잘린다."""
+    from moonlet_server.home_re.models import HomePolicy, HomePolicyCheck
+    from moonlet_server.models import utcnow
+    titles = ["1주택 종부세 기본공제 12억→13억 상향 개정안 국회 본회의 통과, 내년 고지분부터 적용", "다주택 양도세 중과 유예 1년 연장 시행령 공포",
+              "생애최초 LTV 80% 유지·스트레스 DSR 3단계 시행", "재산세 공정시장가액비율 45%→43% 인하"]
+    now = utcnow()
+    for n, (title, after) in enumerate(zip(titles, (9_140_000, 10_010_000, 10_010_000, 9_880_000))):
+        p = HomePolicy(issue_id=90_000 + n, change=True, title=title, url=f"https://www.mk.co.kr/news/realestate/{n}",
+                       seen_at=now - timedelta(days=n * 3), judged_at=now)
+        s.add(p)
+        s.flush()
+        s.add(HomePolicyCheck(policy_id=p.id, owner_user_id=uid, state="changed", before_won=10_000_000, after_won=after,
+                              changed_at=now - timedelta(days=n * 3), checked_at=now))
+    s.commit()
 
 
 def fill_home_re_watch(s, uid) -> int:

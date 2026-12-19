@@ -98,7 +98,10 @@ class Settings(BaseSettings):
     news_watch: bool = True
     # 생일·기념일 예약(people/scheduler.py, LEADER-1344 · UP-397): 매일 8:55 KST 선물·초안 만들기, 9:00 집주인 Android 알림. 시험은 끈다.
     people_watch: bool = True
-    # 우리 집 부동산 관심 단지 주간 브리핑(home_re/weekly.py, DV-16926): 월요일 7:30 KST부터 단지마다 만들고 집주인 Android 알림. 시험은 끈다.
+    # 우리 집 부동산 예약 둘(이 스위치 하나로 함께 켜고 끈다). 시험은 끈다.
+    # - 관심 단지 주간 브리핑(home_re/weekly.py, DV-16926): 월요일 7:30 KST부터 단지마다 만들고 집주인 Android 알림.
+    # - 정책 영향 알림(home_re/policy.py, LEADER-1434·1435 → DV-16925): 10분마다 브리핑 '부동산' 이슈를 판정(AI)하고,
+    #   세법·대출 규제 변경이면 대장 세금을 다시 계산(하루 100회까지) → 바뀌면 집주인 Android 알림.
     home_re_watch: bool = True
     # 파일 노바 주간 정리안(files_tidy.py, LEADER-1362 3번 · UP-419): 기본 일요일 10:00 KST 다운로드·데스크톱 정리안 → 집주인 Android. 시험은 끈다.
     files_tidy_watch: bool = True

@@ -3,6 +3,7 @@
   home_re          첫 화면 — 앱 바 [노바] · '올해 낼 세금' 카드(합계 · 세금 줄 · 기준 날짜 줄) · 출처 · '내 부동산' · 계산기 41종 줄.
                    부동산이 없으면 빈 상태 + [＋ 부동산 더하기]가 맨 위.
   home_re/asset    부동산 하나 적기·고치기(id 없으면 새로) + 우리 집 조건. [저장하고 세금 다시 계산] → 바로 다시 계산해 들고 돌아간다.
+  home_re/policies '바뀐 정책' 모두 보기(3단계 DV-16925 — 첫 화면에는 최근 3건만, 세금 카드와 내 부동산 사이).
   home_re/result   세금 줄을 누르면 — 계산기 결과 화면(calc.result_screen)을 그대로 부른다(계산 근거·표가 손 계산과 같다).
                    이 메뉴 경로라 '부동산 계산기' 권한이 없는 가족도 연다.
 세금은 화면을 열 때 계산하지 않는다 — 대장을 고칠 때 home_re/store.recompute가 계산해 든 것을 그린다(API 한도를 계산기와 함께 쓴다).
@@ -14,11 +15,11 @@ from __future__ import annotations
 from datetime import timedelta
 
 from ...calc_forms import FORMS
-from ...home_re import store
+from ...home_re import policy, store
 from ...people.dates import today_kst
 from ..nodes import (
-    back, button, call, card, chips, disclosure, empty_state, icon, icon_button, icon_item, list_item, navigate, screen, section, sheet,
-    switch, text, text_field, toast,
+    back, button, call, card, chips, disclosure, empty_state, icon, icon_button, icon_item, list_item, navigate, open_url, screen, section,
+    sheet, switch, text, text_field, toast,
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 from . import calc as calc_ui
@@ -28,6 +29,7 @@ MENU = "home_re"
 TITLE = "우리 집 부동산"
 ASSET = "home_re/asset"
 RESULT = "home_re/result"
+POLICIES = "home_re/policies"
 NOVA = "home_re"  # 노바 대상(nova_packs.HOME_RE) — 계산 도구 + 대장 도구
 TOPICS = [MENU]
 KST = timedelta(hours=9)
@@ -42,12 +44,34 @@ def _calc_line() -> dict:
     return card(list_item(f"부동산 계산기 {len(calc_ui.catalog())}종", trailing=_chev(), action=navigate("calc")), padding="none")
 
 
-def _base_line(h) -> str:
+def _base_line(h, unreflected: bool = False) -> str:
     """기준 날짜 줄: '2026년 세법 · 개편안 반영 · 12/19 계산'. 계산 API 결과에는 세법 날짜 칸이 없어(UX-462 확인) 보유세 입력의
-    기준연도(올해)·2026 개편안 선반영(켬)과 계산한 날(KST)을 이어 쓴다."""
+    기준연도(올해)·2026 개편안 선반영(켬)과 계산한 날(KST)을 이어 쓴다.
+    세법 개정을 감지했는데 금액이 아직 그대로면 끝에 '· 세법 개정 감지 · 계산 반영 전'(3단계 DV-16925)."""
     at = h.computed_at + KST
     year = (h.taxes.get("calcs", {}).get("holding", {}).get("values") or {}).get("baseYear") or at.year
-    return f"{year}년 세법 · 개편안 반영 · {at.month}/{at.day} 계산"
+    return f"{year}년 세법 · 개편안 반영 · {at.month}/{at.day} 계산" + (" · 세법 개정 감지 · 계산 반영 전" if unreflected else "")
+
+
+POLICY_SHOWN = 3  # '바뀐 정책'에 보이는 줄 수(더 있으면 '모두 보기 ›')
+
+
+def _policy_row(p, c) -> dict:
+    """기사 제목(한 줄) / 날짜 · '우리 집 −86만원'. 누르면 기사를 연다(원문은 두지 않는다)."""
+    at = p.seen_at + KST
+    sub = f"{at.month}/{at.day} · 우리 집 {policy.delta_text(c.before_won, c.after_won)}"
+    return list_item(p.title, supporting=sub, action=open_url(p.url) if p.url else None, max_lines=1)
+
+
+def _policies(s, uid: int) -> list:
+    """'바뀐 정책' 칸(올해 낼 세금과 내 부동산 사이). 우리 집 세금을 바꾼 개정이 없으면 그리지 않는다."""
+    rows = policy.changed_rows(s, uid)
+    if not rows:
+        return []
+    shown = [_policy_row(p, c) for p, c in rows[:POLICY_SHOWN]]
+    if len(rows) > POLICY_SHOWN:
+        shown.append(list_item("모두 보기", trailing=_chev(), action=navigate(POLICIES)))
+    return [section("바뀐 정책"), card(*shown, padding="none")]
 
 
 def _tax_row(ln: dict) -> dict:
@@ -58,7 +82,7 @@ def _tax_row(ln: dict) -> dict:
                      action=navigate(RESULT, key=ln["calc"]))
 
 
-def _taxes(h) -> list:
+def _taxes(h, unreflected: bool = False) -> list:
     t = h.taxes
     if not t:
         return [section("올해 낼 세금"), card(text("아직 계산하지 않았어요", style="body_medium", color="text_muted"),
@@ -72,7 +96,7 @@ def _taxes(h) -> list:
     return [section("올해 낼 세금"),
             card(text(head, style="title_large", font_weight="bold"),
                  *[_tax_row(ln) for ln in t["lines"]],
-                 text(_base_line(h), style="body_small", color="text_muted"), spacing="xs"),
+                 text(_base_line(h, unreflected), style="body_small", color="text_muted"), spacing="xs"),
             calc_ui.source()]
 
 
@@ -93,8 +117,17 @@ def home_re(ctx: UiContext) -> dict:
     h = store.household(s, uid)
     mine = [list_item(a.name, supporting=_asset_sub(a), trailing=_chev(), action=navigate(ASSET, id=a.id)) for a in rows]
     mine.append(list_item("＋ 부동산 더하기", action=navigate(ASSET)))
-    return screen(TITLE, *_taxes(h), section("내 부동산"), card(*mine, padding="none"), *watch, _calc_line(),
-                  actions=actions, topics=TOPICS, bg="bg_grouped")
+    return screen(TITLE, *_taxes(h, policy.unreflected(s, uid)), *_policies(s, uid), section("내 부동산"), card(*mine, padding="none"),
+                  *watch, _calc_line(), actions=actions, topics=TOPICS, bg="bg_grouped")
+
+
+@ui_screen(POLICIES)
+def policies_screen(ctx: UiContext) -> dict:
+    """'바뀐 정책' 모두 보기 — 우리 집 세금을 바꾼 개정 전부(최근 것부터)."""
+    rows = policy.changed_rows(ctx.session, ctx.user.id)
+    if not rows:
+        return screen("바뀐 정책", empty_state("info", "우리 집 세금을 바꾼 정책이 아직 없어요"), topics=TOPICS, bg="bg_grouped")
+    return screen("바뀐 정책", card(*[_policy_row(p, c) for p, c in rows], padding="none"), topics=TOPICS, bg="bg_grouped")
 
 
 @ui_action(MENU, "recalc")

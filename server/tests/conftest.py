@@ -36,7 +36,8 @@ def _no_real_cc_engine(monkeypatch, tmp_path):
     monkeypatch.setenv("MOONLET_NEWS_WATCH", "false")
     # 생일·기념일 예약도 claude(구독)를 부르고 알림을 보낸다 — 시험에서는 띄우지 않는다(test_people.py가 tick을 직접 부른다).
     monkeypatch.setenv("MOONLET_PEOPLE_WATCH", "false")
-    # 관심 단지 주간 브리핑 예약도 claude·계산 API를 부르고 알림을 보낸다 — 띄우지 않는다(test_home_re_watch.py가 tick을 직접 부른다).
+    # 우리 집 부동산 예약 둘(관심 단지 주간 브리핑·정책 영향 알림)도 claude·계산 API를 부르고 알림을 보낸다 — 띄우지 않는다
+    # (test_home_re_watch.py·test_home_re_policy.py가 tick을 직접 부른다).
     monkeypatch.setenv("MOONLET_HOME_RE_WATCH", "false")
     # 파일 정리안 예약도 이 맥의 진짜 다운로드 폴더를 읽고 claude를 부른다 — 띄우지 않는다(test_files_tidy.py가 tick·run을 직접 부른다).
     monkeypatch.setenv("MOONLET_FILES_TIDY_WATCH", "false")
