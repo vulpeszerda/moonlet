@@ -90,10 +90,10 @@ def test_reform_article_recomputes_lists_policy_and_pushes_owner(client):  # noq
     with db.open() as s:
         verdict = {p.issue_id: p.change for p in s.query(HomePolicy)}
     assert verdict[reform] is True and list(verdict.values()).count(False) == 1  # 전망 기사는 변경이 아니다
-    # 화면: '올해 낼 세금' 카드(+출처)와 '내 부동산' 사이에 '바뀐 정책'
+    # 화면: '우리 집 세금' 카드(+출처)와 '내 부동산' 사이에 '바뀐 정책'
     page = page_of(client, owner)
     order = [n.get("title") or n.get("text") for n in page["body"] if n["type"] in ("section", "text")]
-    assert order[:4] == ["올해 낼 세금", "출처: 부동산계산기.com", "바뀐 정책", "내 부동산"]
+    assert order[:4] == ["우리 집 세금", "출처: 부동산계산기.com", "바뀐 정책", "내 부동산"]
     row = next(r for r in items(page) if r["headline"].startswith("종부세 1주택"))
     assert row["supporting"].endswith(" · 우리 집 −86만원") and row["max_lines"] == 1
     assert row["action"] == {"type": "open_url", "url": "https://mk.example/reform"}

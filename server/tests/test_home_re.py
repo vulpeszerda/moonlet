@@ -20,6 +20,7 @@ from moonlet_server.ccengine import calc_mcp, calcdesk, profile
 from moonlet_server.home_re import store
 from moonlet_server.home_re.models import HomeAsset, HomeHousehold
 from moonlet_server.ui.screens import calc as calc_ui
+from moonlet_server.ui.screens import home_re as home_re_ui
 
 from test_api import OWNER, client, login  # noqa: F401  (fixture 재사용)
 from test_ccengine import cfg  # noqa: F401  (fixture 재사용)
@@ -163,7 +164,8 @@ def test_one_home_shows_property_and_synth_lines_total_base_line_source(client):
     assert "＋ 부동산 더하기" in tax and tax["부동산 계산기 41종"]["action"]["route"] == "calc"
     # 순서: 세금 카드 → 출처 → 내 부동산 → 계산기 줄
     order = [n.get("title") or n.get("text") for n in page["body"] if n["type"] in ("section", "text")]
-    assert order[:3] == ["올해 낼 세금", "출처: 부동산계산기.com", "내 부동산"]
+    assert order[:3] == ["우리 집 세금", "출처: 부동산계산기.com", "내 부동산"]  # 칸 제목 issue #1120
+    assert not any(x and x.startswith("해마다 ") for x in t)  # 팔 계획이 없으면 나눔 줄 없음
 
 
 def test_rent_and_sale_plan_add_lines(client):  # noqa: F811
@@ -179,7 +181,19 @@ def test_rent_and_sale_plan_add_lines(client):  # noqa: F811
     assert tax["주택임대소득세"]["supporting"] == "다음 해 5월" and tax["주택임대소득세"]["trailing"]["text"] == "98만원"
     assert tax["예상 양도소득세"]["supporting"] == "2027년 5월 31일까지 예정신고"
     assert tax["예상 양도소득세"]["trailing"]["text"] == "6,480만원"
-    assert texts(screen(client, owner, "home_re"))[0] == "7,680만원"  # 11,014,200 + 980,000 + 64,801,000 = 76,795,200
+    t = texts(screen(client, owner, "home_re"))
+    assert t[0] == "7,680만원"  # 11,014,200 + 980,000 + 64,801,000 = 76,795,200
+    # 합계 바로 아래 나눔 줄(issue #1120): 해마다(보유세+임대소득세 11,994,200) + 팔 때(양도세 64,801,000)
+    assert t[1] == "해마다 1,199만원 + 팔 때 6,480만원(예상)"
+
+
+def test_split_line_marks_side_with_failed_rows():
+    lines = [{"calc": "holding", "won": 11_014_200}, {"calc": "houserent", "won": None},
+             {"calc": "transfer:2", "won": 64_801_000}]
+    assert home_re_ui._split_line(lines) == "해마다 1,101만원+ + 팔 때 6,480만원(예상)"
+    lines[2]["won"] = None
+    assert home_re_ui._split_line(lines) == "해마다 1,101만원+ + 팔 때 0원+(예상)"
+    assert home_re_ui._split_line(lines[:2]) is None
 
 
 def test_tax_row_opens_calc_result_screen_even_after_restart(client):  # noqa: F811

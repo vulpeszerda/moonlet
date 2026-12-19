@@ -1,6 +1,6 @@
 """우리 집 부동산(집주인 지시 LEADER-1434·1435, 화면 UX-462 시안 2절, 메뉴 결정 LEADER-1436 B안) — 1단계. 전부 SDUI.
 
-  home_re          첫 화면 — 앱 바 [노바] · '올해 낼 세금' 카드(합계 · 세금 줄 · 기준 날짜 줄) · 출처 · '내 부동산' · 계산기 41종 줄.
+  home_re          첫 화면 — 앱 바 [노바] · '우리 집 세금' 카드(합계 · 양도세가 있으면 '해마다 / 팔 때' 나눔 줄(#1120) · 세금 줄 · 기준 날짜 줄) · 출처 · '내 부동산' · 계산기 41종 줄.
                    부동산이 없으면 빈 상태 + [＋ 부동산 더하기]가 맨 위.
   home_re/asset    부동산 하나 적기·고치기(id 없으면 새로) + 우리 집 조건. [저장하고 세금 다시 계산] → 바로 다시 계산해 들고 돌아간다.
   home_re/policies '바뀐 정책' 모두 보기(3단계 DV-16925 — 첫 화면에는 최근 3건만, 세금 카드와 내 부동산 사이).
@@ -64,7 +64,7 @@ def _policy_row(p, c) -> dict:
 
 
 def _policies(s, uid: int) -> list:
-    """'바뀐 정책' 칸(올해 낼 세금과 내 부동산 사이). 우리 집 세금을 바꾼 개정이 없으면 그리지 않는다."""
+    """'바뀐 정책' 칸(우리 집 세금과 내 부동산 사이). 우리 집 세금을 바꾼 개정이 없으면 그리지 않는다."""
     rows = policy.changed_rows(s, uid)
     if not rows:
         return []
@@ -82,10 +82,25 @@ def _tax_row(ln: dict) -> dict:
                      action=navigate(RESULT, key=ln["calc"]))
 
 
+def _split_line(lines: list[dict]) -> str | None:
+    """합계 아래 '해마다 1,200만원 + 팔 때 6,480만원(예상)'(issue #1120) — 양도세 줄이 있을 때만.
+    계산 못 한 줄은 합에서 빼고, 그 쪽 금액 뒤에 '+'(합계의 '+ 계산 못 한 줄'과 같은 뜻)."""
+    sell = [ln for ln in lines if ln["calc"].startswith("transfer")]
+    if not sell:
+        return None
+    rest = [ln for ln in lines if not ln["calc"].startswith("transfer")]
+
+    def part(ls: list[dict]) -> str:
+        won = sum(ln["won"] for ln in ls if ln["won"] is not None)
+        return store.won_text(won) + ("+" if any(ln["won"] is None for ln in ls) else "")
+
+    return f"해마다 {part(rest)} + 팔 때 {part(sell)}(예상)"
+
+
 def _taxes(h, unreflected: bool = False) -> list:
     t = h.taxes
     if not t:
-        return [section("올해 낼 세금"), card(text("아직 계산하지 않았어요", style="body_medium", color="text_muted"),
+        return [section("우리 집 세금"), card(text("아직 계산하지 않았어요", style="body_medium", color="text_muted"),
                                             button("지금 계산", call("recalc"), variant="text"), spacing="xs")]
     if t.get("complete", True):
         head = store.won_text(t["total"])
@@ -93,15 +108,17 @@ def _taxes(h, unreflected: bool = False) -> list:
         head = "계산하지 못했어요"
     else:
         head = f"{store.won_text(t['total'])} + 계산 못 한 줄"
-    return [section("올해 낼 세금"),
+    split = _split_line(t["lines"]) if head != "계산하지 못했어요" else None
+    return [section("우리 집 세금"),
             card(text(head, style="title_large", font_weight="bold"),
+                 *([text(split, style="body_small", color="text_muted")] if split else []),
                  *[_tax_row(ln) for ln in t["lines"]],
                  text(_base_line(h, unreflected), style="body_small", color="text_muted"), spacing="xs"),
             calc_ui.source()]
 
 
 def _article_button(ctx: UiContext) -> list:
-    """'올해 낼 세금' 카드 아래 [노바에게 기사 붙이기](2단계 기사 해설, UX-462 → DV-16924) — 처음 보는 사람이 찾게, 보조 모양(tonal).
+    """'우리 집 세금' 카드 아래 [노바에게 기사 붙이기](2단계 기사 해설, UX-462 → DV-16924) — 처음 보는 사람이 찾게, 보조 모양(tonal).
     앱 바 노바와 같은 대화(대상 home_re, people.py [노바에게 말하기]처럼 navigate chat/new). 앱 바 노바가 보이는 사람에게만(집주인 · 렌더러 34+).
     이 메뉴는 앱에 노바 앱 화면이 없어 SDUI 새 대화(cc.nova_new)로 열린다 — hint=article이면 입력창 안내가 '기사 링크를 붙여 주세요'."""
     if not calc_ui._nova_button(ctx, NOVA):
