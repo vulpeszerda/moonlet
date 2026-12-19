@@ -252,7 +252,7 @@ def test_kr_schedule_from_dart_notices(svc, toss, kr_days, me):  # noqa: F811
 
 def test_kr_schedule_screen_and_nova(svc, toss, kr_days, page, me):  # noqa: F811
     _dart_schedule(svc, toss)
-    p = page("stock/schedule", version=CALENDAR_RENDERER, month="2026-12")
+    p = page("stock/schedule", version=CALENDAR_RENDERER, view="calendar", month="2026-12")
     [cal] = [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
     assert cal["marks"]["2026-12-22"] == ["accent"] and "success" in cal["marks"]["2026-12-31"]
     assert "국내 실적 발표일은 아직 못 받아요" not in shown(p)  # 받았으니 안내 줄은 없다
@@ -281,7 +281,8 @@ def test_without_public_holiday_key_fixed_days_and_a_note(svc, me):  # noqa: F81
 
 
 def test_calendar_screen(svc, kr_days, page):
-    p = page("stock/schedule", version=CALENDAR_RENDERER, month="2026-12")
+    p = page("stock/schedule", version=CALENDAR_RENDERER, view="calendar", month="2026-12")
+    assert p["title"] == "일정 달력"
     [cal] = [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
     assert (cal["month"], cal["lead"], cal["days"]) == ("2026-12", 2, 31)  # 1일 앞 빈칸 2개(일·월) = 화요일
     assert cal["marks"]["2026-12-25"] == ["danger", "success"] and cal["marks"]["2026-12-17"] == ["accent"]
@@ -295,21 +296,82 @@ def test_calendar_screen(svc, kr_days, page):
     assert "국내 실적 발표일은 아직 못 받아요" in shown(p)
 
 
-def test_pick_a_day_and_push_link_opens_that_day(svc, kr_days, page, tap):
-    p = rendered(tap("stock/schedule", "day", params={"month": "2026-12"}, form={"day": "2026-12-25"}, version=CALENDAR_RENDERER))
+def test_pick_a_day_on_the_calendar(svc, kr_days, page, tap):
+    cal = {"view": "calendar", "month": "2026-12"}
+    p = rendered(tap("stock/schedule", "day", params=cal, form={"day": "2026-12-25"}, version=CALENDAR_RENDERER))
+    assert p["title"] == "일정 달력" and [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
     assert "12월 25일 (금)" in shown(p) and "국내·미국 휴장 (성탄절)" in shown(p)
-    p = page("stock/schedule", version=CALENDAR_RENDERER, day="2026-12-17")
-    assert "12월 17일 (목)" in shown(p)
-    [row] = [n for n in walk(p["body"]) if n.get("type") == "list_item" and n["headline"] == "알파 실적 발표 (장 마감 뒤)"]
-    assert row["action"] == {"type": "navigate", "route": "stock/item", "params": {"symbol": "ALFA"}}
+    p = rendered(tap("stock/schedule", "month", params=cal, to="2027-01", version=CALENDAR_RENDERER))
+    [c] = [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
+    assert c["month"] == "2027-01"
 
 
-def test_old_renderer_gets_a_dated_list(svc, kr_days, page):
-    p = page("stock/schedule", version=CALENDAR_RENDERER - 1, month="2026-12")
-    assert not [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
+def test_old_renderer_calendar_gets_a_dated_list(svc, kr_days, page):
+    p = page("stock/schedule", version=CALENDAR_RENDERER - 1, view="calendar", month="2026-12")
+    assert p["title"] == "일정 달력" and not [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
     text_ = shown(p)
+    assert "12월 1일" not in text_ and "2026년 12월" in text_ and buttons(p) == ["‹ 11월", "1월 ›"]
     assert [text_.index(x) for x in ("12월 17일 (목)", "12월 21일 (월)", "12월 25일 (금)", "12월 31일 (목)")] == sorted(
         text_.index(x) for x in ("12월 17일 (목)", "12월 21일 (월)", "12월 25일 (금)", "12월 31일 (목)"))
+
+
+# ---- 타임라인(집주인 지시 LEADER-1432, 설계 UX-460 · 결정 LEADER-1433 안 나) ----
+
+
+def days(p):
+    return [n["title"] for n in walk(p["body"]) if n.get("type") == "section"]
+
+
+def test_timeline_from_today_to_the_end_of_two_months_later(svc, kr_days, page, me):  # noqa: F811
+    p = page("stock/schedule", version=CALENDAR_RENDERER)  # 오늘 = 2026-11-25(수)
+    assert p["title"] == "일정" and not [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
+    assert not buttons(p)  # 달 이동 단추 없음
+    want = sorted({e.day for m in [(2026, 11), (2026, 12), (2027, 1)] for e in svc.schedule.month_events(me, *m).events
+                   if date(2026, 11, 25) <= e.day <= date(2027, 1, 31)})
+    assert days(p) == [sch.day_label(d) for d in want] and len(want) >= 5
+    assert days(p)[0] == "11월 26일 (목)"  # 지난 날(11-25 전)은 빠지고, 오늘 뒤 첫 일정 날이 맨 위
+    assert "1월 1일 (금)" in days(p) and not [d for d in want if d.month == 2]
+    text_ = shown(p)
+    assert "오늘부터 1월 말까지(이번 달 + 두 달)의 일정이에요." in text_ and "날을 누르면" not in text_
+    [row] = [n for n in walk(p["body"]) if n.get("type") == "list_item" and n["headline"] == "알파 실적 발표 (장 마감 뒤)"]
+    assert row["action"] == {"type": "navigate", "route": "stock/item", "params": {"symbol": "ALFA"}} and row["trailing"]
+    assert text_.count("국내 실적 발표일은 아직 못 받아요") == 1  # 세 달 것을 합쳐 한 번
+
+
+def test_timeline_is_the_same_for_every_renderer(svc, kr_days, page):
+    assert page("stock/schedule", version=CALENDAR_RENDERER - 1)["body"] == page("stock/schedule", version=CALENDAR_RENDERER)["body"]
+
+
+def test_push_link_day_starts_the_timeline_even_in_the_past(svc, kr_days, page):
+    p = page("stock/schedule", version=CALENDAR_RENDERER, day="2026-12-17")
+    assert days(p)[0] == "12월 17일 (목)" and "12월 15일" not in shown(p)
+    assert "오늘부터 2월 말까지(이번 달 + 두 달)의 일정이에요." in shown(p)
+    p = page("stock/schedule", version=CALENDAR_RENDERER, day="2026-11-10")  # 지난 날이어도 그날부터(11-26 추수감사절 포함)
+    assert days(p)[0] == "11월 26일 (목)" and "오늘부터 1월 말까지" in shown(p)
+    assert days(page("stock/schedule", version=CALENDAR_RENDERER, day="엉뚱"))[0] == "11월 26일 (목)"  # 꼴이 틀리면 오늘부터
+
+
+def test_timeline_empty(svc, kr_days, page, toss, monkeypatch):
+    monkeypatch.setattr(svc.schedule, "month_events", lambda user_id, y, m, held=None: sch.Month(y, m))
+    p = page("stock/schedule", version=CALENDAR_RENDERER)
+    assert "앞으로 석 달 동안 일정이 없어요" in shown(p) and not days(p)
+
+
+def test_timeline_reads_holdings_once(svc, kr_days, page, monkeypatch):
+    calls, real = [], svc.holdings
+    monkeypatch.setattr(svc, "holdings", lambda user_id: calls.append(user_id) or real(user_id))
+    page("stock/schedule", version=CALENDAR_RENDERER)
+    assert len(calls) == 1
+
+
+def test_menu_opens_the_calendar(svc, kr_days, page):
+    [more] = page("stock/schedule", version=CALENDAR_RENDERER)["actions"]
+    items = [n for n in walk(more["action"]["body"]) if n.get("type") == "list_item"]
+    assert [n["headline"] for n in items] == ["달력으로 보기", "하루 전 알림 끄기"]
+    assert [n["name"] for n in walk(items[0]) if n.get("type") == "icon"] == ["calendar_month"]
+    assert items[0]["action"] == {"type": "navigate", "route": "stock/schedule", "params": {"view": "calendar"}}
+    [more] = page("stock/schedule", version=CALENDAR_RENDERER, view="calendar")["actions"]
+    assert [n["headline"] for n in walk(more["action"]["body"]) if n.get("type") == "list_item"] == ["하루 전 알림 끄기"]
 
 
 def test_nova_schedule_is_the_same_list(svc, kr_days, me):  # noqa: F811
