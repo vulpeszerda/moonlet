@@ -324,6 +324,9 @@ SNAPSHOTS = [
     ("home_re-asset", "home_re/asset", {"id": "{home_re-officetel}"}),
     ("home_re-asset-new", "home_re/asset", {}),
     ("home_re-result", "home_re/result", {"key": "holding"}),
+    # 4단계 관심 단지(DV-16926): 첫 화면 '관심 단지' 칸은 위 home_re 장면에 함께. 단지 넣기 · 브리핑(최근 주, 지난 브리핑 둘)
+    ("home_re-watch-new", "home_re/watch", {}),
+    ("home_re-brief", "home_re/brief", {"id": "{home_re-watch}"}),
     # 요리(LEADER-1343, UX-422 안 A): A1 첫 화면(이번 주 · 레시피북 · 실패 줄, [＋ 넣기] → -fabsheet A2) · A3 넣기 · A4 장조림(#401 재료 둘 맞춤 띠,
     # ⋮ -menusheet · 재료 줄 -havesheet A5 · [이번 주에 해 먹기] -buysheet A6) · 옮긴 바질페스토 · A7 입력 · 결과. AI는 가짜(cooking_fixtures)
     ("cooking", "cooking", {}),
@@ -1114,7 +1117,34 @@ def fill_home_re(app, uid) -> dict[str, str]:
         home_store.save_household(s, uid, {"one_house": False, "age": 52})
         s.commit()
         home_store.recompute(s, uid, today_kst())
-        return {"{home_re-officetel}": str(office.id)}
+        watch_id = fill_home_re_watch(s, uid)
+        return {"{home_re-officetel}": str(office.id), "{home_re-watch}": str(watch_id)}
+
+
+def fill_home_re_watch(s, uid) -> int:
+    """4단계 관심 단지(DV-16926): 단지 둘, 앞 단지는 브리핑 3주(최근 주는 뉴스 3줄 + 링크 2개). 계산은 실제 API 응답(realcalc_resp), AI는 가짜."""
+    from datetime import datetime as dt_, timedelta as td_
+
+    from moonlet_server.home_re import watch as wl
+    from moonlet_server.news.models import NewsArticle
+
+    from test_home_re_watch import Asked, Calls
+    jamsil = wl.save_watch(s, uid, {"name": "잠실 ○○아파트", "region": "서울 송파구", "area": "84", "price": 205000})
+    wl.save_watch(s, uid, {"name": "광교 ○○자이", "region": "경기 수원시 영통구", "area": "59", "price": 98000})
+    s.commit()
+    mon = dt_(2026, 12, 14, 7, 31)
+    for i, title in enumerate(("송파구 토지거래허가구역 1년 더 묶인다…잠실·삼성·대치·청담 재지정",
+                               "잠실 ○○아파트 전용 84㎡ 20억3천만원 거래, 직전 최고가와 비슷")):
+        s.add(NewsArticle(url=f"https://news.example/home-re/{i}", source="mk_realestate", perspective="real_estate", title=title,
+                          summary="", fetched_at=mon - td_(days=1)))
+    s.commit()
+    ask = Asked({"lines": ["송파구 잠실·삼성·대치·청담 토지거래허가구역이 내년 말까지 1년 더 연장됐다",
+                           "잠실 ○○아파트 전용 84㎡가 20억3천만원에 거래돼 직전 최고가와 비슷했다",
+                           "송파구 전셋값은 4주째 올라 이번 주 0.12% 상승했다"], "used": [1, 2]})
+    for weeks in (2, 1, 0):
+        day = mon - td_(days=7 * weeks)
+        wl.make(s, uid, jamsil, day, day.date(), ask, Calls())
+    return jamsil.id
 
 
 @contextlib.contextmanager

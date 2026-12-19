@@ -22,6 +22,7 @@ from ..nodes import (
 )
 from ..registry import UiContext, UiError, ui_action, ui_screen
 from . import calc as calc_ui
+from . import home_re_watch
 
 MENU = "home_re"
 TITLE = "우리 집 부동산"
@@ -84,14 +85,15 @@ def home_re(ctx: UiContext) -> dict:
     s, uid = ctx.session, ctx.user.id
     rows = store.assets(s, uid)
     actions = calc_ui._nova_button(ctx, NOVA)
+    watch = home_re_watch.nodes(ctx)  # 4단계 '관심 단지'(DV-16926) — 단지가 없어도 칸과 더하기 줄을 그린다
     if not rows:
         return screen(TITLE, empty_state("home", "내 부동산을 먼저 적어 주세요", button=button("＋ 부동산 더하기", navigate(ASSET))),
                       text("노바에게 말로 적어도 돼요", style="body_small", color="text_muted", align="center"),
-                      _calc_line(), actions=actions, topics=TOPICS, bg="bg_grouped")
+                      *watch, _calc_line(), actions=actions, topics=TOPICS, bg="bg_grouped")
     h = store.household(s, uid)
     mine = [list_item(a.name, supporting=_asset_sub(a), trailing=_chev(), action=navigate(ASSET, id=a.id)) for a in rows]
     mine.append(list_item("＋ 부동산 더하기", action=navigate(ASSET)))
-    return screen(TITLE, *_taxes(h), section("내 부동산"), card(*mine, padding="none"), _calc_line(),
+    return screen(TITLE, *_taxes(h), section("내 부동산"), card(*mine, padding="none"), *watch, _calc_line(),
                   actions=actions, topics=TOPICS, bg="bg_grouped")
 
 

@@ -133,7 +133,8 @@ def test_empty_state_on_top_then_calc_line(client):  # noqa: F811
     assert first["type"] == "empty_state" and first["text"] == "내 부동산을 먼저 적어 주세요"
     assert first["button"]["label"] == "＋ 부동산 더하기" and first["button"]["action"]["route"] == "home_re/asset"
     assert "노바에게 말로 적어도 돼요" in texts(page)
-    [calc] = items(page)
+    add, calc = items(page)  # 4단계 '관심 단지' 칸(DV-16926)은 부동산이 없어도 있다
+    assert add["headline"] == "＋ 관심 단지 더하기"
     assert calc["headline"] == "부동산 계산기 41종" and calc["action"] == {"type": "navigate", "route": "calc", "params": {}}
 
 
