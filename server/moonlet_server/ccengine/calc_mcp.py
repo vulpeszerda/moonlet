@@ -14,7 +14,7 @@ from .permission_mcp import _post, _text
 SERVER_NAME = "moonlet_calc"
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in ("list_calcs", "describe_calc", "calculate"))
 # 우리 집 부동산 대장 도구(LEADER-1434, DV-16923) — 엔진은 노바 대상 정확히 `home_re`에만 허락한다(profile.home_re_allowed)
-HOME_TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in ("list_assets", "save_asset", "delete_asset", "save_household"))
+HOME_TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in ("list_assets", "save_asset", "delete_asset", "save_household", "read_article"))
 
 _MONEY = {"type": "number", "description": "만원"}
 _DATE = {"type": "string", "description": "YYYYMMDD"}
@@ -78,6 +78,11 @@ _TOOLS = [
             "one_house": {"type": "boolean", "description": "1세대 1주택"}, "age": {"type": "integer", "description": "나이(만)"},
             "joint": {"type": "boolean", "description": "부부 공동명의"},
         }},
+    },
+    {
+        "name": "read_article",
+        "description": "기사 링크 하나를 읽어 제목·본문을 돌려준다(DV-16924 기사 해설). 원문은 저장하지 않는다 — 답에는 요약과 링크만 쓴다.",
+        "inputSchema": {"type": "object", "properties": {"url": {"type": "string", "description": "http(s) 기사 주소"}}, "required": ["url"]},
     },
 ]
 OPS = {t["name"] for t in _TOOLS}

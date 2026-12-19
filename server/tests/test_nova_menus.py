@@ -40,7 +40,9 @@ def test_every_nova_button_menu_is_registered_in_app():
 # 앱 배포 없이 낸 메뉴(생일·기념일, LEADER-1344 명세 9절 '서버만') — 앱 화면을 등록하기 전에는 [노바]가 SDUI 노바 새 대화(아래 시험,
 # test_people.test_sdui_nova_new_from_people)로 열린다. 다음 앱 배포 때 앱에 등록하면 여기서 뺀다
 # 요리(LEADER-1358, UX-432 '서버 반영만으로') — test_cooking_nova.test_sdui_nova_new_from_cooking
-SDUI_ONLY = {"people", "cooking"}
+# 우리 집 부동산(LEADER-1434, UX-462 '앱 배포 없음') — 앱 바 [노바](DV-16923)·[노바에게 기사 붙이기](DV-16924) 모두 SDUI 새 대화
+# (test_home_re_article.test_sdui_new_chat_hint_only_from_article_button)
+SDUI_ONLY = {"people", "cooking", "home_re"}
 
 
 def test_sdui_nova_new_is_nova_chat_not_repo_picker(client):  # noqa: F811

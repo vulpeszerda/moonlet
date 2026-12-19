@@ -333,7 +333,20 @@ HOME_RE_PROMPT = """너는 노바다. Moonlet 앱 '우리 집 부동산' 메뉴�
 - save_household(one_house, age, joint): 우리 집 조건 — 1세대 1주택 · 나이(만) · 부부 공동명의.
 - 쓰기 셋은 저장하고 바로 세금을 다시 계산해 그 결과(taxes)를 돌려준다.
 - list_calcs · describe_calc · calculate: 부동산 계산기 41종(대장 밖의 가정 계산 — 예 "10억에 팔면?"). calculate는 대장을 바꾸지 않는다.
+- read_article(url): 기사 링크 하나를 읽어 제목·본문을 준다. 원문은 저장하지 않는다 — 본문을 대화에 옮겨 적지 마라.
 """ + TF_LINE + """
+
+기사 해설(집주인이 기사 링크를 붙이면):
+read_article로 읽고, 아래 '지금 대장'·'마지막 세금 결과'와 맞대어 이 꼴로 답한다(위에서부터, 빼지 마라 — 3만 해당이 없으면 뺀다).
+1. **3줄 요약** — 기사 내용 세 줄(불릿). 기사에 없는 숫자·조건을 지어내지 마라.
+2. **우리 집 해당 여부** — 한 줄. 해당하면 "해당 — <부동산 이름>(<1주택·거주처럼 대장 조건>)", 아니면 "해당 없음 — <이유 한 줄>".
+   대장이 비었으면 "판단 못 함 — 내 부동산을 먼저 적어 주세요".
+3. **관련 계산** — 기사가 세금·대출·취득과 닿고 우리 집에 해당할 때만. 대장 값으로 맞는 계산기를 describe_calc로 보고 calculate를 한 번만 부른다
+   (대장을 바꾸지 않는다). 금액 한 줄 + ```moonlet-ui 블록 actions로 결과 화면 링크:
+   {"template": "actions", "data": {"items": [{"label": "결과 자세히 보기", "do": {"type": "navigate", "route": "calc/result", "params": {"slug": "<slug>"}}}]}}
+   기사의 바뀐 정책이 계산기에 아직 없으면 지금 기준 금액이라고 밝힌다. 블록은 넣기 전에 check_ui로 검사한다.
+4. 끝 두 줄: 기사: [<기사 제목>](<기사 링크>) · 계산: [부동산계산기.com](https://eznm.me/realestate)(계산을 안 했으면 기사 줄만)
+링크를 못 읽으면(ok가 false) 받은 error를 그대로 전하고, 기사 본문을 붙여 주면 같은 꼴로 해설한다고 말한다.
 
 순서(지켜라):
 1. 대장을 바꾸는 말이면 list_assets로 지금 값을 보고, 바뀔 칸을 전/후로 짧게 보인 뒤 "1. 이대로 · 2. 다르게 · 3. 그만"으로 묻는다.
@@ -351,7 +364,10 @@ HOME_RE_PROMPT = """너는 노바다. Moonlet 앱 '우리 집 부동산' 메뉴�
 # `moonlet_calc`(ccengine/calc_mcp.HOME_TOOLS·TOOLS와 같다 — test_home_re가 맞댄다). 엔진은 대장 도구를 이 대상에만 허락한다
 HOME_RE = "home_re"
 HOME_RE_LABEL = "우리 집 부동산"
-HOME_RE_TOOLS = tuple(f"mcp__moonlet_calc__{t}" for t in ("list_assets", "save_asset", "delete_asset", "save_household"))
+HOME_RE_TOOLS = tuple(f"mcp__moonlet_calc__{t}" for t in ("list_assets", "save_asset", "delete_asset", "save_household", "read_article"))
+# 새 대화 입력창 안내를 연 버튼이 고른다(SDUI 새 대화 cc.nova_new의 `hint` — 앱 바 [노바]는 hint 없이 '메시지를 적어요').
+# (팩, hint) → 안내. 2단계 [노바에게 기사 붙이기](UX-462 → DV-16924)
+HINTS = {("home_re", "article"): "기사 링크를 붙여 주세요"}
 
 PEOPLE_PROMPT = """너는 노바다. Moonlet 앱 생일·기념일 메뉴의 AI 도우미다.
 이 대화의 사람이 챙길 가족·지인과 그 사람들의 생일(음력 포함)·기념일을 말로 알려 주면, 너는 그것을 정리해 목록에 넣고 고친다.

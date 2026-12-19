@@ -100,6 +100,16 @@ def _taxes(h, unreflected: bool = False) -> list:
             calc_ui.source()]
 
 
+def _article_button(ctx: UiContext) -> list:
+    """'올해 낼 세금' 카드 아래 [노바에게 기사 붙이기](2단계 기사 해설, UX-462 → DV-16924) — 처음 보는 사람이 찾게, 보조 모양(tonal).
+    앱 바 노바와 같은 대화(대상 home_re, people.py [노바에게 말하기]처럼 navigate chat/new). 앱 바 노바가 보이는 사람에게만(집주인 · 렌더러 34+).
+    이 메뉴는 앱에 노바 앱 화면이 없어 SDUI 새 대화(cc.nova_new)로 열린다 — hint=article이면 입력창 안내가 '기사 링크를 붙여 주세요'."""
+    if not calc_ui._nova_button(ctx, NOVA):
+        return []
+    return [button("노바에게 기사 붙이기", navigate("chat/new", scope=calc_ui.NOVA, target=NOVA, hint="article"), variant="tonal",
+                   width="fill")]
+
+
 def _asset_sub(a) -> str:
     return f"공시 {store.man_text(a.price)} · {store.USE_LABEL.get(a.use, a.use)}"
 
@@ -117,8 +127,8 @@ def home_re(ctx: UiContext) -> dict:
     h = store.household(s, uid)
     mine = [list_item(a.name, supporting=_asset_sub(a), trailing=_chev(), action=navigate(ASSET, id=a.id)) for a in rows]
     mine.append(list_item("＋ 부동산 더하기", action=navigate(ASSET)))
-    return screen(TITLE, *_taxes(h, policy.unreflected(s, uid)), *_policies(s, uid), section("내 부동산"), card(*mine, padding="none"),
-                  *watch, _calc_line(), actions=actions, topics=TOPICS, bg="bg_grouped")
+    return screen(TITLE, *_taxes(h, policy.unreflected(s, uid)), *_article_button(ctx), *_policies(s, uid), section("내 부동산"),
+                  card(*mine, padding="none"), *watch, _calc_line(), actions=actions, topics=TOPICS, bg="bg_grouped")
 
 
 @ui_screen(POLICIES)

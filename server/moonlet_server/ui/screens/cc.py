@@ -1090,8 +1090,8 @@ def nova_new(ctx: UiContext) -> dict:
     return screen(
         nova_packs.TITLE,
         greeting("노바에게 물어봐요", nova_packs.greeting(p), "chat"),
-        composer=composer("text", start_, placeholder="메시지를 적어요", style="card" if ctx.client_version >= SHEET_RENDERER else None,
-                          autofocus=True),
+        composer=composer("text", start_, placeholder=nova_packs.HINTS.get((p.menu, ctx.params.get("hint")), "메시지를 적어요"),
+                          style="card" if ctx.client_version >= SHEET_RENDERER else None, autofocus=True),
         subtitle=p.label,  # 앱 화면 nova.new와 같다(롤플레이는 `롤플레이 · <세션 제목>`)
         # 앱 바 [⋮] — 보내기 전에도 지난 대화로(앱 화면 nova.new와 같다, LEADER-1056). 이미 새 대화라 '새 대화' 줄은 뺀다.
         actions=[icon_button("more_vert", nova_menu({"target": p.menu}, ctx.client_version, nova_packs.TITLE, new=False),
