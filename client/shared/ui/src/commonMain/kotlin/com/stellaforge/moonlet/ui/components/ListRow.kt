@@ -69,6 +69,8 @@ fun ListRow(
     headlineStyled: AnnotatedString? = null,
     /** 아래 줄 글꼴(기본 bodyMedium). 설정 줄의 작은 설명(labelSmall — 자동 백업, UX-434 #8)에 쓴다. */
     supportingStyle: androidx.compose.ui.text.TextStyle? = null,
+    /** 제목 줄 수(기본 [LIST_HEADLINE_LINES]). SDUI `list_item`의 `max_lines` — '바뀐 정책' 기사 제목은 한 줄(DV-17232). */
+    headlineLines: Int = LIST_HEADLINE_LINES,
 ) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
@@ -97,10 +99,10 @@ fun ListRow(
             overline?.let { Text(it.keepWords(), color = c.textMuted, style = type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (headlineStyled != null) Text(
                 headlineStyled, color = if (headlineColor == Color.Unspecified) c.text else headlineColor, style = type.bodyLarge,
-                textDecoration = headlineDecoration, maxLines = LIST_HEADLINE_LINES, overflow = TextOverflow.Ellipsis,
+                textDecoration = headlineDecoration, maxLines = headlineLines, overflow = TextOverflow.Ellipsis,
             ) else Text(
                 headline.keepWords(), color = if (headlineColor == Color.Unspecified) c.text else headlineColor, style = type.bodyLarge,
-                textDecoration = headlineDecoration, maxLines = LIST_HEADLINE_LINES, overflow = TextOverflow.Ellipsis,
+                textDecoration = headlineDecoration, maxLines = headlineLines, overflow = TextOverflow.Ellipsis,
             )
             supporting?.let { Text(it.keepWords(), color = c.textMuted, style = supportingStyle ?: type.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             excerpt?.let {

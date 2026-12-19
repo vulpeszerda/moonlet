@@ -123,6 +123,7 @@ import com.stellaforge.moonlet.ui.components.StatusStyle
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.KeyedRows
 import com.stellaforge.moonlet.ui.components.ListGroup
+import com.stellaforge.moonlet.ui.components.LIST_HEADLINE_LINES
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.LocalListRowSide
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -739,6 +740,8 @@ private fun UiListItem(node: JsonObject, scope: RenderScope, modifier: Modifier)
             headlineColor = uiColor(node.str("color")) ?: Color.Unspecified,
             headlineDecoration = textDecoration(node.str("decoration")),
             mark = node.str("leading_style") == "mark", // 렌더러 22: 좁은 표시 칸(LEADER-629)
+            // 제목 줄 수: 서버가 보낸 max_lines(없으면 두 줄). '바뀐 정책' 기사 제목 한 줄(DV-17232)
+            headlineLines = node.int("max_lines")?.coerceAtLeast(1) ?: LIST_HEADLINE_LINES,
             onClick = if (action.isEmpty()) null else ({ press.click(action) }),
         )
     }
