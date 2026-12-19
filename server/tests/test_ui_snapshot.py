@@ -368,8 +368,10 @@ SNAPSHOTS = [
     ("stock-alerts", "stock/alerts", {}),
     ("stock-alerts-new", "stock/alerts/edit", {"symbol": "000001"}),
     ("stock-alerts-edit", "stock/alerts/edit", {"id": "{stock-alert}"}),
-    ("stock-schedule", "stock/schedule", {"month": "2026-12"}),
+    # 일정 타임라인(LEADER-1432, UX-460): 오늘부터 · 알림이 연 날부터 · ⋮ "달력으로 보기"가 여는 달력
+    ("stock-schedule", "stock/schedule", {}),
     ("stock-schedule-day", "stock/schedule", {"day": "2026-12-25"}),
+    ("stock-schedule-calendar", "stock/schedule", {"view": "calendar", "month": "2026-12"}),
     ("stock-order", "stock/order", {"symbol": "000001", "side": "sell"}),
     ("stock-order-enroll", "stock/order", {"symbol": "000002", "side": "buy"}),
     ("stock-order-pending", "stock/order", {"symbol": "000001", "side": "buy"}),
