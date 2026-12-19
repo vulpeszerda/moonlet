@@ -145,6 +145,12 @@ def create_app(
             if settings.home_re_watch else None
         if home_weekly:
             home_weekly.start()
+        # 우리 집 부동산 정책 영향 알림(LEADER-1434·1435 → DV-16925): 브리핑 '부동산' 이슈 판정 → 대장 세금 다시 계산 → 바뀌면 집주인 Android
+        from .home_re.policy import PolicyWatch
+        home_policy = PolicyWatch(db, app.state.hub, app.state.messenger, claude_ask(settings, nova_packs.MODEL)) \
+            if settings.home_re_watch else None
+        if home_policy:
+            home_policy.start()
         # 주식 AI 에이전트(LEADER-1356, 결정 UP-405~408): 국장·미장 장 시작 전 찬반 토론(보유 + 관심 종목), 9:00 보유 종목 아침 정리 → 집주인 Android
         stock_ai = StockAi(app.state.stock, app.state.hub, app.state.messenger, stock_ai_ask(settings, nova_packs.MODEL)) \
             if settings.stock_ai_watch else None
@@ -215,6 +221,8 @@ def create_app(
             await people_scheduler.close()
         if home_weekly:
             await home_weekly.close()
+        if home_policy:
+            await home_policy.close()
         if stock_ai:
             await stock_ai.close()
         await app.state.files.close()
