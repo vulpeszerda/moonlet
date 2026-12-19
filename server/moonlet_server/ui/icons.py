@@ -135,6 +135,9 @@ ICON_PATHS: dict[str, str] = {
     "calculate": "M19,3H5C3.9,3 3,3.9 3,5v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2V5C21,3.9 20.1,3 19,3zM13.03,7.06L14.09,6l1.41,1.41"
     "L16.91,6l1.06,1.06 -1.41,1.41 1.41,1.41 -1.06,1.06L15.5,9.54l-1.41,1.41 -1.06,-1.06 1.41,-1.41L13.03,7.06zM6.25,7.72h5v1.5h-5V7.72z"
     "M11.5,16h-2v2H8v-2H6v-1.5h2v-2h1.5v2h2V16zM18,17.25h-5v-1.5h5V17.25zM18,14.75h-5v-1.5h5V14.75z",
+    # 우리 집 부동산 메뉴(LEADER-1434, UX-462 — Material Icons apartment. home은 홈 탭과 겹쳐서)
+    "apartment": "M17,11V3H7v4H3v14h8v-4h2v4h8V11H17zM7,19H5v-2h2V19zM7,15H5v-2h2V15zM7,11H5V9h2V11zM11,15H9v-2h2V15zM11,11H9V9h2V11z"
+    "M11,7H9V5h2V7zM15,15h-2v-2h2V15zM15,11h-2V9h2V11zM15,7h-2V5h2V7zM19,19h-2v-2h2V19zM19,15h-2v-2h2V15z",
     # 주식 메뉴(LEADER-1081 — Material Icons trending_up)
     "trending_up": "M16,6l2.29,2.29 -4.88,4.88 -4,-4L2,16.59 3.41,18l6,-6 4,4 6.3,-6.29L22,12V6z",
     # 생일·기념일 메뉴(LEADER-1344, UP-397 — Material Icons cake). 기념일 줄은 있는 favorite

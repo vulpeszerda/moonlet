@@ -1,0 +1,221 @@
+"""우리 집 부동산(집주인 지시 LEADER-1434·1435, 화면 UX-462 시안 2절, 메뉴 결정 LEADER-1436 B안) — 1단계. 전부 SDUI.
+
+  home_re          첫 화면 — 앱 바 [노바] · '올해 낼 세금' 카드(합계 · 세금 줄 · 기준 날짜 줄) · 출처 · '내 부동산' · 계산기 41종 줄.
+                   부동산이 없으면 빈 상태 + [＋ 부동산 더하기]가 맨 위.
+  home_re/asset    부동산 하나 적기·고치기(id 없으면 새로) + 우리 집 조건. [저장하고 세금 다시 계산] → 바로 다시 계산해 들고 돌아간다.
+  home_re/result   세금 줄을 누르면 — 계산기 결과 화면(calc.result_screen)을 그대로 부른다(계산 근거·표가 손 계산과 같다).
+                   이 메뉴 경로라 '부동산 계산기' 권한이 없는 가족도 연다.
+세금은 화면을 열 때 계산하지 않는다 — 대장을 고칠 때 home_re/store.recompute가 계산해 든 것을 그린다(API 한도를 계산기와 함께 쓴다).
+2~4단계가 '바뀐 정책'(세금 카드와 내 부동산 사이)·'관심 단지'(내 부동산 아래)를 더한다. 바탕은 bg_grouped, 목록은 card(padding="none")(#1039).
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from ...calc_forms import FORMS
+from ...home_re import store
+from ...people.dates import today_kst
+from ..nodes import (
+    back, button, call, card, chips, disclosure, empty_state, icon, icon_button, icon_item, list_item, navigate, screen, section, sheet,
+    switch, text, text_field, toast,
+)
+from ..registry import UiContext, UiError, ui_action, ui_screen
+from . import calc as calc_ui
+
+MENU = "home_re"
+TITLE = "우리 집 부동산"
+ASSET = "home_re/asset"
+RESULT = "home_re/result"
+NOVA = "home_re"  # 노바 대상(nova_packs.HOME_RE) — 계산 도구 + 대장 도구
+TOPICS = [MENU]
+KST = timedelta(hours=9)
+
+
+def _chev() -> dict:
+    return icon("chevron_right", color="text_muted")
+
+
+def _calc_line() -> dict:
+    """맨 아래 '부동산 계산기 41종 ›'(LEADER-1436) — 계산기 메뉴로."""
+    return card(list_item(f"부동산 계산기 {len(calc_ui.catalog())}종", trailing=_chev(), action=navigate("calc")), padding="none")
+
+
+def _base_line(h) -> str:
+    """기준 날짜 줄: '2026년 세법 · 개편안 반영 · 12/19 계산'. 계산 API 결과에는 세법 날짜 칸이 없어(UX-462 확인) 보유세 입력의
+    기준연도(올해)·2026 개편안 선반영(켬)과 계산한 날(KST)을 이어 쓴다."""
+    at = h.computed_at + KST
+    year = (h.taxes.get("calcs", {}).get("holding", {}).get("values") or {}).get("baseYear") or at.year
+    return f"{year}년 세법 · 개편안 반영 · {at.month}/{at.day} 계산"
+
+
+def _tax_row(ln: dict) -> dict:
+    if ln["won"] is None:
+        return list_item(ln["title"], supporting=ln.get("error") or "계산하지 못했어요",
+                         trailing=text("다시 계산", style="body_large", color="accent"), action=call("recalc"))
+    return list_item(ln["title"], supporting=ln["when"], trailing=text(store.won_text(ln["won"]), style="body_large", font_weight="semibold"),
+                     action=navigate(RESULT, key=ln["calc"]))
+
+
+def _taxes(h) -> list:
+    t = h.taxes
+    if not t:
+        return [section("올해 낼 세금"), card(text("아직 계산하지 않았어요", style="body_medium", color="text_muted"),
+                                            button("지금 계산", call("recalc"), variant="text"), spacing="xs")]
+    head = store.won_text(t["total"]) if t.get("complete", True) else f"{store.won_text(t['total'])} + 계산 못 한 줄"
+    return [section("올해 낼 세금"),
+            card(text(head, style="title_large", font_weight="bold"),
+                 *[_tax_row(ln) for ln in t["lines"]],
+                 text(_base_line(h), style="body_small", color="text_muted"), spacing="xs"),
+            calc_ui.source()]
+
+
+def _asset_sub(a) -> str:
+    return f"공시 {store.man_text(a.price)} · {store.USE_LABEL.get(a.use, a.use)}"
+
+
+@ui_screen(MENU)
+def home_re(ctx: UiContext) -> dict:
+    s, uid = ctx.session, ctx.user.id
+    rows = store.assets(s, uid)
+    actions = calc_ui._nova_button(ctx, NOVA)
+    if not rows:
+        return screen(TITLE, empty_state("home", "내 부동산을 먼저 적어 주세요", button=button("＋ 부동산 더하기", navigate(ASSET))),
+                      text("노바에게 말로 적어도 돼요", style="body_small", color="text_muted", align="center"),
+                      _calc_line(), actions=actions, topics=TOPICS, bg="bg_grouped")
+    h = store.household(s, uid)
+    mine = [list_item(a.name, supporting=_asset_sub(a), trailing=_chev(), action=navigate(ASSET, id=a.id)) for a in rows]
+    mine.append(list_item("＋ 부동산 더하기", action=navigate(ASSET)))
+    return screen(TITLE, *_taxes(h), section("내 부동산"), card(*mine, padding="none"), _calc_line(),
+                  actions=actions, topics=TOPICS, bg="bg_grouped")
+
+
+@ui_action(MENU, "recalc")
+def recalc(ctx: UiContext):
+    """[지금 계산]·[다시 계산] — 계산 한도·연결 실패로 못 한 줄을 다시."""
+    store.recompute(ctx.session, ctx.user.id, today_kst())
+    ctx.invalidate(MENU)
+
+
+# ---- 부동산 하나 ----
+
+
+def _asset_param(ctx: UiContext):
+    raw = ctx.params.get("id") or ctx.args.get("id")
+    if raw in (None, ""):
+        return None
+    try:
+        a = store.asset(ctx.session, ctx.user.id, int(raw))
+    except (TypeError, ValueError):
+        a = None
+    if a is None:
+        raise UiError("없는 부동산이에요")
+    return a
+
+
+def _s(v) -> str:
+    return "" if v is None else str(int(v) if isinstance(v, float) and v.is_integer() else v)
+
+
+@ui_screen(ASSET)
+def asset_screen(ctx: UiContext) -> dict:
+    a = _asset_param(ctx)
+    h = store.household(ctx.session, ctx.user.id)
+    num = "number"
+    fold = disclosure(
+        "팔 계획 · 임대 · 지분율 · 대출",
+        text_field("sell_date", label="팔 날짜", value=_s(a and a.sell_date), placeholder="예: 20270315", keyboard=num),
+        text_field("sell_price", label="예상 매도가 (만원)", value=_s(a and a.sell_price), keyboard=num),
+        text_field("buy_price", label="취득가 (만원)", value=_s(a and a.buy_price), keyboard=num,
+                   placeholder="양도세 계산에 필요해요"),
+        text_field("deposit", label="임대 보증금 (만원)", value=_s(a and a.deposit), keyboard=num),
+        text_field("rent", label="임대 월세 (만원)", value=_s(a and a.rent), keyboard=num),
+        text_field("share", label="지분율 (%)", value=_s(a.share if a else 100), keyboard=num),
+        text_field("loan", label="대출 잔액 (만원)", value=_s(a and a.loan), keyboard=num),
+    )
+    body = [
+        card(
+            text_field("name", label="이름", value=a.name if a else "", placeholder="예: 잠실 ○○ 84㎡"),
+            text_field("price", label="공시가격 (만원)", value=_s(a and a.price), placeholder="예: 120000", keyboard=num),
+            text_field("acquired", label="취득일", value=_s(a and a.acquired), placeholder="예: 20180512", keyboard=num),
+            section("쓰임"),
+            chips("use", list(store.USES), a.use if a else "live", style="segmented"),
+            switch("city_area", a.city_area if a else True, label="도시지역"),
+            switch("con_area", a.con_area if a else False, label="조정대상지역"),
+            fold,
+            text("팔 계획을 적으면 양도세도, 보증금·월세를 적으면 임대소득세도 계산해요", style="body_small", color="text_muted"),
+            button("저장하고 세금 다시 계산", call("save", id=a.id if a else ""), width="fill"),
+            spacing="sm",
+        ),
+        section("우리 집 조건(모든 부동산 공통)"),
+        card(
+            switch("one_house", h.one_house, label="1세대 1주택"),
+            text_field("age", label="나이 (세)", value=_s(h.age), keyboard=num, placeholder="만 60세 이상이면 종부세 공제"),
+            switch("joint", h.joint, label="부부 공동명의"),
+            spacing="sm",
+        ),
+    ]
+    actions = None
+    if a is not None:
+        actions = [icon_button("more_vert", sheet(a.name, card(
+            icon_item("이 부동산 지우기", "delete", "세금을 다시 계산해요",
+                      call("delete", id=a.id, confirm=f"‘{a.name}’를 지울까요?"), color="danger"),
+            padding="none")), description="메뉴")]
+    return screen("내 부동산", *body, actions=actions, topics=TOPICS, bg="bg_grouped")
+
+
+ASSET_KEYS = ("name", "price", "acquired", "use", "city_area", "con_area", "share", "loan", "sell_date", "sell_price", "buy_price",
+              "deposit", "rent")
+
+
+@ui_action(ASSET, "save")
+def save(ctx: UiContext):
+    """[저장하고 세금 다시 계산] — 부동산 한 줄 + 우리 집 조건을 저장하고 바로 다시 계산해 든 뒤 첫 화면으로."""
+    s, uid, f = ctx.session, ctx.user.id, ctx.form or {}
+    args = {k: f[k] for k in ASSET_KEYS if k in f}
+    raw = ctx.args.get("id")
+    if raw not in (None, ""):
+        args["id"] = raw
+    try:
+        store.save_asset(s, uid, args)
+        store.save_household(s, uid, {k: f[k] for k in ("one_house", "age", "joint") if k in f})
+    except store.HomeError as e:
+        s.rollback()
+        raise UiError(str(e)) from None
+    s.commit()
+    taxes = store.recompute(s, uid, today_kst())
+    ctx.invalidate(MENU)
+    done = "저장하고 세금을 다시 계산했어요" if taxes and taxes.get("complete", True) else "저장했어요. 계산 못 한 세금은 첫 화면에서 다시 눌러 주세요"
+    return [back(), toast(done)]
+
+
+@ui_action(ASSET, "delete")
+def delete(ctx: UiContext):
+    s, uid = ctx.session, ctx.user.id
+    try:
+        name = store.delete_asset(s, uid, ctx.args.get("id"))
+    except store.HomeError as e:
+        s.rollback()
+        raise UiError(str(e)) from None
+    s.commit()
+    store.recompute(s, uid, today_kst())
+    ctx.invalidate(MENU)
+    return [back(), toast(f"‘{name}’를 지웠어요")]
+
+
+# ---- 결과(계산기 결과 화면 그대로) ----
+
+
+@ui_screen(RESULT)
+def result(ctx: UiContext) -> dict:
+    """세금 줄의 계산 결과: 든 결과를 계산기 결과 칸(_RESULTS)에 올리고 calc.result_screen을 그대로 그린다 — 표·계산 근거·출처가
+    손 계산과 같다. 서버를 다시 켜도 대장 결과가 DB에 있어 열린다."""
+    h = store.household(ctx.session, ctx.user.id)
+    kept = ((h.taxes or {}).get("calcs") or {}).get(str(ctx.params.get("key") or ""))
+    if not kept or not kept.get("ok"):  # 대장이 바뀌어 그 줄이 없어졌거나 계산을 못 한 줄 — 계산기 결과 화면의 빈 꼴과 같게
+        return screen("세금 결과", empty_state("info", "계산 결과가 없어요. 첫 화면에서 다시 계산해 주세요"), calc_ui.source(),
+                      max_width=calc_ui.FORM_WIDTH)
+    c = FORMS[kept["slug"]]
+    res = calc_ui.realcalc.Result(ok=True, tables=kept["tables"], basis=kept.get("basis"))
+    calc_ui._keep(ctx.user.id, c, dict(kept["values"]), res)
+    return calc_ui.result_screen(ctx, c)

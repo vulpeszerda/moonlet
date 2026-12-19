@@ -383,7 +383,9 @@ def test_mcp_server_relays_tools(monkeypatch):
     seen = []
     monkeypatch.setattr(calc_mcp, "_post", lambda path, body, env: seen.append((path, body)) or {"ok": True, "calcs": []})
     listed = calc_mcp.handle({"id": 1, "method": "tools/list"}, {})["result"]["tools"]
-    assert [t["name"] for t in listed] == ["list_calcs", "describe_calc", "calculate"]
+    # 계산 셋 + 우리 집 부동산 대장 넷(DV-16923 — 엔진은 대장 도구를 `home_re` 대상에만 싣는다)
+    assert [t["name"] for t in listed] == ["list_calcs", "describe_calc", "calculate", "list_assets", "save_asset", "delete_asset",
+                                           "save_household"]
     out = calc_mcp.handle({"id": 2, "method": "tools/call", "params": {"name": "list_calcs", "arguments": {}}}, {})
     assert seen == [("/v1/hook/calc", {"op": "list_calcs", "args": {}})] and "isError" not in out["result"]
     assert calc_mcp.handle({"id": 3, "method": "tools/call", "params": {"name": "rm"}}, {})["error"]["code"] == -32602

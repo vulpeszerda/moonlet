@@ -55,6 +55,8 @@ def test_card_screens_use_grouped_background(env):
                "admin-secrets", "admin-secrets-add", "admin-secrets-edit", "admin-usage", "admin-usage-logout", "admin-usage-token-none", "admin-usage-token-wait",
                "news", "news-ai", "news-saved", "news-article", "news-pick", "news-pick-mix", "news-pick-off", "news-pick-fail"}
     grouped |= {name for name, route, _ in SNAPSHOTS if route.split("/")[0] in ("stock", "people")}  # 생일·기념일(UX-424 — 회색 바탕 + 흰 카드)
+    # 우리 집 부동산(UX-462 → DV-16923 — 회색 바탕 + 흰 카드). 세금 줄 결과(home_re-result)는 계산기 결과 화면 그대로라 흰 바탕
+    grouped |= {"home_re", "home_re-empty", "home_re-asset", "home_re-asset-new"}
     grouped |= {"rp-director", "rp-director-dim", "rp-saves", "rp-saves-empty"}  # 롤플레이 디렉터·세이브(UX 명세 DV-14883 2·3절 — 회색 바탕 + 흰 카드)
     bgs = {name: r.json().get("bg") for name, r in render_snapshots(env, V3)}
     assert {name for name, bg in bgs.items() if bg == "bg_grouped"} == grouped

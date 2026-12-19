@@ -13,6 +13,11 @@ from .permission_mcp import _post, _text
 
 SERVER_NAME = "moonlet_calc"
 TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in ("list_calcs", "describe_calc", "calculate"))
+# 우리 집 부동산 대장 도구(LEADER-1434, DV-16923) — 엔진은 노바 대상 정확히 `home_re`에만 허락한다(profile.home_re_allowed)
+HOME_TOOLS = tuple(f"mcp__{SERVER_NAME}__{t}" for t in ("list_assets", "save_asset", "delete_asset", "save_household"))
+
+_MONEY = {"type": "number", "description": "만원"}
+_DATE = {"type": "string", "description": "YYYYMMDD"}
 
 _TOOLS = [
     {
@@ -40,6 +45,39 @@ _TOOLS = [
             "slug": {"type": "string", "description": "계산기 slug"},
             "values": {"type": "object", "description": "칸 이름 → 값"},
         }, "required": ["slug", "values"]},
+    },
+    {
+        "name": "list_assets",
+        "description": "우리 집 부동산 대장: 부동산 목록(id·이름·공시가격 만원·취득일·쓰임·도시지역·조정대상지역·지분율·대출·팔 계획·취득가·임대) · "
+                       "우리 집 조건(1세대 1주택·나이·부부 공동명의) · 마지막 세금 결과(줄마다 금액·납부 시기·계산한 때). 고치기 전에 본다.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "save_asset",
+        "description": "부동산 넣기(id 없음 — name·price 필수)·고치기(id). 준 칸만 바꾸고(빈 값은 지움) 저장한 뒤 세금을 바로 다시 계산해 돌려준다.",
+        "inputSchema": {"type": "object", "properties": {
+            "id": {"type": "integer"}, "name": {"type": "string", "description": "예 잠실 ○○ 84㎡"},
+            "price": {**_MONEY, "description": "공시가격(만원)"}, "acquired": {**_DATE, "description": "취득일 YYYYMMDD"},
+            "use": {"type": "string", "enum": ["live", "rent", "empty"], "description": "거주·임대·비어 있음"},
+            "city_area": {"type": "boolean"}, "con_area": {"type": "boolean", "description": "조정대상지역"},
+            "share": {"type": "number", "description": "지분율 %"}, "loan": {**_MONEY, "description": "대출 잔액(만원)"},
+            "sell_date": {**_DATE, "description": "팔 계획 날짜"}, "sell_price": {**_MONEY, "description": "예상 매도가(만원)"},
+            "buy_price": {**_MONEY, "description": "취득가(만원) — 양도세에 필요"},
+            "deposit": {**_MONEY, "description": "임대 보증금(만원)"}, "rent": {**_MONEY, "description": "임대 월세(만원)"},
+        }},
+    },
+    {
+        "name": "delete_asset",
+        "description": "부동산 하나를 지우고 세금을 다시 계산한다.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+    },
+    {
+        "name": "save_household",
+        "description": "우리 집 조건(모든 부동산 공통)을 고치고 세금을 다시 계산한다. 준 칸만 바꾼다.",
+        "inputSchema": {"type": "object", "properties": {
+            "one_house": {"type": "boolean", "description": "1세대 1주택"}, "age": {"type": "integer", "description": "나이(만)"},
+            "joint": {"type": "boolean", "description": "부부 공동명의"},
+        }},
     },
 ]
 OPS = {t["name"] for t in _TOOLS}

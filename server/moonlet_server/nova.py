@@ -64,6 +64,14 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
         if not str(target).startswith(f"{nova_packs.CALC}:") or slug not in FORMS:
             raise UiError("노바가 없는 메뉴예요")
         return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{calc_ui.nova_context(ctx.user.id, slug)}")
+    if p.menu == nova_packs.HOME_RE:
+        # 우리 집 부동산(LEADER-1434·1435, UX-462): 집주인만(계산기 노바와 같다 — 노바 버튼도 집주인에게만). 대상은 정확히 `home_re`.
+        # 맥락은 대장과 마지막 세금 결과(계산기 nova_context와 같은 꼴, 메시지마다 다시)
+        from .home_re import store as home_store
+        ui._owner_only(ctx)
+        if target != nova_packs.HOME_RE:
+            raise UiError("노바가 없는 메뉴예요")
+        return replace(p, prompt=f"{p.prompt}\n\n{home_store.nova_context(ctx.session, ctx.user.id)}")
     if p.menu == nova_packs.COOKING:
         # 요리(LEADER-1358, UX-432): 집주인만(요리 메뉴가 가족에게 켜져 있어도). 대상은 `cooking` 또는 `cooking:<있는 레시피 번호>` —
         # 레시피에서 연 대화는 프롬프트에 그 레시피 번호·이름을 붙인다(계산기 `calc:<slug>`처럼)

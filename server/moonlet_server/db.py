@@ -33,6 +33,7 @@ class Database:
         from .news import models as news_models  # noqa: F401  (브리핑 새 표, LEADER-987)
         from .stock import models as stock_models  # noqa: F401  (주식 새 표, LEADER-1081)
         from .people import models as people_models  # noqa: F401  (생일·기념일 새 표, LEADER-1344)
+        from .home_re import models as home_re_models  # noqa: F401  (우리 집 부동산 새 표, LEADER-1434)
 
         Base.metadata.create_all(self.engine)
 

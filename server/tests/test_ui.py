@@ -217,7 +217,7 @@ def test_owner_home_is_today_and_family_and_all_is_every_menu(client):
     # 'AI 사용량'이 'Claude' 자리(UP-262). 'Claude'는 그 안 화면을 모르는 옛 앱(렌더러 27 이하 — 이 시험은 1)에만 남는다
     # '브리핑'(news, LEADER-987) 다음 '롤플레이'(집주인만, 서재 다음 — 서재는 그 화면을 아는 앱에만, UX 명세 DV-5532)
     keys = ["tf", "admin.cc", "messages", "checklist", "studio", "studio.private", "news", "roleplay", "calc", "stock", "people", "cooking",
-            "admin.remote", "vpn", "admin.usage", "admin.claude", "admin.secrets", "admin.members", "admin.roles"]
+            "home_re", "admin.remote", "vpn", "admin.usage", "admin.claude", "admin.secrets", "admin.members", "admin.roles"]
     assert _menu_keys(nodes) == ["me", *keys]
     # 데스크톱 사이드바는 /me의 메뉴 순서와 묶음 제목을 그대로 그린다 — '전체'와 같은 순서·묶음
     menus = client.get("/api/me", headers=owner).json()["menus"]
