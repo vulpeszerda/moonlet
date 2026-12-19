@@ -137,6 +137,14 @@ def create_app(
         people_scheduler = PeopleScheduler(db, app.state.hub, app.state.messenger, app.state.people_ask) if settings.people_watch else None
         if people_scheduler:
             people_scheduler.start()
+        # 우리 집 부동산 관심 단지 주간 브리핑(DV-16926): 월요일 7:30부터 단지마다 뉴스 요약(AI 한 번)·매수 총비용 → 집주인 Android.
+        # 단지를 넣거나 고칠 때 화면이 home_weekly.kick으로 이번 주 것을 바로 만든다. 끄면 None(화면은 만들지 않고 저장만)
+        from .home_re import watch as home_watch
+        from .home_re.weekly import HomeWeekly
+        home_weekly = app.state.home_weekly = HomeWeekly(db, app.state.hub, app.state.messenger, home_watch.claude(settings)) \
+            if settings.home_re_watch else None
+        if home_weekly:
+            home_weekly.start()
         # 주식 AI 에이전트(LEADER-1356, 결정 UP-405~408): 국장·미장 장 시작 전 찬반 토론(보유 + 관심 종목), 9:00 보유 종목 아침 정리 → 집주인 Android
         stock_ai = StockAi(app.state.stock, app.state.hub, app.state.messenger, stock_ai_ask(settings, nova_packs.MODEL)) \
             if settings.stock_ai_watch else None
@@ -205,6 +213,8 @@ def create_app(
             await stock_watch.close()
         if people_scheduler:
             await people_scheduler.close()
+        if home_weekly:
+            await home_weekly.close()
         if stock_ai:
             await stock_ai.close()
         await app.state.files.close()

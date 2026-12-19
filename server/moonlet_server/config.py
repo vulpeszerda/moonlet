@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     news_watch: bool = True
     # 생일·기념일 예약(people/scheduler.py, LEADER-1344 · UP-397): 매일 8:55 KST 선물·초안 만들기, 9:00 집주인 Android 알림. 시험은 끈다.
     people_watch: bool = True
+    # 우리 집 부동산 관심 단지 주간 브리핑(home_re/weekly.py, DV-16926): 월요일 7:30 KST부터 단지마다 만들고 집주인 Android 알림. 시험은 끈다.
+    home_re_watch: bool = True
     # 파일 노바 주간 정리안(files_tidy.py, LEADER-1362 3번 · UP-419): 기본 일요일 10:00 KST 다운로드·데스크톱 정리안 → 집주인 Android. 시험은 끈다.
     files_tidy_watch: bool = True
     # 주식 AI 에이전트(stock/ai_agent.py, LEADER-1356): 국장·미장 장 시작 전 찬반 토론, 9:00 KST 보유 종목 아침 정리 → 집주인 Android. 시험은 끈다.
