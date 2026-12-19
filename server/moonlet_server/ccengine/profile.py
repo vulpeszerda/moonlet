@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import worker
 from .calc_mcp import SERVER_NAME as CALC_SERVER
+from .calc_mcp import HOME_TOOLS as HOME_RE_TOOLS
 from .calc_mcp import TOOLS as CALC_TOOLS
 from .cooking_mcp import SERVER_NAME as COOKING_SERVER
 from .cooking_mcp import TOOLS as COOKING_TOOLS
@@ -71,6 +72,8 @@ TF_SERVER = "moonlet_tf"
 NOVA_NEWS_TARGETS = frozenset({"news"})
 # 부동산 계산기 도구(CALC_TOOLS, calc_mcp.py)를 여는 노바 대상 — `calc`(메뉴 전체)와 `calc:<slug>`(그 계산기에서 연 대화)만(LEADER-1047)
 NOVA_CALC = "calc"
+# 우리 집 부동산(LEADER-1434, DV-16923): 대상 정확히 `home_re` — 계산 도구(CALC_TOOLS) + 대장 도구(HOME_RE_TOOLS, 같은 moonlet_calc 서버)
+NOVA_HOME_RE = "home_re"
 # 주식 도구(STOCK_TOOLS, stock_mcp.py — 읽기 + 주문 초안, 보내기 없음)를 여는 노바 대상 — `stock`(홈)과 `stock:<종목 코드>`(종목 화면에서 연 대화)만(LEADER-1141)
 NOVA_STOCK = "stock"
 # 롤플레이 도구(RP_TOOLS, rp_mcp.py — 그 세션 plays/<번호>/ 설정 읽기·고치기)를 여는 노바 대상 — `rp:<세션 번호>`만(LEADER-1210, AR-63 P2)
@@ -85,7 +88,7 @@ NOVA_COOKING = "cooking"
 NOVA_FILES = "files"
 # 파일 보내기(SHARE_TOOLS, share_mcp.py — 글 파일을 대화 보낸 파일 폴더에 쓰고 📎 줄)는 노바면 대상과 상관없이 연다(LEADER-1304 — 모든 노바 팩).
 # 가족 대화는 서버가 싣지 않고, 엔진 훅(Engine.share_file)도 하네스 sender가 있으면 거절한다
-ENGINE_TOOLS = (TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS + SHARE_TOOLS + PEOPLE_TOOLS + COOKING_TOOLS
+ENGINE_TOOLS = (TF_TOOLS + NEWS_TOOLS + CALC_TOOLS + HOME_RE_TOOLS + STOCK_TOOLS + RP_TOOLS + RP_HOME_TOOLS + SHARE_TOOLS + PEOPLE_TOOLS + COOKING_TOOLS
                 + FILES_TOOLS)  # 훅 API에 닿는 엔진 창구 도구 — 실은 턴에만 창구 env를 넘긴다
 # 엔진 MCP 서버가 훅 API에 닿는 값 — 에이전트가 물려받은 env에서 이름으로 넘긴다(설정 파일에 값을 쓰지 않는다, DV-618)
 MCP_ENV = ("MOONLET_CC_URL", "MOONLET_CC_HOOK_TOKEN", "MOONLET_CC_SESSION", "MOONLET_CC_TURN")
@@ -141,6 +144,8 @@ class AgentProfile:
             out += NEWS_TOOLS
         if calc_allowed(scope, target):
             out += CALC_TOOLS
+        if home_re_allowed(scope, target):
+            out += HOME_RE_TOOLS
         if stock_allowed(scope, target):
             out += STOCK_TOOLS + WEB_TOOLS
         if rp_allowed(scope, target):
@@ -205,10 +210,15 @@ def calc_allowed(scope: str | None, target: str | None) -> bool:
     t = target or ""
     if scope != NOVA:
         return False
-    if t == NOVA_CALC:
+    if t in (NOVA_CALC, NOVA_HOME_RE):  # 우리 집 부동산 노바도 계산 도구를 쓴다(DV-16923)
         return True
     slug = t.removeprefix(f"{NOVA_CALC}:")
     return t.startswith(f"{NOVA_CALC}:") and bool(slug) and ":" not in slug
+
+
+def home_re_allowed(scope: str | None, target: str | None) -> bool:
+    """우리 집 부동산 대장 도구(HOME_RE_TOOLS)를 쓸 수 있는 세션: 노바 대상 정확히 `home_re`만. 계산기 대화(`calc…`)·그리핀은 안 된다."""
+    return scope == NOVA and (target or "") == NOVA_HOME_RE
 
 
 def stock_allowed(scope: str | None, target: str | None) -> bool:

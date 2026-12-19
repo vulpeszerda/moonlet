@@ -36,7 +36,7 @@ FEATURES: tuple[Feature, ...] = (
     # 앱 안 알림센터(UP-90). 키는 역할 데이터가 기대므로 옛 이름 messages 그대로 둔다.
     Feature("messages", "알림", "work", 12, "notifications"),
     Feature("checklist", "할 일", "work", 13, "task_alt"),
-    Feature("vpn", "VPN", "device", 31, "open_in_new"),
+    Feature("vpn", "VPN", "device", 32, "open_in_new"),
     # AI 이미지(2단계부터 영상·쇼츠) 만들기 — 가족용 sfw 기록(tools.py, 설계 AR-19). 화면 ui/screens/studio.py.
     # 막대 pin=4 — 브리핑(pin=3) 뒤라, 브리핑 권한이 있는 집주인에게는 '전체'로 밀리고 브리핑이 없는 Crew는 지금처럼 막대에(LEADER-1033, UX-298).
     Feature("studio", "미디어 스튜디오", "media", 20, "image", pin=4),
@@ -58,6 +58,11 @@ FEATURES: tuple[Feature, ...] = (
     # 부동산 계산기와 같이 역할 권한 메뉴 — Captain만 자동으로 갖고, 가족은 '역할' 화면 스위치로 연다(UP-395 3).
     # 주식·생일 다음(생일·기념일 PR이 먼저 27을 가져감).
     Feature("cooking", "요리", "life", 28, "restaurant"),
+    # 우리 집 부동산 — 자산 대장 + 올해 낼 세금(1단계), 뒤에 바뀐 정책·관심 단지·기사 해설(집주인 지시 LEADER-1434·1435, 화면 UX-462,
+    # 메뉴 자리 LEADER-1436 B안 — '생활' 요리 다음). 화면 ui/screens/home_re.py. 막대 고정 없음. 부동산 계산기와 같이 역할 권한 메뉴 —
+    # Captain만 자동, Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다(UP-298 A). 가족에게 켜면 각자 자기 대장(owner_user_id).
+    # 순번 29를 쓰려고 '기기·연결' 셋(파일·원격 조종·VPN)을 1씩 뒤로 밀었다(묶음 순서 assert).
+    Feature("home_re", "우리 집 부동산", "life", 29, "apartment"),
     Feature("admin.members", "구성원", "admin", 42, "person"),
     Feature("admin.roles", "역할", "admin", 43, "star"),
 )
@@ -78,9 +83,9 @@ OWNER_FEATURES: tuple[Feature, ...] = (
     Feature("roleplay", "롤플레이", "media", 24, "theater_comedy"),
     # 파일 탐색기(집주인 지시 LEADER-965, 설계 AR-51, 화면 UP-281 안 B): 맥미니·데스크톱 기기의 파일 보기·올리기·받기.
     # 네이티브 화면(앱)이고 API는 routers/files.py. 그 화면을 아는 앱(렌더러 FILES_RENDERER)에만 메뉴에 보인다(views.shown_keys).
-    Feature("files", "파일", "device", 29, "folder"),
+    Feature("files", "파일", "device", 30, "folder"),
     # 맥미니의 AI가 Windows PC를 조종하는 것(rc.py)의 상태·기록·[모두 끊기]. 서버 정의 화면(ui/screens/remote.py).
-    Feature("admin.remote", "원격 조종", "device", 30, "computer"),
+    Feature("admin.remote", "원격 조종", "device", 31, "computer"),
     # 이 맥의 Claude Code 세션을 앱에서 연다(설계 AR-30). 화면 ui/screens/cc.py, 엔진은 따로 도는 ccengine(cc.py가 부른다).
     # 메뉴 이름은 집주인 결정 UP-189("그리핀"). 키 admin.cc와 코드 이름은 그대로.
     Feature("admin.cc", "그리핀", "work", 11, "terminal", pin=1),

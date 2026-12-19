@@ -149,7 +149,7 @@ def fixed_today(monkeypatch):
 def test_menu_after_stock_captain_only(client):  # noqa: F811
     owner = login(client, OWNER)
     menus = [m for m in client.get("/api/me", headers=owner).json()["menus"] if m["group_title"] == "생활"]
-    assert [m["key"] for m in menus] == ["calc", "stock", "people", "cooking"]
+    assert [m["key"] for m in menus] == ["calc", "stock", "people", "cooking", "home_re"]  # 우리 집 부동산은 요리 다음(LEADER-1436 B)
     assert menus[2]["title"] == "생일·기념일" and menus[2]["icon"] == "cake"
     assert all("people" not in r.default_permissions for r in SYSTEM_ROLES if r.key != "captain")
     assert ("crew", "people") not in DEFAULT_ADDITIONS

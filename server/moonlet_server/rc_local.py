@@ -104,6 +104,7 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
     # 손 계산과 같은 길(같은 API 키·한도, 같은 _FORMS·_RESULTS)을 타게 계산은 이 서버 프로세스에서 한다. 노바 계산기 대화는 집주인만이라 집주인 몫으로 든다
     @app.post("/calc/{op}")
     async def calc(op: str, body: CalcRequest):
+        from .home_re import store as home_store
         from .ui.registry import UiError
         from .ui.screens import calc as calc_ui
         try:
@@ -116,9 +117,28 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
                 if owner is None:
                     return JSONResponse({"error": "no_owner", "detail": "집주인 계정이 없어요"}, status_code=409)
                 return {"ok": True, "data": await calc_ui.nova_calculate(owner, body.slug, body.values)}
+            if op in home_store.OPS:
+                # 우리 집 부동산 대장(LEADER-1434, DV-16923) — 엔진이 대상 `home_re`(집주인만 여는 노바)인지 봤다. 집주인 대장을 다룬다.
+                # 쓰기는 다시 계산(외부 API, asyncio.run)까지 하니 스레드에서. 쓰면 첫 화면을 연 기기가 다시 받게 알린다
+                owner = _owner_id(public_app)
+                if owner is None:
+                    return JSONResponse({"error": "no_owner", "detail": "집주인 계정이 없어요"}, status_code=409)
+
+                def run() -> dict:
+                    from .people.dates import today_kst
+                    with public_app.state.db.open() as s:
+                        return home_store.nova(s, owner, op, body.args, today_kst())
+
+                data = await asyncio.to_thread(run)
+                if data.get("ok") and op in home_store.WRITE_OPS:
+                    try:
+                        await public_app.state.hub.broadcast({"type": "ui", "topics": ["home_re"]}, user_ids={owner})
+                    except Exception:  # 화면 갱신 알림은 덤
+                        log.warning("home_re: 갱신 알림을 보내지 못함")
+                return {"ok": True, "data": data}
         except UiError as e:
             return {"ok": True, "data": {"ok": False, "error": str(e)}}
-        return JSONResponse({"error": "bad_op", "detail": "op는 list·describe·calculate예요"}, status_code=404)
+        return JSONResponse({"error": "bad_op", "detail": "op는 list·describe·calculate·home_*예요"}, status_code=404)
 
     # 주식 노바 도구(LEADER-1141, UX-334) — 엔진 훅 `/v1/hook/stock`(ccengine/stockdesk.py)이 부른다. 조회는 주식 화면과 같은 service 함수,
     # 주문은 초안만(ui/screens/stock_nova.py). 노바 주식 대화는 집주인만이라 집주인 몫으로 든다. 토스는 동기라 스레드에서
@@ -275,6 +295,7 @@ class StockRequest(BaseModel):
 class CalcRequest(BaseModel):
     slug: str = Field(default="", max_length=40)
     values: dict[str, Any] = {}
+    args: dict[str, Any] = {}  # 우리 집 부동산 대장 도구(home_*)의 인자
 
 
 def _owner_id(public_app: FastAPI) -> int | None:

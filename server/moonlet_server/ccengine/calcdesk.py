@@ -13,6 +13,8 @@ from . import screen as link
 from .errors import EngineError
 
 OPS = {"list_calcs": "list", "describe_calc": "describe", "calculate": "calculate"}
+# 우리 집 부동산 대장(LEADER-1434, DV-16923) — 대상 `home_re`만. 서버 로컬 창구 /calc/home_*에 인자를 그대로 넘긴다
+HOME_OPS = {"list_assets": "home_list", "save_asset": "home_save", "delete_asset": "home_delete", "save_household": "home_household"}
 
 
 async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
@@ -21,13 +23,19 @@ async def call(engine, sid: int, turn_id: int, op: str, args: dict) -> dict:
     s = engine.store.session(sid)
     if not s or not profile.calc_allowed(s["scope"], s["scope_target"]):
         return {"ok": False, "error": "이 대화는 부동산 계산기를 쓸 수 없다"}
-    path = OPS.get(op)
-    if path is None:
-        return {"ok": False, "error": "op는 list_calcs·describe_calc·calculate다"}
-    values = args.get("values") or {}
-    if not isinstance(values, dict):
-        return {"ok": False, "error": "values는 {칸 이름: 값} 꼴이어야 한다"}
-    body = {"slug": str(args.get("slug") or "")[:40], "values": values}
+    if op in HOME_OPS:
+        if not profile.home_re_allowed(s["scope"], s["scope_target"]):
+            return {"ok": False, "error": "이 대화는 우리 집 부동산 대장을 쓸 수 없다"}
+        body = {"args": {k: v for k, v in (args or {}).items() if k != "values"}}
+        path = HOME_OPS[op]
+    else:
+        path = OPS.get(op)
+        if path is None:
+            return {"ok": False, "error": "op는 list_calcs·describe_calc·calculate·list_assets·save_asset·delete_asset·save_household다"}
+        values = args.get("values") or {}
+        if not isinstance(values, dict):
+            return {"ok": False, "error": "values는 {칸 이름: 값} 꼴이어야 한다"}
+        body = {"slug": str(args.get("slug") or "")[:40], "values": values}
     try:
         out = await asyncio.to_thread(link.request, engine.cfg.rc_url, engine.cfg.rc_token_file, "POST", f"/calc/{path}", body)
     except EngineError as e:

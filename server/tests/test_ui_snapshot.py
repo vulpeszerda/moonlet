@@ -317,6 +317,13 @@ SNAPSHOTS = [
     ("calc-form-holding", "calc/form", {"slug": "holding"}),
     ("calc-result-acquisition", "calc/result", {"slug": "acquisition"}),
     ("calc-result-loan", "calc/result", {"slug": "loan"}),
+    # 우리 집 부동산 1단계(LEADER-1434·1435, UX-462 시안 2절 → DV-16923): 빈 상태 · 첫 화면(세금 넷 — 보유세 둘·임대·양도) ·
+    # 부동산 고치기 · 새로 적기 · 세금 줄을 누른 결과(계산기 결과 화면 그대로). 세금은 가짜 API(test_home_re.fake_api)
+    ("home_re-empty", "home_re", {}),
+    ("home_re", "home_re", {}),
+    ("home_re-asset", "home_re/asset", {"id": "{home_re-officetel}"}),
+    ("home_re-asset-new", "home_re/asset", {}),
+    ("home_re-result", "home_re/result", {"key": "holding"}),
     # 요리(LEADER-1343, UX-422 안 A): A1 첫 화면(이번 주 · 레시피북 · 실패 줄, [＋ 넣기] → -fabsheet A2) · A3 넣기 · A4 장조림(#401 재료 둘 맞춤 띠,
     # ⋮ -menusheet · 재료 줄 -havesheet A5 · [이번 주에 해 먹기] -buysheet A6) · 옮긴 바질페스토 · A7 입력 · 결과. AI는 가짜(cooking_fixtures)
     ("cooking", "cooking", {}),
@@ -974,6 +981,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     studio_ids |= stock_ids
     studio_ids |= fill_people(client.app, owner_id)
     studio_ids |= fill_cooking(client, owner, owner_id)
+    studio_ids |= fill_home_re(client.app, owner_id)
 
     out = []
     for name, route, params in SNAPSHOTS:
@@ -991,6 +999,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 stock_scene(client.app, name, stock_ids), \
                 stock_ai_scene(client.app, name, owner_id), \
                 people_scene(route, name), \
+                home_re_scene(name), \
                 morning_scene(client.app.state.settings, name in ("home.morning", "home.birthday")), \
                 home_people_scene(name), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
@@ -1088,6 +1097,34 @@ def people_scene(route: str, name: str):
     from moonlet_server.ui.screens import people as people_screen
     with mock.patch.object(people_screen, "_today", lambda: PEOPLE_TODAY), \
             (mock.patch.object(people_store, "people", lambda s, uid: []) if name == "people-empty" else contextlib.nullcontext()):
+        yield
+
+
+def fill_home_re(app, uid) -> dict[str, str]:
+    """우리 집 부동산 장면(UX-462 시안 첫 화면의 두 곳): 거주 아파트 + 임대 중·팔 계획 있는 오피스텔. 세금은 가짜 API로 계산해 든다."""
+    from moonlet_server.home_re import store as home_store
+    from moonlet_server.people.dates import today_kst
+
+    from test_home_re import fake_api
+    with app.state.db.open() as s, fake_api():
+        home_store.save_asset(s, uid, {"name": "반포 ○○아파트", "price": 120000, "acquired": "20180512", "use": "live"})
+        office = home_store.save_asset(s, uid, {"name": "마포 ○○오피스텔", "price": 32000, "acquired": "20200310", "use": "rent",
+                                                "deposit": 10000, "rent": 100, "sell_date": "20270315", "sell_price": 45000,
+                                                "buy_price": 30000})
+        home_store.save_household(s, uid, {"one_house": False, "age": 52})
+        s.commit()
+        home_store.recompute(s, uid, today_kst())
+        return {"{home_re-officetel}": str(office.id)}
+
+
+@contextlib.contextmanager
+def home_re_scene(name: str):
+    """home_re-empty만: 대장을 빈 목록으로(빈 상태 장면)."""
+    if name != "home_re-empty":
+        yield
+        return
+    from moonlet_server.home_re import store as home_store
+    with mock.patch.object(home_store, "assets", lambda s, uid: []):
         yield
 
 
