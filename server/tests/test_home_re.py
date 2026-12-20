@@ -151,7 +151,7 @@ def test_one_home_shows_property_and_synth_lines_total_base_line_source(client):
     page = screen(client, owner, "home_re", ui=R34)
     assert page["actions"][0]["action"]["params"] == {"scope": "nova", "target": "home_re"}  # 앱 바 노바
     t = texts(page)
-    assert t[0] == "1,101만원"  # 합계 11,014,200원
+    assert t[0] == "1,102만원"  # 합계 = 보이는 줄 합 622+480(원 합 11,014,200을 한 번에 반올림한 1,101이 아니다, issue #1124)
     rows = items(page)
     tax = {r["headline"]: r for r in rows}
     assert tax["재산세"]["supporting"] == "7월 · 9월" and tax["재산세"]["trailing"]["text"] == "622만원"  # 11,014,200 − 4,795,200
@@ -183,8 +183,20 @@ def test_rent_and_sale_plan_add_lines(client):  # noqa: F811
     assert tax["예상 양도소득세"]["trailing"]["text"] == "6,480만원"
     t = texts(screen(client, owner, "home_re"))
     assert t[0] == "7,680만원"  # 11,014,200 + 980,000 + 64,801,000 = 76,795,200
-    # 합계 바로 아래 나눔 줄(issue #1120): 해마다(보유세+임대소득세 11,994,200) + 팔 때(양도세 64,801,000)
-    assert t[1] == "해마다 1,199만원 + 팔 때 6,480만원(예상)"
+    # 합계 바로 아래 나눔 줄(issue #1120): 해마다(재산세+종부세+임대소득세) + 팔 때(양도세 64,801,000).
+    # 줄에 보이는 값(622+480+98)을 더한다 — 원 합 11,994,200을 한 번에 반올림한 1,199가 아니다(issue #1124).
+    assert t[1] == "해마다 1,200만원 + 팔 때 6,480만원(예상)"
+
+
+def test_split_line_and_head_add_shown_row_values():
+    """줄마다 반올림하면 합이 1만원 어긋나는 값(issue #1124): 합계 = 해마다 + 팔 때 = 세금 줄 합."""
+    # 줄마다 622·480·98만원으로 보이지만, 원 합 11,985,000을 한 번에 반올림하면 1,198만원이 된다
+    lines = [{"calc": "holding", "won": 6_215_000}, {"calc": "holding", "won": 4_795_000},
+             {"calc": "houserent", "won": 975_000}, {"calc": "transfer:2", "won": 64_801_000}]
+    assert [store.won_text(ln["won"]) for ln in lines] == ["622만원", "480만원", "98만원", "6,480만원"]
+    assert store.won_text(11_985_000) == "1,198만원"
+    assert home_re_ui._split_line(lines) == "해마다 1,200만원 + 팔 때 6,480만원(예상)"
+    assert home_re_ui._shown_sum(lines) == "7,680만원"
 
 
 def test_split_line_marks_side_with_failed_rows():
