@@ -82,6 +82,18 @@ def _tax_row(ln: dict) -> dict:
                      action=navigate(RESULT, key=ln["calc"]))
 
 
+def _shown_sum(lines: list[dict]) -> str:
+    """세금 줄에 보이는 금액을 더한 글(issue #1124) — 원 합을 한 번에 반올림하면 줄 합과 1만원씩 어긋난다.
+    줄마다 won_text처럼 만원으로 반올림해 더한다(만원 아래 줄은 그 줄 글처럼 원 그대로)."""
+    total = 0
+    for ln in lines:
+        if ln["won"] is None:
+            continue
+        man = round(ln["won"] / 10_000)
+        total += man * 10_000 if man else ln["won"]
+    return store.won_text(total)
+
+
 def _split_line(lines: list[dict]) -> str | None:
     """합계 아래 '해마다 1,200만원 + 팔 때 6,480만원(예상)'(issue #1120) — 양도세 줄이 있을 때만.
     계산 못 한 줄은 합에서 빼고, 그 쪽 금액 뒤에 '+'(합계의 '+ 계산 못 한 줄'과 같은 뜻)."""
@@ -91,8 +103,7 @@ def _split_line(lines: list[dict]) -> str | None:
     rest = [ln for ln in lines if not ln["calc"].startswith("transfer")]
 
     def part(ls: list[dict]) -> str:
-        won = sum(ln["won"] for ln in ls if ln["won"] is not None)
-        return store.won_text(won) + ("+" if any(ln["won"] is None for ln in ls) else "")
+        return _shown_sum(ls) + ("+" if any(ln["won"] is None for ln in ls) else "")
 
     return f"해마다 {part(rest)} + 팔 때 {part(sell)}(예상)"
 
@@ -103,11 +114,11 @@ def _taxes(h, unreflected: bool = False) -> list:
         return [section("우리 집 세금"), card(text("아직 계산하지 않았어요", style="body_medium", color="text_muted"),
                                             button("지금 계산", call("recalc"), variant="text"), spacing="xs")]
     if t.get("complete", True):
-        head = store.won_text(t["total"])
+        head = _shown_sum(t["lines"])
     elif all(ln["won"] is None for ln in t["lines"]):  # 한 줄도 못 했으면 '0원 + …'이 아니라 못 했다고만
         head = "계산하지 못했어요"
     else:
-        head = f"{store.won_text(t['total'])} + 계산 못 한 줄"
+        head = f"{_shown_sum(t['lines'])} + 계산 못 한 줄"
     split = _split_line(t["lines"]) if head != "계산하지 못했어요" else None
     return [section("우리 집 세금"),
             card(text(head, style="title_large", font_weight="bold"),

@@ -97,7 +97,7 @@ def test_reform_article_recomputes_lists_policy_and_pushes_owner(client):  # noq
     row = next(r for r in items(page) if r["headline"].startswith("종부세 1주택"))
     assert row["supporting"].endswith(" · 우리 집 −86만원") and row["max_lines"] == 1
     assert row["action"] == {"type": "open_url", "url": "https://mk.example/reform"}
-    assert texts(page)[0] == "1,015만원"  # 다시 계산한 합계
+    assert texts(page)[0] == "1,016만원"  # 다시 계산한 합계 = 보이는 줄 합 622+394(issue #1124)
     assert not any("계산 반영 전" in (t or "") for t in texts(page))
     # 같은 이슈는 다시 판정하지 않고, 새 이슈가 없으면 AI를 부르지 않는다
     with fake_api() as sent:
