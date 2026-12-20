@@ -244,7 +244,7 @@ def recheck(s, uid: int, now: datetime) -> Tell | None:
         return None
     latest = s.get(HomePolicy, checks[-1].policy_id)
     more = f" 외 {len(checks) - 1}건" if len(checks) > 1 else ""
-    return Tell(uid, f"세법 개정 반영 — 우리 집 올해 세금 {delta_text(before, after)}", f"{latest.title}{more}")
+    return Tell(uid, f"세법 개정 반영 — 우리 집 세금 {delta_text(before, after)}", f"{latest.title}{more}")
 
 
 def tick(db, ask: Ask | None, now: datetime | None = None) -> Tick:

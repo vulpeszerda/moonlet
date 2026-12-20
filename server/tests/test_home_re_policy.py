@@ -85,7 +85,7 @@ def test_reform_article_recomputes_lists_policy_and_pushes_owner(client):  # noq
         done = policy.tick(db, ask, NOW)
     assert done.judged == 1 and done.recomputed == 1 and [s for s, _ in sent] == ["holding"]
     [tell] = done.tells
-    assert tell.user_id == 1 and tell.title == "세법 개정 반영 — 우리 집 올해 세금 −86만원"
+    assert tell.user_id == 1 and tell.title == "세법 개정 반영 — 우리 집 세금 −86만원"
     assert tell.body.startswith("종부세 1주택 공제")
     with db.open() as s:
         verdict = {p.issue_id: p.change for p in s.query(HomePolicy)}
@@ -121,7 +121,7 @@ def test_same_amount_marks_unreflected_then_next_day_change_notifies(client):  #
         assert policy.tick(db, Ask(), NOW + timedelta(minutes=10)).recomputed == 0 and sent == []
     with reformed(120_000), fake_api():  # 다음 날 계산 API가 개정을 반영
         done = policy.tick(db, Ask(), NOW + timedelta(days=1))
-    assert [t.title for t in done.tells] == ["세법 개정 반영 — 우리 집 올해 세금 −12만원"]
+    assert [t.title for t in done.tells] == ["세법 개정 반영 — 우리 집 세금 −12만원"]
     page = page_of(client, owner)
     assert not any("계산 반영 전" in (t or "") for t in texts(page))
     assert "바뀐 정책" in [n.get("title") for n in page["body"] if n["type"] == "section"]
@@ -173,9 +173,9 @@ def test_deliver_sends_android_push_that_opens_menu(client):  # noqa: F811
     sent = []
     msg = mock.Mock(send=lambda *a, **k: sent.append((a, k)))
     w = policy.PolicyWatch(client.app.state.db, None, msg)
-    asyncio.run(w.deliver(policy.Tick(tells=[policy.Tell(1, "세법 개정 반영 — 우리 집 올해 세금 −86만원", "기사")])))
+    asyncio.run(w.deliver(policy.Tick(tells=[policy.Tell(1, "세법 개정 반영 — 우리 집 세금 −86만원", "기사")])))
     [(args, kw)] = sent
-    assert args == (1, "세법 개정 반영 — 우리 집 올해 세금 −86만원", "기사")
+    assert args == (1, "세법 개정 반영 — 우리 집 세금 −86만원", "기사")
     assert kw == {"kind": "home_re", "platforms": {"android"}, "link": {"menu": "home_re", "route": "home_re", "params": "{}"}}
 
 
