@@ -74,11 +74,23 @@ def _policies(s, uid: int) -> list:
     return [section("바뀐 정책"), card(*shown, padding="none")]
 
 
+def _tax_won(won: int | None) -> str:
+    """세금 카드의 금액 글(issue #1128): 1억 이상도 만원까지 '1억 2,500만원'(만원 자리가 0이면 '1억원').
+    '1.2억'으로 줄이면 합계와 줄의 합이 어긋나 보여서다. 1억 아래·0원·만원 아래·None은 won_text와 같다."""
+    if won is None:
+        return store.won_text(won)
+    man = round(won / 10_000)
+    if man < 10_000:
+        return store.won_text(won)
+    eok, rest = divmod(man, 10_000)
+    return f"{eok:,}억 {rest:,}만원" if rest else f"{eok:,}억원"
+
+
 def _tax_row(ln: dict) -> dict:
     if ln["won"] is None:
         return list_item(ln["title"], supporting=ln.get("error") or "계산하지 못했어요",
                          trailing=text("다시 계산", style="body_large", color="accent"), action=call("recalc"))
-    return list_item(ln["title"], supporting=ln["when"], trailing=text(store.won_text(ln["won"]), style="body_large", font_weight="semibold"),
+    return list_item(ln["title"], supporting=ln["when"], trailing=text(_tax_won(ln["won"]), style="body_large", font_weight="semibold"),
                      action=navigate(RESULT, key=ln["calc"]))
 
 
@@ -91,7 +103,7 @@ def _shown_sum(lines: list[dict]) -> str:
             continue
         man = round(ln["won"] / 10_000)
         total += man * 10_000 if man else ln["won"]
-    return store.won_text(total)
+    return _tax_won(total)
 
 
 def _split_line(lines: list[dict]) -> str | None:
