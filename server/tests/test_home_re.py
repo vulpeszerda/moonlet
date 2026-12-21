@@ -8,7 +8,7 @@
 import asyncio
 import contextlib
 import json
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -197,6 +197,29 @@ def test_split_line_and_head_add_shown_row_values():
     assert store.won_text(11_985_000) == "1,198만원"
     assert home_re_ui._split_line(lines) == "해마다 1,200만원 + 팔 때 6,480만원(예상)"
     assert home_re_ui._shown_sum(lines) == "7,680만원"
+
+
+def test_tax_card_writes_over_100m_to_man_won_so_rows_add_up():
+    """1억 넘는 세금도 만원까지(issue #1128): '1.2억' 대신 '1억 2,500만원' — 합계 = 해마다 + 팔 때 = 줄 합."""
+    lines = [{"calc": "holding", "title": "재산세", "when": "7월 · 9월", "won": 6_220_000},
+             {"calc": "holding", "title": "종합부동산세", "when": "12월 1~15일", "won": 4_800_000},
+             {"calc": "houserent", "title": "주택임대소득세", "when": "다음 해 5월", "won": 980_000},
+             {"calc": "transfer:2", "title": "예상 양도소득세", "when": "2027년 5월 31일까지 예정신고", "won": 125_000_000}]
+    h = SimpleNamespace(taxes={"lines": lines, "complete": True}, computed_at=datetime(2026, 12, 20, 0, 0))
+    card = home_re_ui._taxes(h)[1]
+    shown = [c.get("text") for c in card["children"] if c["type"] == "text"]
+    assert shown[:2] == ["1억 3,700만원", "해마다 1,200만원 + 팔 때 1억 2,500만원(예상)"]
+    rows = {c["headline"]: c["trailing"]["text"] for c in card["children"] if c["type"] == "list_item"}
+    assert rows["예상 양도소득세"] == "1억 2,500만원" and rows["재산세"] == "622만원"
+    assert store.won_text(125_000_000) == "1.2억"  # 공용 표기(집값·관심 단지)는 그대로
+
+
+def test_tax_won_bounds():
+    w = home_re_ui._tax_won
+    assert w(100_000_000) == "1억원" and w(99_990_000) == "9,999만원" and w(137_004_999) == "1억 3,700만원"
+    assert w(12_000_000) == "1,200만원" and w(0) == "0원" and w(4_999) == "4,999원" and w(None) == "-"
+    assert w(99_995_000) == "1억원"  # 만원으로 반올림해 1억이 되면 억 꼴
+    assert w(2_050_000_000) == "20억 5,000만원"
 
 
 def test_split_line_marks_side_with_failed_rows():

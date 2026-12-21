@@ -321,6 +321,7 @@ SNAPSHOTS = [
     # 부동산 고치기 · 새로 적기 · 세금 줄을 누른 결과(계산기 결과 화면 그대로). 세금은 가짜 API(test_home_re.fake_api)
     ("home_re-empty", "home_re", {}),
     ("home_re", "home_re", {}),
+    ("home_re-bigtax", "home_re", {}),  # 양도세 1억 2,500만원 — 1억 넘는 세금도 만원까지(issue #1128)
     ("home_re-asset", "home_re/asset", {"id": "{home_re-officetel}"}),
     ("home_re-asset-new", "home_re/asset", {}),
     ("home_re-result", "home_re/result", {"key": "holding"}),
@@ -1168,12 +1169,32 @@ def fill_home_re_watch(s, uid) -> int:
 
 @contextlib.contextmanager
 def home_re_scene(name: str):
-    """home_re-empty만: 대장을 빈 목록으로(빈 상태 장면)."""
-    if name != "home_re-empty":
+    """home_re-empty: 대장을 빈 목록으로(빈 상태 장면).
+    home_re-bigtax: 세금 줄을 622만·480만·98만·양도세 1억 2,500만으로(issue #1128 — 합계 '1억 3,700만원')."""
+    from moonlet_server.home_re import store as home_store
+    if name == "home_re-empty":
+        with mock.patch.object(home_store, "assets", lambda s, uid: []):
+            yield
+        return
+    if name != "home_re-bigtax":
         yield
         return
-    from moonlet_server.home_re import store as home_store
-    with mock.patch.object(home_store, "assets", lambda s, uid: []):
+    real = home_store.household
+    wons = {"holding": [6_220_000, 4_800_000], "houserent": [980_000], "transfer": [125_000_000]}
+
+    class BigTax:
+        def __init__(self, h):
+            self._h = h
+            lines, left = [], {k: list(v) for k, v in wons.items()}
+            for ln in h.taxes["lines"]:
+                kind = ln["calc"].split(":")[0]
+                lines.append({**ln, "won": left[kind].pop(0)} if left.get(kind) else ln)
+            self.taxes = {**h.taxes, "lines": lines}
+
+        def __getattr__(self, key):
+            return getattr(self._h, key)
+
+    with mock.patch.object(home_store, "household", lambda s, uid: BigTax(real(s, uid))):
         yield
 
 
@@ -1545,6 +1566,11 @@ def test_snapshot_screens_render(env):
             assert rows[1]["headline"].startswith("3일 뒤 아버지 생신"), rows[1]
             act = rows[1]["action"]
             assert (act["type"], act["key"], act["route"]) == ("open_menu", "people", "people/item"), act
+        if name == "home_re-bigtax":  # 그림에 issue #1128의 예가 그대로 나온다(합계 = 해마다 + 팔 때)
+            shown = [n.get("text") for n in walk(r.json()["body"]) if n.get("type") == "text"]
+            head = shown.index("1억 3,700만원") if "1억 3,700만원" in shown else -1
+            assert head >= 0 and shown[head + 1] == "해마다 1,200만원 + 팔 때 1억 2,500만원(예상)", shown[:6]
+            assert "1억 2,500만원" in shown[head + 2:], shown
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
             if name == "calc-result-loan":  # 상환표 펼친 모습(UX-297 5절)
