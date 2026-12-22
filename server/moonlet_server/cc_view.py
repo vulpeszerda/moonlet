@@ -255,7 +255,9 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
     answer: list[str] = []
     last: list = []
     last_at = None
-    answers = {(e.get("data") or {}).get("ask"): e.get("data") or {} for e in events if e.get("kind") == "answer"}
+    limited = None  # 마지막 턴이 사용 한도 오류면 풀리는 시각 — 그 전에는 [다시 받기]를 주지 않는다(issue #1135, SDUI chat()과 같게)
+    now = time.time() if now is None else now
+    answers ={(e.get("data") or {}).get("ask"): e.get("data") or {} for e in events if e.get("kind") == "answer"}
     drawn: set = set()
 
     def add(item: dict, key: str):
@@ -303,6 +305,7 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
         if kind == "user":
             flush_answer(show=False)
             last.clear()
+            limited = None
             if at and (last_at is None or at - last_at > ui.GAP_SECONDS
                        or datetime.fromtimestamp(at).date() != datetime.fromtimestamp(last_at).date()):
                 add({"type": "time", "label": ui.time_label(at, now)}, f"time:{seq}")
@@ -321,11 +324,13 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
         elif kind == "turn_end" and d.get("status") == "error":
             had_answer = bool(answer)
             flush_answer(seq)
-            add({"type": "error", "text": ui.inline(d.get("error") or d.get("result") or "턴이 실패했어요")}, f"ev:{seq}")
+            message, limited = ui.turn_error(d, at, now)
+            add({"type": "error", "text": ui.inline(message)}, f"ev:{seq}")
             if not had_answer:
                 last[:] = [len(out), "", seq, False]
         else:
             if kind == "turn_end":
+                limited = None
                 flush_answer(seq)
                 item = line_item(ev, url, tf_info)
             if item:
@@ -334,9 +339,9 @@ def chat(events: list[dict], url=None, now: float | None = None, tf_info: dict |
             last_at = at
     flush_tools()
     flush_answer(show=False)
-    if regen and last:
+    if regen and last and not (limited and now < limited):
         at, joined, seq, copyable = last
-        item = {"key": f"copy:{seq}", "type": "copy", "text": joined if copyable else None, "regen": True, **(ref(joined, seq) if copyable else {})}
+        item ={"key": f"copy:{seq}", "type": "copy", "text": joined if copyable else None, "regen": True, **(ref(joined, seq) if copyable else {})}
         out[at:at + copyable] = [item]
     return out
 

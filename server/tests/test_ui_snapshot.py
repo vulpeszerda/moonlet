@@ -572,6 +572,8 @@ SNAPSHOTS = [
     ("admin-cc-codex", "admin.cc/session", {"s": "23"}),
     # [다시 받기]가 실패해 오류만 남은 Codex 대화: 오류 줄 아래에 [다시 받기](LEADER-657)
     ("admin-cc-regen-failed", "admin.cc/session", {"s": "24"}),
+    # 사용 한도 오류(issue #1135): 실제 Codex 영어 원문 → 'Codex 사용 한도에 걸렸어요 · 오후 h:mm에 풀려요', 풀리기 전이라 [다시 받기] 없음
+    ("admin-cc-limit-wait", "admin.cc/session", {"s": "27"}),
     # 예약 작업(DV-544): 목록(레포별) · 한 레포 · 한 예약 · 일시정지한 예약 · 만들기(빈 칸) · 고치기 · 예약이 연 세션([원래 예약 보기])
     ("admin-cc-schedules", "admin.cc/schedules", {}),
     ("admin-cc-schedules-repo", "admin.cc/schedules", {"r": "1"}),

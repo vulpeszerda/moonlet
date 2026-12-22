@@ -2064,7 +2064,68 @@ def error_line(message: str) -> dict:
                spacing="sm", align="center")
 
 
-SHELL_PASS = "다음 답에 넘겨요"  # 결과가 다음 턴 문맥에 들어간다는 표시 — 넘긴 뒤에도 그대로 둔다
+# 사용 한도 오류(issue #1135): 엔진 영어 원문 → 한국어 한 줄 + 풀리는 시각. 실제 원문(운영 2026-12-15):
+#   Codex  "You've hit your usage limit. … try again at 3:48 PM."
+#   Claude "You've hit your limit · resets 4:50pm (Asia/Seoul)" · 주간 "… resets Nov 2 at 7pm (Asia/Seoul)" · "Claude AI usage limit reached|<epoch>"
+LIMIT_ERROR = re.compile(r"usage limit|hit your (?:[\w-]+ )?limit|limit reached|out of extra usage|limit\b.*\bresets\b", re.I | re.S)
+LIMIT_AT = re.compile(r"(?:try again at|resets)\s+(?:(?P<mon>[A-Z][a-z]{2})[a-z]* (?P<day>\d{1,2})(?:st|nd|rd|th)?,? (?:at )?)?"
+                      r"(?P<hour>\d{1,2})(?::(?P<min>\d{2}))?\s*(?P<half>[ap]m)\b", re.I)
+LIMIT_EPOCH = re.compile(r"\|(\d{10})\b")
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def limit_until(message: str, at: float) -> float | None:
+    """한도 원문에서 풀리는 시각(epoch). 시각만 있으면 오류가 난 시각([at]) 뒤 처음 오는 그 시각(자정을 넘으면 다음 날). 못 읽으면 None."""
+    if m := LIMIT_EPOCH.search(message):
+        return float(m.group(1))
+    if not (m := LIMIT_AT.search(message)):
+        return None
+    hour, minute = int(m["hour"]), int(m["min"] or 0)
+    if not (1 <= hour <= 12 and minute < 60):
+        return None
+    hour = hour % 12 + (12 if m["half"].lower() == "pm" else 0)
+    base = datetime.fromtimestamp(at)
+    if m["mon"]:
+        if m["mon"][:3].lower() not in MONTHS:
+            return None
+        try:
+            t = base.replace(month=MONTHS.index(m["mon"][:3].lower()) + 1, day=int(m["day"]), hour=hour, minute=minute, second=0, microsecond=0)
+        except ValueError:
+            return None
+        if t.timestamp() < at - 86400:  # 해를 넘긴 날짜(12월 말 → 1월)
+            t = t.replace(year=t.year + 1)
+        return t.timestamp()
+    t = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return t.timestamp() if t.timestamp() > at else t.timestamp() + 86400
+
+
+def until_label(until: float, now: float) -> str:
+    """풀리는 시각 글: 오늘이면 '오후 3:48', 내일이면 '내일 오전 2:50', 그 뒤면 '11월 2일 오후 7:00'."""
+    t, today = datetime.fromtimestamp(until), datetime.fromtimestamp(now).date()
+    clock = f"{'오전' if t.hour < 12 else '오후'} {t.hour % 12 or 12}:{t.minute:02d}"
+    days = (t.date() - today).days
+    return clock if days == 0 else f"내일 {clock}" if days == 1 else f"{t.month}월 {t.day}일 {clock}"
+
+
+def limit_error(message: str | None, at: float | None, now: float | None = None) -> tuple[str, float | None] | None:
+    """사용 한도 오류면 (한국어 문구, 풀리는 시각 또는 None), 아니면 None. 한도를 올리라는 안내는 넣지 않는다(UP-113·150)."""
+    if not message or not LIMIT_ERROR.search(message):
+        return None
+    now = time.time() if now is None else now
+    agent = ("Codex" if re.search(r"try again at|codex", message, re.I)
+             else "Claude" if re.search(r"resets|claude", message, re.I) else "AI")
+    until = limit_until(message, at or now)
+    head = f"{agent} 사용 한도에 걸렸어요"
+    return (f"{head} · {until_label(until, now)}에 풀려요", until) if until is not None else (head, None)
+
+
+def turn_error(d: dict, at: float | None, now: float | None) -> tuple[str, float | None]:
+    """실패한 턴의 오류 줄 글과, 한도 오류면 풀리는 시각(그 전에는 [다시 받기]를 주지 않는다 — issue #1135)."""
+    raw = d.get("error") or d.get("result") or "턴이 실패했어요"
+    return limit_error(raw, at, now) or (raw, None)
+
+
+SHELL_PASS ="다음 답에 넘겨요"  # 결과가 다음 턴 문맥에 들어간다는 표시 — 넘긴 뒤에도 그대로 둔다
 
 
 def shell_status(d: dict) -> tuple[str, str]:
@@ -2123,6 +2184,8 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
     answer: list[str] = []  # 지금 Claude 답 묶음의 글(복사할 것)
     last: list = []  # 마지막 끝난 답: [out 안 자리, 글, seq, [복사]가 붙었나] — 그 뒤 내 말이 오면 비운다
     last_at = None
+    limited = None  # 마지막 턴이 사용 한도 오류면 풀리는 시각 — 그 전에는 [다시 받기]를 주지 않는다(issue #1135)
+    now = time.time() if now is None else now
 
     def flush_tools():
         if pending:
@@ -2152,6 +2215,7 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
         if kind == "user":
             flush_answer(show=False)  # 끝난 턴은 turn_end에서 이미 붙였다
             last.clear()
+            limited = None
             if at and (last_at is None or at - last_at > GAP_SECONDS
                        or datetime.fromtimestamp(at).date() != datetime.fromtimestamp(last_at).date()):
                 out.append(keyed(time_divider(at, now), f"time:{seq}"))
@@ -2168,11 +2232,13 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
         elif kind == "turn_end" and d.get("status") == "error":
             had_answer = bool(answer)
             flush_answer(seq)
-            out.append(keyed(error_line(d.get("error") or d.get("result") or "턴이 실패했어요"), f"ev:{seq}"))
+            message, limited = turn_error(d, at, now)
+            out.append(keyed(error_line(message), f"ev:{seq}"))
             if not had_answer:  # 답 없이 실패한 턴(다시 받기가 실패한 것도) — [다시 받기]는 오류 줄 바로 아래에(LEADER-657)
                 last[:] = [len(out), "", seq, False]
         else:
             if kind == "turn_end":
+                limited = None
                 flush_answer(seq)
                 node = event_node(ev, link, tf=tf)
             if node:
@@ -2181,7 +2247,7 @@ def chat(events: list[dict], link=None, url=None, now: float | None = None, tf: 
             last_at = at
     flush_tools()
     flush_answer(show=False)
-    if regen and last:
+    if regen and last and not (limited and now < limited):
         at, joined, seq, copyable = last
         node = keyed(answer_tools(joined, regen, copyable), f"copy:{seq}")
         out[at:at + copyable] = [node]  # [복사] 줄을 [복사][다시 받기]로(코드 블록 하나뿐인 답은 [다시 받기]만 끼운다)
