@@ -358,6 +358,10 @@ SNAPSHOTS = [
     ("stock-item-r40", "stock/item", {"symbol": "000002"}),
     ("stock-item-us", "stock/item", {"symbol": "ALFA"}),
     ("stock-item-1y", "stock/item", {"symbol": "000001", "period": "1y"}),
+    # 기간 등락 캡션(issue #1130): 1개월 · 3개월 · 내린 종목 1년
+    ("stock-item-1mo", "stock/item", {"symbol": "000001", "period": "1mo"}),
+    ("stock-item-3mo", "stock/item", {"symbol": "000001", "period": "3mo"}),
+    ("stock-item-down-1y", "stock/item", {"symbol": "000002", "period": "1y"}),
     ("stock-item-pc", "stock/item", {"symbol": "000001"}),
     ("stock-home-pc", "stock", {}),
     ("stock-market", "stock/market", {}),

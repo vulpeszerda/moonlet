@@ -870,7 +870,7 @@ def item_screen(ctx: UiContext) -> dict:
         body.append(row(text(t.with_percent(diff, diff / was if was else None, cur), style="body_medium", color=t.tint(diff)),
                         _muted(f"오늘 · {t.clock(at or now)} 기준"), spacing="sm", wrap=True))
     body.append(_warn(*dict.fromkeys(t.warning(w.get("warningType")) for w in _ok(got["warn"], []))))
-    body.append(_chart_card(ctx, more["chart"], period, was, cur))
+    body.append(_chart_card(ctx, more["chart"], period, was, cur, last))
     mine = next((x for x in _ok(got["h"], {"items": []})["items"] if x.get("symbol") == symbol), None)
     qty = dec(mine.get("quantity")) if mine else None
     unsure = isinstance(got["h"], StockError)
@@ -944,13 +944,28 @@ def _line(ctx: UiContext, points: list[tuple[str, float]], title: str | None = N
     return chart("line", [n for n, _ in points], [{"name": title or "가격", "values": [v for _, v in points], **({"color": color} if color else {})}])
 
 
-def _chart_card(ctx: UiContext, points: Any, period: str, was: Decimal | None, currency: str) -> Node:
-    """가격 차트 카드(UX-335 2-5): 선 · 기간 칩 1일·1개월·3개월·1년 · 캡션(1일은 어제 종가, 1년은 '최근 200거래일')."""
+PERIOD_NOTE = {"1mo": "1개월 동안", "3mo": "3개월 동안", "1y": "최근 200거래일"}  # 기간 등락 옆 글(issue #1130)
+
+
+def _chart_card(ctx: UiContext, points: Any, period: str, was: Decimal | None, currency: str, last: Decimal | None = None) -> Node:
+    """가격 차트 카드(UX-335 2-5): 선 · 기간 칩 1일·1개월·3개월·1년 · 캡션.
+    캡션: 1일은 어제 종가. 1개월·3개월·1년은 그 기간 등락(차트 첫 점 → 지금 가격)을 맨 위 '오늘' 줄과 같은 꼴·색으로(issue #1130)."""
     chip = chips("period", list(PERIODS), period, action=call("period"), style="segmented")
     if isinstance(points, StockError) or not points:
         return card(_muted(t.NOT_GOT if isinstance(points, StockError) else "차트에 보일 값이 아직 없어요"), chip, spacing="sm")
-    note = {"1d": f"어제 종가 {t.number(was, currency)}" if was else None, "1y": "최근 200거래일"}.get(period)
-    return card(_line(ctx, points), chip, _muted(note, "body_small") if note else None, spacing="sm")
+    if period == "1d":
+        note = _muted(f"어제 종가 {t.number(was, currency)}", "body_small") if was else None
+        return card(_line(ctx, points), chip, note, spacing="sm")
+    label = PERIOD_NOTE.get(period)
+    first = Decimal(str(points[0][1]))
+    if not first:  # 첫 값이 0이면 등락 없이 지금 캡션만(1년 '최근 200거래일')
+        note = _muted(label, "body_small") if period == "1y" else None
+    else:
+        end = last if last is not None else Decimal(str(points[-1][1]))
+        diff = end - first
+        note = row(text(t.with_percent(diff, diff / first, currency), style="body_small", color=t.tint(diff)),
+                   _muted(label, "body_small"), spacing="sm", wrap=True)
+    return card(_line(ctx, points), chip, note, spacing="sm")
 
 
 def _book_rows(rows: list[dict[str, Any]], color: str, top: Decimal, currency: str) -> list[Node]:
