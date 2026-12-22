@@ -33,9 +33,10 @@ import cc_fixtures as cc_fx
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
 from cooking_fixtures import fill_cooking
 from news_fixtures import fill_history, fill_news
-from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, PNL_TRADES, SIX, fill_stock
+from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, PNL_TRADES, PREV, SIX, fill_stock
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
+from test_stock_orders import result
 from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
@@ -120,6 +121,37 @@ def morning_scene(settings, on: bool):
             mock.patch.object(morning, "live", lambda key, now, bus: (MORNING_BUS if bus else None, -6.0)):
         yield
     store.path.unlink()
+
+
+FALLING = {"stock-item-down-1y": "000002"}  # 이 장면만 일봉이 내린다 — 기간 캡션 ▼ 파랑(issue #1130). 다른 장면 그림은 그대로
+
+
+@contextlib.contextmanager
+def falling_scene(app, broker, name: str):
+    """그 종목 일봉의 앞(11-24 전) 값을 어제 종가 위로 뒤집는다 — 1년 전이 지금보다 높아 기간 등락이 내림이 된다."""
+    sym = FALLING.get(name)
+    if sym is None:
+        yield
+        return
+    real, before = broker.candles, float(PREV[sym])
+
+    def candles(r):
+        out = real(r)
+        if r.url.params["symbol"] != sym or r.url.params.get("interval") == "1m":
+            return out
+        body = json.loads(out.content)
+        for row in body["result"]["candles"]:
+            if row["timestamp"] < "2026-11-24":
+                row["closePrice"] = f"{2 * before - float(row['closePrice']):.2f}"
+        return result(body["result"])
+
+    def forget():  # 든 봉(CHART_SECONDS)을 지워 앞뒤 장면이 서로의 봉을 쓰지 않게
+        for k in [k for k in app.state.stock._memo if k[:2] == ("candles", sym)]:
+            app.state.stock._memo.pop(k, None)
+    forget()
+    with mock.patch.dict(broker.override, {"/api/v1/candles": candles}):
+        yield
+    forget()
 
 
 def stock_scene(app, name: str, ids: dict[str, str]):
@@ -1006,6 +1038,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 node_scene(bin_dir, NODE_SCENES.get(name)), \
                 news_ai_scene(client, NEWS_AI.get(name), news["failed"]), \
                 stock_scene(client.app, name, stock_ids), \
+                falling_scene(client.app, broker, name), \
                 stock_ai_scene(client.app, name, owner_id), \
                 people_scene(route, name), \
                 home_re_scene(name), \
@@ -1573,6 +1606,12 @@ def test_snapshot_screens_render(env):
             head = shown.index("1억 3,700만원") if "1억 3,700만원" in shown else -1
             assert head >= 0 and shown[head + 1] == "해마다 1,200만원 + 팔 때 1억 2,500만원(예상)", shown[:6]
             assert "1억 2,500만원" in shown[head + 2:], shown
+        if name in FALLING:  # 내린 기간 캡션(▼ 파랑)이 그림에 나온다 — 묶음 검증이 파랑 캡션을 본다(issue #1130)
+            texts = [n for n in walk(r.json()["body"]) if n.get("type") == "text"]
+            at = [i for i, n in enumerate(texts) if n.get("text") == "최근 200거래일"]  # 기간 캡션은 [등락, 기간] 두 글(오늘 등락 ▼와 다르다)
+            assert at and at[0] > 0, (name, [n.get("text") for n in texts][:20])
+            move = texts[at[0] - 1]
+            assert move["text"].startswith("▼ ") and move.get("color") == "info", (name, move)
         if out:
             (Path(out) / "json" / f"{name}.json").write_text(json.dumps(r.json(), ensure_ascii=False, indent=1))
             if name == "calc-result-loan":  # 상환표 펼친 모습(UX-297 5절)
