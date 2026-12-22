@@ -77,6 +77,53 @@ def test_period_chip_redraws_and_is_kept(svc, toss, page, tap):
     assert nodes(page("stock/item", symbol="000002"), "chips")[0]["value"] == "1d"  # 종목마다 따로
 
 
+def period_row(p, label):
+    """칩 아래 캡션 줄 — [등락 글, 라벨 글]을 든 row(issue #1130)."""
+    rows = [n for n in walk(p["body"]) if n.get("type") == "row" and any(c.get("text") == label for c in n.get("children", []))]
+    assert len(rows) == 1, label
+    return rows[0]
+
+
+def test_period_caption_shows_change_over_the_period(svc, toss, page, tap):
+    """1개월·3개월·1년: 칩 아래에 그 기간 차트 첫 점 → 지금 가격 등락을 '오늘' 줄과 같은 꼴·색으로(issue #1130, UP-314)."""
+    from decimal import Decimal
+
+    from moonlet_server.ui.screens import stock_text as t
+
+    for symbol, last in (("000001", Decimal("78500")), ("000002", Decimal("112400"))):
+        for period, label in (("1mo", "1개월 동안"), ("3mo", "3개월 동안"), ("1y", "최근 200거래일")):
+            p = rendered(tap("stock/item", "period", {"symbol": symbol}, {"period": period}))
+            first = Decimal(str(nodes(p, "chart")[0]["series"][0]["values"][0]))
+            diff = last - first
+            r = period_row(p, label)
+            [change, note] = r["children"]
+            assert r["wrap"] is True and change["style"] == note["style"] == "body_small" and note["color"] == "text_muted"
+            assert change["text"] == t.with_percent(diff, diff / first, "KRW") and change["color"] == t.tint(diff)
+            assert change["text"].startswith("▲" if diff > 0 else "▼") and "어제 종가 1" not in shown(p) and "어제 종가 7" not in shown(p)
+    day = rendered(tap("stock/item", "period", {"symbol": "000001"}, {"period": "1d"}))
+    assert "어제 종가 77,300" in shown(day) and "동안" not in shown(day)  # 1일은 그대로
+
+
+def test_period_caption_up_down_and_edges(svc, toss, page):
+    """오름 빨강 · 내림 파랑 · 첫 값 0이면 등락 없이 원래 캡션 · 지금 가격이 없으면 차트 끝 값."""
+    from decimal import Decimal
+
+    from moonlet_server.ui.screens.stock import _chart_card
+
+    class Ctx:
+        client_version = 41
+
+    def card_of(points, period, last):
+        return [c for c in walk(_chart_card(Ctx(), points, period, None, "KRW", last)) if c.get("type") == "text" and c.get("style") == "body_small"]
+
+    up = card_of([("10/1", 70000.0), ("11/1", 72000.0)], "1mo", Decimal("74200"))
+    assert [(c["text"], c["color"]) for c in up] == [("▲ +4,200 (+6.0%)", "danger"), ("1개월 동안", "text_muted")]
+    down = card_of([("1/2", 80000.0), ("11/1", 60000.0)], "1y", None)  # 지금 가격 없음 → 끝 점
+    assert [(c["text"], c["color"]) for c in down] == [("▼ −20,000 (−25.0%)", "info"), ("최근 200거래일", "text_muted")]
+    assert [c["text"] for c in card_of([("1/2", 0.0), ("11/1", 5.0)], "1y", Decimal(5))] == ["최근 200거래일"]
+    assert card_of([("1/2", 0.0), ("11/1", 5.0)], "3mo", Decimal(5)) == []
+
+
 def test_day_minutes_stop_at_the_overnight_gap(svc, toss, me):  # noqa: F811
     rows = svc.day_minutes(me, "000001")
     assert len(rows) == 331 and rows[0]["timestamp"].startswith("2026-11-25T14:31") and rows[-1]["timestamp"].startswith("2026-11-25T09:01")
