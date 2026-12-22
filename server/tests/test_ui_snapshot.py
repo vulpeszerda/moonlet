@@ -1207,13 +1207,11 @@ PEOPLE_SOON = PEOPLE_TODAY + timedelta(days=11)  # 아버지 생신(음력 11.20
 
 @contextlib.contextmanager
 def home_people_scene(name: str):
-    """home.birthday 장면만: 홈 생일 줄을 PEOPLE_SOON 날로 계산한다(home_line은 진짜로 돈다 — 날만 고정)."""
-    if name != "home.birthday":
-        yield
-        return
+    """홈 생일 줄을 고정한 날로 계산한다(home_line은 진짜로 돈다 — 날만 고정): home.birthday는 PEOPLE_SOON(D-3, 줄이 나온다),
+    나머지는 PEOPLE_TODAY(D-14, 줄이 없다). 시험 날이 아버지 생신 7일 안이면 home.morning에 생일 줄이 끼어 AI 줄이 1개로 줄었다(#1131)."""
     from moonlet_server.people import store as people_store
-    real = people_store.home_line
-    with mock.patch.object(people_store, "home_line", lambda s, uid, today: real(s, uid, PEOPLE_SOON)):
+    real, day = people_store.home_line, PEOPLE_SOON if name == "home.birthday" else PEOPLE_TODAY
+    with mock.patch.object(people_store, "home_line", lambda s, uid, today: real(s, uid, day)):
         yield
 
 
