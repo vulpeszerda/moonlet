@@ -7,6 +7,7 @@
 import base64
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import uvicorn
 
 from moonlet_server.ccengine import files, parser, runner
 from moonlet_server.ccengine.api import create_engine_app
+from moonlet_server.ccengine.backends.claude import ClaudeBackend
 from moonlet_server.ccengine.config import EngineConfig
 from moonlet_server.ccengine.gate import bash_writes, needs_workspace_choice, touches_protected
 from moonlet_server.ccengine.permission_mcp import handle
@@ -884,6 +886,47 @@ def test_stop_abandons(eng, repo, tmp_path):
     eng.post(f"/v1/sessions/{sid}/close")
     assert eng.session(sid)["session"]["status"] == "closed"
     assert eng.http.post(f"/v1/sessions/{sid}/messages", json={"text": "x"}).status_code == 409
+
+
+def _stubborn_turn(eng, repo, monkeypatch):
+    """SIGTERM을 무시하는 CLI의 턴을 띄운다 — SIGKILL로만 끝난다(#1137). SIGKILL까지 1초로 줄여 시험을 짧게."""
+    monkeypatch.setattr(runner, "KILL_GRACE", 1.0)
+    sid = eng.post("/v1/sessions", {"repo_id": repo["id"], "text": "#stubborn #slow"})["session"]["id"]
+    eng.wait(lambda: eng.session(sid)["live"] and "." in eng.session(sid)["live"]["text"], what="글자 조각")
+    return sid
+
+
+def test_stop_returns_before_cli_exits(eng, repo, tmp_path, monkeypatch):
+    """[중지](#1137): CLI가 SIGTERM을 무시해도 바로 응답한다. 턴은 뒤에서 SIGKILL로 정리되고, 다음 메시지는 그 뒤에 간다."""
+    sid = _stubborn_turn(eng, repo, monkeypatch)
+    proc = eng.engine.turns[sid].proc
+    t0 = time.monotonic()
+    eng.post(f"/v1/sessions/{sid}/stop")
+    assert time.monotonic() - t0 < 1.0
+    assert proc.returncode is None  # 아직 살아 있다 — 기다리지 않고 돌아왔다
+    eng.wait_idle(sid)
+    assert proc.returncode == -signal.SIGKILL
+    assert not [e for e in eng.events(sid) if e["kind"] == "turn_end"]  # 버린 턴은 되살아나지 않는다
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 다음"})
+    eng.wait(lambda: len(fake_calls(tmp_path)) == 2, what="다음 턴")
+    eng.wait_idle(sid)
+    assert [c["prompt"] for c in fake_calls(tmp_path)] == ["#stubborn #slow", "#text 다음"]
+
+
+def test_stop_then_send_returns_before_cli_exits(eng, repo, tmp_path, monkeypatch):
+    """멈추고 보내기(#595·#1137): 바로 넣을 길이 없는 backend의 [지금 보내기]도 CLI가 끝나길 기다리지 않는다."""
+    monkeypatch.delattr(ClaudeBackend, "live_input")  # codex처럼 stdin으로 끼울 길이 없는 backend로
+    sid = _stubborn_turn(eng, repo, monkeypatch)
+    proc = eng.engine.turns[sid].proc
+    eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 끼어들기"})
+    t0 = time.monotonic()
+    eng.post(f"/v1/sessions/{sid}/waiting/now")
+    assert time.monotonic() - t0 < 1.0
+    assert proc.returncode is None
+    eng.wait(lambda: len(fake_calls(tmp_path)) == 2, what="기다리던 메시지의 턴")
+    assert proc.returncode == -signal.SIGKILL  # 앞 턴이 정리된 뒤에 갔다
+    eng.wait_idle(sid)
+    assert [c["prompt"] for c in fake_calls(tmp_path)] == ["#stubborn #slow", "#text 끼어들기"]
 
 
 def test_recovery_once(cfg, tmp_path, monkeypatch):

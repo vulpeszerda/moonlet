@@ -3,7 +3,7 @@
 
 실제 CLI처럼 stdin의 stream-json 한 줄을 읽고 stream-json 줄을 내보낸다. 부를 때마다 argv·env·cwd를
 `MOONLET_FAKE_CC_LOG`(JSON 줄)에 남긴다. 시나리오는 메시지 글의 낱말로 고른다:
-  #text #tool #write #slow #subagent #unknown #protected #choice #badchoice #error #compact #workflow #bg:<종류> #cc #tf
+  #text #tool #write #slow #stubborn(#slow와 함께: SIGTERM 무시) #subagent #unknown #protected #choice #badchoice #error #compact #workflow #bg:<종류> #cc #tf
 `--resume`으로 불렸고 `MOONLET_FAKE_CC_EMPTY_RESUME`가 있으면 빈 대화에 붙은 것처럼 빈 result만 낸다.
 """
 
@@ -11,6 +11,7 @@ import json
 import os
 import select
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -195,6 +196,8 @@ def main() -> int:
     if "#error" in prompt or (once and os.path.exists(once) and not os.remove(once)):
         sys.stderr.write("boom: fake failure\n")
         return 1
+    if "#stubborn" in prompt:  # SIGTERM을 무시한다 — SIGKILL로만 끝난다(#1137)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if "#slow" in prompt:
         emit(text("천천히 하는 중"))
         for _ in range(int(float(os.environ.get("MOONLET_FAKE_CC_SLOW") or 60) * 10)):

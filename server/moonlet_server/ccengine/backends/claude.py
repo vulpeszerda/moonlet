@@ -51,7 +51,7 @@ class ClaudeBackend:
         await engine._turn(sid, prompt)
 
     async def interrupt(self, engine, turn) -> None:
-        await engine._kill(turn)
+        engine._kill_soon(turn)  # 끝나길 기다리지 않고 돌아온다(#1137)
 
     def live_input(self, engine, turn, prompt: str) -> bool:
         """[지금 보내기]: 도는 claude의 stdin이 열려 있다(답 끝이든 답하는 중이든, LEADER-656)."""
