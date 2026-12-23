@@ -123,6 +123,7 @@ def title_check_turn(n: int) -> bool:
 CHOICE_MAX, CHOICE_LEN = 10, 200
 UPLOAD_NOTE = "(Moonlet 안내) 집주인이 Moonlet 앱에서 파일을 올렸다. 아래 절대 경로에서 읽어라:"
 _STDOUT_LIMIT = 10 * 1024 * 1024
+KILL_GRACE = 5.0  # SIGTERM 뒤 CLI가 스스로 끝나길 기다리는 초 — 넘으면 SIGKILL
 # griffin 밖 소속 세션(#571 3단계, docs/chat-core.md "하네스 계약")은 서버 플러그인이 준 하네스로 돈다. 권한·한도는 엔진이
 # 그 소속의 에이전트 프로필(profile.py — tf_module·nova)로 고정한다: 도구는 프로필 tool_limit 안, 묻는 권한은 모두 거절, 격리.
 NO_HARNESS = "모듈 설정을 받지 못해 답하지 못했어요. 다시 보내 주세요"
@@ -235,6 +236,7 @@ class Engine:
         self.turns: dict[int, Turn] = {}
         self.waiters: dict[int, asyncio.Future] = {}
         self.gate_locks: dict[int, asyncio.Lock] = {}
+        self._kill_tasks: set[asyncio.Task] = set()  # `_kill_soon`의 뒷일(#1137)
         self.subscribers: set[asyncio.Queue] = set()
         self._held = threading.local()  # _atomic 안에서 commit 뒤로 미룬 발행 줄(.lines, 스레드마다)
         self._out: collections.deque[dict] = collections.deque()  # 구독자에게 갈 줄 — 루프 스레드가 앞에서부터 보낸다(_push)
@@ -1689,18 +1691,32 @@ class Engine:
                 self.store.set_unread(turn.session_id)
             self.emit(turn.session_id, turn.id, "turn_end", result)
 
-    async def _kill(self, turn: Turn) -> None:
+    async def _kill(self, turn: Turn, term: bool = True) -> None:
+        proc = turn.proc
+        if proc is None or proc.returncode is not None:
+            return
+        if term:  # False: `_kill_soon`이 이미 보냈다
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            await asyncio.wait_for(proc.wait(), KILL_GRACE)
+        except TimeoutError:
+            log.warning("세션 %s 턴 %s: SIGTERM 뒤 %s초 안에 안 끝나 SIGKILL", turn.session_id, turn.id, KILL_GRACE)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            await proc.wait()
+
+    def _kill_soon(self, turn: Turn) -> None:
+        """[중지]·멈추고 보내기(#1137): SIGTERM은 지금 보내고, 끝나길 기다렸다 SIGKILL로 넘어가는 일은 뒷일로 돌려 바로 돌아온다.
+        턴은 부르는 쪽이 먼저 abandoned로 적으니 남은 줄이 답을 되살리지 못하고, 다음 턴은 `_consume`이 이 턴을 정리한 뒤 간다."""
         proc = turn.proc
         if proc is None or proc.returncode is not None:
             return
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGTERM)
-        try:
-            await asyncio.wait_for(proc.wait(), 5)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            await proc.wait()
+        task = asyncio.get_running_loop().create_task(self._kill(turn, term=False))
+        self._kill_tasks.add(task)  # 뒷일이 GC로 사라지지 않게 붙잡아 둔다
+        task.add_done_callback(self._kill_tasks.discard)
 
     def learn_effort(self, sid: int, turn_id: int, effort: str | None) -> None:
         """훅(PreToolUse·Stop)이 알려 준 이 턴의 실제 effort 단계를 턴마다 한 번 남긴다 — init 줄에는 없다(LEADER-705).

@@ -235,7 +235,7 @@ class GrokBackend:
         return engine._history(sid, before=p["first"], who=self.label)
 
     async def interrupt(self, engine, turn) -> None:
-        await engine._kill(turn)
+        engine._kill_soon(turn)  # 끝나길 기다리지 않고 돌아온다(#1137)
 
     async def teardown(self, engine, sid: int) -> None:
         pass  # worktree는 claude처럼 남긴다
