@@ -220,7 +220,7 @@ def parse_dates(raw: Any) -> list[dict[str, Any]]:
         if kind not in (dt.BIRTHDAY, dt.ANNIVERSARY):
             raise PeopleError("kind는 birthday(생일) 또는 anniversary(기념일)다")
         cal, leap = d.get("calendar"), bool(d.get("leap"))
-        month, day = _int(d.get("month"), "month", 1, 12), _int(d.get("day"), "day", 1, 30)
+        month, day = _int(d.get("month"), "month", 1, 12), _int(d.get("day"), "day", 1, 31)  # 달별 끝 날(양력 31·음력 30)은 dt.check가 본다
         try:
             dt.check(str(cal), month, day, leap)
         except ValueError as e:
