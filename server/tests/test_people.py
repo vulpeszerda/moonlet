@@ -99,6 +99,16 @@ def test_lunar_december_lands_next_solar_year_and_checks():
             dt.check(*bad)
 
 
+def test_parse_dates_takes_solar_31_and_rejects_lunar_31():
+    """양력 달은 31일까지 저장된다(#1140). 음력 31일·양력 4월 31일은 dt.check가 거절한다."""
+    for m in (1, 3, 5, 7, 8, 10, 12):
+        [d] = store.parse_dates([{"kind": dt.BIRTHDAY, "calendar": dt.SOLAR, "month": m, "day": 31}])
+        assert (d["month"], d["day"]) == (m, 31)
+    for bad in ((dt.LUNAR, 1, 31), (dt.SOLAR, 4, 31), (dt.SOLAR, 1, 32)):
+        with pytest.raises(store.PeopleError):
+            store.parse_dates([{"kind": dt.BIRTHDAY, "calendar": bad[0], "month": bad[1], "day": bad[2]}])
+
+
 # ── 1절 메뉴·권한 ──
 
 
