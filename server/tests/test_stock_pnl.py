@@ -207,6 +207,20 @@ def test_pnl_screen_year_chip_and_empty(svc, me, page, tap, toss):  # noqa: F811
     assert "국내주식 실현손익 ▲ +10,000원 (과세 아님)" in text_ and "추정 세금 0원" in text_ and "신고는 2026년 5월" in text_
     assert "해외 종목별" not in text_ and "마바금융" in text_
     assert stock_nova.run(svc, me, "realized_pnl", {"year": "2025"})["domestic"]["realized_krw"] == "10000"
+    assert q["title"] == "작년 손익"  # 제목은 고른 해를 따른다(#1139)
+    assert page("stock/pnl")["title"] == "작년 손익"  # 기억된 선택도 그대로
+    assert page("stock/pnl", year="2026")["title"] == "올해 손익"
+
+
+def test_pnl_screen_opens_on_the_latest_year_with_sales(svc, page, toss):  # noqa: F811
+    # 새해(신고 철): 올해 매도가 없고 작년 매도가 있으면 처음 열 때 작년이 골라진다(#1139)
+    toss.trades = toss.trades + [x for x in PNL_TRADES if x["settlementDate"].startswith("2025")]
+    p = page("stock/pnl")
+    [years] = _texts(p, "chips")
+    assert [(x["value"], x["label"]) for x in years["options"]] == [("2026", "올해"), ("2025", "작년")] and years["value"] == "2025"
+    assert p["title"] == "작년 손익" and "국내주식 실현손익 ▲ +10,000원 (과세 아님)" in shown(p)
+    q = page("stock/pnl", year="2026")  # 사람이 고른 올해는 그대로 — 빈 카드
+    assert q["title"] == "올해 손익" and [n["text"] for n in _texts(q, "text")] == ["올해 판 주식이 없어요"]
 
 
 def test_pnl_screen_without_sales_is_one_empty_card(svc, page, toss):  # noqa: F811
