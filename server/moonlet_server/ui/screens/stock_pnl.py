@@ -34,13 +34,15 @@ def _years(this_year: int, sold: set[int]) -> list[int]:
     return [this_year] + [y for y in (this_year - 1, this_year - 2) if y in sold]
 
 
-def _pick(ctx: UiContext, years: list[int]) -> int:
+def _pick(ctx: UiContext, years: list[int], sold: set[int]) -> int:
+    # 고른 해가 없으면 매도가 있는 가장 최근 해 — 새해(1~5월 신고 철)엔 빈 올해 대신 작년이 먼저 보인다(#1139)
+    first = next((y for y in years if y in sold), years[0])
     want = ctx.form.get("year") or ctx.params.get("year") or _PICKS.get((ctx.user.id,))
     try:
         y = int(want)
     except (TypeError, ValueError):
-        y = years[0]
-    y = y if y in years else years[0]
+        y = first
+    y = y if y in years else first
     _PICKS.put((ctx.user.id,), y)
     return y
 
@@ -82,16 +84,18 @@ def _page(ctx: UiContext) -> dict:
     this_year = s._now(ctx).astimezone(gains.KST).year
     actions = s._nova_button(ctx) or None
     try:
-        years = _years(this_year, gains.sale_years(stock, me))
-        year = _pick(ctx, years)
+        sold = gains.sale_years(stock, me)
+        years = _years(this_year, sold)
+        year = _pick(ctx, years, sold)
         r = gains.realized(stock, me, year)
     except StockError as e:
         return screen(TITLE, s._failed(ctx, e), bg=s.BG, actions=actions)
+    title = f"{YEAR_WORDS[this_year - year]} 손익"  # 제목은 고른 해를 따른다(#1139). 키(_with_key)는 TITLE 그대로
     body: list[Node | None] = [
         chips("year", [(str(y), YEAR_WORDS[this_year - y]) for y in years], str(year), action=call("pick"), style="segmented")]
     if not (r["overseas"]["items"] or r["domestic"]["items"] or r["unknown_cost"]):
         body.append(card(text(f"{YEAR_WORDS[this_year - year]} 판 주식이 없어요", style="body_medium")))
-        return screen(TITLE, *body, bg=s.BG, actions=actions)
+        return screen(title, *body, bg=s.BG, actions=actions)
     body.append(_summary(r, this_year))
     if r.get("warning"):
         body.append(s._warn("거래내역이 길어 앞부분을 다 받지 못했어요 — 원가가 틀릴 수 있어요"))
@@ -101,7 +105,7 @@ def _page(ctx: UiContext) -> dict:
         body += [section("원가를 몰라 뺀 종목"),
                  card(*[list_item(u["name"], supporting=f"{t.count(u['sold_quantity'])} 팖 · 매수 기록이 없어 합계에서 뺐어요")
                         for u in r["unknown_cost"]], padding="none", spacing="none")]
-    return screen(TITLE, *body, bg=s.BG, actions=actions)
+    return screen(title, *body, bg=s.BG, actions=actions)
 
 
 @ui_screen(s.PNL)

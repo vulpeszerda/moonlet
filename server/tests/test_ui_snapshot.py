@@ -87,6 +87,9 @@ STOCK_OTHER = {"X-Moonlet-Client": "android/117/phone-0009"}  # 아직 등록하
 STOCK_PC = {"X-Moonlet-Client": "desktop/38/desktop-0001"}
 STOCK_HELD = {"stock-big": BIG, "stock-empty": EMPTY, "stock-six": SIX, "stock-long": LONG, "stock-item-big": MILLIONS, "stock-item-six": SIX}  # 이 장면만 다른 보유
 STOCK_POWER = {"stock-power": "28400000"}  # 이 장면만 다른 살 수 있는 돈(원) — 10자 값(#920)
+# 올해 손익 장면의 거래내역 — newyear는 작년 매도만(올해 매도 없음, #1139)
+PNL_TRADES_BY_SCENE = {"stock-pnl": PNL_TRADES, "stock-pnl-lastyear": PNL_TRADES,
+                       "stock-pnl-newyear": [x for x in PNL_TRADES if x["settlementDate"].startswith("2025")]}
 # 홈의 기다리는 줄. wait1·wait3-pc에는 노바가 적은 초안(두 번째 줄 "노바가 적음", UX-334)
 STOCK_WAITING = {"stock-wait1": ("nova",), "stock-wait3": ("pc", "alfa", "pccancel"), "stock-wait3-pc": ("pc", "nova", "pccancel"),
                  "stock-mandate-home-both": ("nova",), "stock-wait-modify": ("modify",)}  # 노바 가격 정정 초안 줄(LEADER-1354)
@@ -402,6 +405,8 @@ SNAPSHOTS = [
     ("stock-history", "stock/history", {}),
     ("stock-pnl", "stock/pnl", {}),  # 올해 손익(LEADER-1354 5번) — 매도 있음(PNL_TRADES)
     ("stock-pnl-empty", "stock/pnl", {}),  # 매도 없는 해
+    ("stock-pnl-lastyear", "stock/pnl", {"year": "2025"}),  # '작년' 칩을 고름 — 제목 "작년 손익"(#1139)
+    ("stock-pnl-newyear", "stock/pnl", {}),  # 올해 매도 없음 + 작년 매도 있음 — 처음 열면 '작년'이 골라짐(#1139)
     # 주식 AI 리포트(LEADER-1356, UX-431 — UP-405 A · UP-406 A · UP-407 나): 리포트(날짜 칩 · 아침 정리 · 국장 결론 셋 다 + 못 한 종목 · 미장 · 관심 줄) ·
     # 리포트 없음 · 토론 상세 · 관심 종목 0·4·10개 · 종목 화면 찬반 토론 카드. 데이터는 STOCK_AI(stock_ai_scene)
     ("stock-report", "stock/report", {}),
@@ -1048,7 +1053,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 home_people_scene(name), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext(), \
-                mock.patch.object(client.app.state.stock, "trade_history", lambda u: (broker.trades + PNL_TRADES, True)) if name == "stock-pnl" else contextlib.nullcontext():
+                mock.patch.object(client.app.state.stock, "trade_history", lambda u: (broker.trades + PNL_TRADES_BY_SCENE[name], True)) if name in PNL_TRADES_BY_SCENE else contextlib.nullcontext():
             broker.held = STOCK_HELD.get(name, HOLDINGS)
             broker.power["KRW"] = STOCK_POWER.get(name, "1240000")
             device = stock_device(name) if route.split("/")[0] == "stock" else DEVICE.get(name, {})
