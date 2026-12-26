@@ -102,6 +102,8 @@ fun main(args: Array<String>) {
             localFiles = files,
             // 세션 토큰은 OS 자격 증명 저장소(Windows DPAPI·macOS 키체인)에. 안 되는 OS·실패면 옛 Java Preferences(#828)
             sessionStore = osTokenVault(appDataDir())?.let(::SecureSessionStore) ?: SettingsSessionStore(),
+            // 범용 작업 실행기(LEADER-1480): Windows만(사람이 PC를 쓰는지 user32로 본다). "계산 나눠 주기"는 기본 꺼짐
+            compute = if (isWindows()) DesktopComputeHost(File(appDataDir(), "compute-tmp")) else null,
             clearWebData = DesktopWeb::clear,
         ),
     )
