@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from moonlet_server.compute import LEASE_S, OFFER_S, JobError
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
+from moonlet_server.rc_local import create_rc_local_app
 
 from test_api import OWNER, FakeGoogle, login
 
@@ -123,6 +124,27 @@ def test_round_trip(client, media):
         assert on_loop(client, q(client).workers)[0] | {"seen": 0} == {
             "device_id": "desktop-0001", "host": "STELLA-PC", "enabled": True, "paused": False, "kinds": ["ffmpeg"],
             "wipes": False, "slots": 1, "running": 0, "eligible": True, "seen": 0}
+    finally:
+        dev.close()
+
+
+def test_local_window_reads_workers(client):
+    """맥미니 로컬 창구 `GET /compute/workers`(LEADER-1490) — 토큰이 있어야 하고, 읽기만, 공개 앱에는 없다."""
+    token = "t" * 20
+    local = TestClient(create_rc_local_app(client.app, token))
+    auth = {"Authorization": f"Bearer {token}"}
+    assert local.get("/compute/workers").status_code == 401
+    assert local.get("/compute/workers", headers=auth).json() == []
+    assert local.post("/compute/workers", headers=auth, json={}).status_code == 405
+    headers = login(client, OWNER)
+    assert client.get("/compute/workers", headers=headers | auth).status_code == 404
+    dev = Device(client, headers)
+    try:
+        for enabled, paused, kinds in ((False, True, ()), (False, False, ("ffmpeg",)), (True, True, ("ffmpeg",))):
+            dev.hello(enabled=enabled, paused=paused, kinds=kinds)
+            [worker] = local.get("/compute/workers", headers=auth).json()
+            assert (worker["device_id"], worker["enabled"], worker["paused"], worker["kinds"]) == \
+                ("desktop-0001", enabled, paused, list(kinds))
     finally:
         dev.close()
 

@@ -206,6 +206,7 @@ nsfw 작업도 PC에 맡긴다. 파일은 `compute-tmp/<id>` 안에만 있고, �
 | 작업 중 | `Working(jobId, kind, percent)` | 작업을 돌리는 중 |
 
 서버에서 받을 수 있는 값(관리 화면을 만들 때): `workers()` = 기기마다 `host`·`enabled`·`paused`·`kinds`·`running`·`eligible`, `recent()` = 작업마다 `kind`·`state`·`progress`·`device_id`·`attempts`·`error_code`·`error_message`·`created_at`.
+`workers()`는 맥미니 안에서도 읽을 수 있다: 로컬 창구(`rc_local.py`, `127.0.0.1`+토큰) `GET /compute/workers`. 읽기만 하고 작업 넣기는 없다. `kinds`가 비면 `paused`는 늘 참(`도구 없음`)이라 사람이 쓰는지 알 수 없다.
 
 ## 10. 집주인 결정
 

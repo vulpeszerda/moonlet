@@ -4,6 +4,7 @@
   GET  /rc/devices                → [기기…]
   POST /rc/devices/{ref}/do       {"op","args","secret","actor","origin"} → {"ok":true,"data":{…}}
   GET  /rc/log?n=20               → [기록…] (최근 것부터)
+  GET  /compute/workers           → [계산 작업자로 알린 기기의 스위치·멈춤·아는 종류…] (compute.py workers())
   GET  /screen/devices            → [화면을 볼 수 있는 집주인 기기…] (최근에 쓴 것부터, screen.py)
   POST /screen/get                {"device","mode"} → {"ok":true,"data":{사진 base64 + 화면 정보}}
 실패는 {"error": 코드, "detail": 한국어 한 줄}. 인증은 토큰 파일 값을 `Authorization: Bearer`로.
@@ -87,7 +88,12 @@ def create_rc_local_app(public_app: FastAPI, token: str) -> FastAPI:
     def recent(n: int = 20) -> list[dict]:
         return rc().recent(n)
 
-    # 그리핀 화면 보기(screen.py, LEADER-1029) — 세션 엔진 훅(ccengine/screen.py)이 부른다
+    # 계산 작업자 PC의 상태(compute.py, LEADER-1490) — 읽기만, 작업 넣기는 열지 않는다. 큐는 이벤트 루프에서만 만지니 async로 둔다(스레드로 안 보냄)
+    @app.get("/compute/workers")
+    async def compute_workers() -> list[dict]:
+        return public_app.state.compute.workers()
+
+    # 그리핀 화면 보기(screen.py, LEADER-1029) —세션 엔진 훅(ccengine/screen.py)이 부른다
     @app.get("/screen/devices")
     def screen_devices() -> list[dict]:
         return public_app.state.screen.devices()
