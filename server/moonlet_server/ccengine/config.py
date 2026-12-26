@@ -87,6 +87,10 @@ class EngineConfig:
     # 토큰은 엔진만 읽는다 — 세션은 비밀 폴더를 못 읽는다(protected_dirs).
     rc_url: str = "http://127.0.0.1:8792"
     rc_token_file: Path = HOME / "srv/moonlet/secrets/rc-local.token"
+    # 미리보기 관문(LEADER-1472, 설계 AR-69 PR-1, preview.py): 127.0.0.1에만 묶는다. 0이면 관문을 열지 않는다(시험 엔진).
+    # 바깥 길은 터널 와일드카드 규칙(별도 ops) — 그 전에는 밖에서 닿지 않는다. 주소는 `pv-<id>.<preview_domain>`(UP-443 A)
+    preview_port: int = 8794
+    preview_domain: str = "stella-forge.com"
 
     @classmethod
     def from_env(cls) -> "EngineConfig":
@@ -118,6 +122,8 @@ class EngineConfig:
         c.news_dir = _path("MOONLET_CC_NEWS_DIR", c.news_dir)
         c.rc_url = os.environ.get("MOONLET_CC_RC_URL") or c.rc_url
         c.rc_token_file = _path("MOONLET_CC_RC_TOKEN_FILE", c.rc_token_file)
+        c.preview_port = int(os.environ.get("MOONLET_CC_PREVIEW_PORT") or c.preview_port)
+        c.preview_domain = os.environ.get("MOONLET_CC_PREVIEW_DOMAIN") or c.preview_domain
         return c
 
     @property

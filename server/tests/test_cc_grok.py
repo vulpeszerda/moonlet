@@ -95,7 +95,7 @@ def test_mcp_toml_passes_env_names_only():
     import tomllib
     from moonlet_server.ccengine.runner import MCP_ENV, mcp_servers
     doc = tomllib.loads(gb.mcp_toml(mcp_servers(), MCP_ENV))["mcp_servers"]
-    assert set(doc) == {"moonlet", "moonlet_tf", "moonlet_ui"}
+    assert set(doc) == {"moonlet", "moonlet_tf", "moonlet_ui", "moonlet_preview"}
     assert doc["moonlet_tf"]["args"] == ["-m", "moonlet_server.ccengine.tf_mcp"] and doc["moonlet"]["command"] == sys.executable
     assert doc["moonlet"]["env"]["MOONLET_CC_HOOK_TOKEN"] == "${MOONLET_CC_HOOK_TOKEN}" and doc["moonlet"]["tool_timeout_sec"] >= 650
     assert "PYTHONPATH" in doc["moonlet"]["env"]

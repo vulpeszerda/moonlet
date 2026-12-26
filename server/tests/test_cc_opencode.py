@@ -93,7 +93,7 @@ def test_argv_and_config_shape(tmp_path):
     # 엔진 MCP 서버 둘(DV-618): 훅 API 값은 {env:이름}만 · 기한은 선택지 카드 대기(10분)보다 길게(ms)
     from moonlet_server.ccengine.runner import MCP_ENV, mcp_servers
     m = ob.build_config(Path("/k"), tmp_path / "rules.md", [], [], ob.mcp_config(mcp_servers(), MCP_ENV))["mcp"]
-    assert set(m) == {"moonlet", "moonlet_tf", "moonlet_ui"} and m["moonlet_tf"]["command"][1:] == ["-m", "moonlet_server.ccengine.tf_mcp"]
+    assert set(m) == {"moonlet", "moonlet_tf", "moonlet_ui", "moonlet_preview"} and m["moonlet_tf"]["command"][1:] == ["-m", "moonlet_server.ccengine.tf_mcp"]
     assert m["moonlet"]["type"] == "local" and m["moonlet"]["timeout"] >= 650_000
     assert m["moonlet"]["environment"]["MOONLET_CC_HOOK_TOKEN"] == "{env:MOONLET_CC_HOOK_TOKEN}"
 
@@ -156,7 +156,7 @@ def test_first_turn_worktree_then_resume_by_session_id(oeng, orepo, tmp_path):
         rules = Path(c["config"]["instructions"][0]).read_text()
         assert "그리핀" in rules and "OpenCode 세션에서 다른 점" in rules and "하지 않는다" not in rules
         assert f"{oeng.engine.uploads_dir(sid)}/**" in c["config"]["permission"]["external_directory"]
-        assert set(c["config"]["mcp"]) == {"moonlet", "moonlet_tf", "moonlet_ui"}
+        assert set(c["config"]["mcp"]) == {"moonlet", "moonlet_tf", "moonlet_ui", "moonlet_preview"}
     assert second["prompt"] == "이어서"
     # 스킬은 엔진 몫 설정 폴더에(레포 밖) — worktree는 깨끗하다(DV-618)
     assert (data / "opencode/config/opencode/skills/griffin-tf/SKILL.md").is_file()

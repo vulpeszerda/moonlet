@@ -35,6 +35,8 @@ from .nova_mcp import SERVER_NAME as NOVA_SERVER
 from .nova_mcp import TOOLS as NOVA_TOOLS
 from .people_mcp import SERVER_NAME as PEOPLE_SERVER
 from .people_mcp import TOOLS as PEOPLE_TOOLS
+from .preview_mcp import SERVER_NAME as PREVIEW_SERVER
+from .preview_mcp import TOOLS as PREVIEW_TOOLS
 from .rp_mcp import SERVER_NAME as RP_SERVER
 from .rp_mcp import HOME_TOOLS as RP_HOME_TOOLS
 from .rp_mcp import TOOLS as RP_TOOLS
@@ -173,8 +175,10 @@ class AgentProfile:
 
 PROFILES: dict[str, AgentProfile] = {p.name: p for p in (
     # 그리핀: 집주인이 레포에서 일하는 쓰기 세션. 사용자 덮어쓰기(context·skills·plugins·mcp)를 모두 받는다(DV-436)
-    AgentProfile(GRIFFIN, prompt=worker.PACKAGE_DIR / "context.md", user_context=True, mcp=("moonlet", "moonlet_tf", UI_SERVER),
-                 user_mcp=True, skills=("package", "user"), tools=("mcp__moonlet__ask_choice", *TF_TOOLS, *UI_TOOLS), tool_limit=None,
+    # 미리보기 `moonlet_preview`(개발 서버를 앱·브라우저로, LEADER-1472)는 그리핀만 — 노바·tf 모듈 대화는 셸이 없어 띄울 서버가 없다
+    AgentProfile(GRIFFIN, prompt=worker.PACKAGE_DIR / "context.md", user_context=True, mcp=("moonlet", "moonlet_tf", UI_SERVER, PREVIEW_SERVER),
+                 user_mcp=True, skills=("package", "user"), tools=("mcp__moonlet__ask_choice", *TF_TOOLS, *UI_TOOLS, *PREVIEW_TOOLS),
+                 tool_limit=None,
                  permission="acceptEdits", backends=None, switchable=True, isolated=False,
                  env=(*MCP_ENV, "MOONLET_CC_PROTECTED", "MOONLET_CC_TOOL", "MOONLET_CC_TF_GUARD")),
     # tf 모듈 대화(#571 3단계): 모듈 홈을 읽기만. 서버 하네스(모듈 프롬프트·모델·도구)로 돈다
