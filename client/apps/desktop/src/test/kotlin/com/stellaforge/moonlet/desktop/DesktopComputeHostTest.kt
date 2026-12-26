@@ -401,8 +401,21 @@ HTTPServer((opt("--listen"), int(opt("--port"))), H).serve_forever()
         assertFalse(host().inUse(false), "GPU를 모르면 보지 않는다")
         screen = true
         assertTrue(host().inUse(false) && host().inUse(true), "전체 화면은 늘")
-        assertEquals(70, DesktopComputeHost.gpuPercentOf("5\r\n70\r\n"))
-        assertNull(DesktopComputeHost.gpuPercentOf("[N/A]"))
+        assertEquals(70, DesktopComputeHost.gpuPercentOf("5, P0\r\n70, P2\r\n"))
+        assertNull(DesktopComputeHost.gpuPercentOf("[N/A], [N/A]"))
+    }
+
+    /** 쉬는 속도(P8, 210MHz)에서는 "생각 중" 표시만 움직여도 25%까지 나온다 — 게임이 아니다(#1172, 집주인 PC에서 잰 값). */
+    @Test
+    fun restingGpuIsNotAGame() = runBlocking {
+        fun inUse(smi: String) = runBlocking {
+            DesktopComputeHost(File("unused"), idle = { 0 }, screenBusy = { false }, gpuPercent = { DesktopComputeHost.gpuPercentOf(smi) }).inUse(false)
+        }
+        assertFalse(inUse("25, P8\r\n"))
+        assertFalse(inUse("0, P8\r\n"))
+        assertTrue(inUse("25, P5\r\n"), "빠른 단계면 앞처럼 20%부터 쓰는 중")
+        assertTrue(inUse("25, P8\r\n60, P2\r\n"), "GPU가 둘이면 바쁜 쪽")
+        assertTrue(inUse("25, [N/A]\r\n"), "단계를 모르면 사용률 그대로")
     }
 
     @Test

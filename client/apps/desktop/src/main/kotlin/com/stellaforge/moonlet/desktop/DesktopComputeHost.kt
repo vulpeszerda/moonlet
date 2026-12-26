@@ -41,7 +41,7 @@ class DesktopComputeHost(
     private val idle: () -> Long? = { if (WindowsNative.available) WindowsNative.idleMs() else null },
     /** 전체 화면 앱이 떠 있거나 영상이 화면을 켜 두게 했는가. 못 알아내면 true — 모르면 맡지 않는다. */
     private val screenBusy: () -> Boolean = { runCatching { WindowsNative.fullScreen() || WindowsNative.displayRequired() }.getOrDefault(true) },
-    /** GPU 사용률 %. 알 수 없으면(NVIDIA가 아님) null — 그때는 보지 않는다. */
+    /** GPU 사용률 %(쉬는 속도면 0). 알 수 없으면(NVIDIA가 아님) null — 그때는 보지 않는다. */
     private val gpuPercent: () -> Int? = { nvidiaGpuPercent() },
     private val http: HttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
 ) : ComputeHost {
@@ -271,16 +271,27 @@ class DesktopComputeHost(
             return ComfyTool(python, main)
         }
 
+        /** 성능 단계(P0이 가장 빠름)가 이 숫자부터면 GPU가 쉬는 속도다. 게임을 하면 드라이버가 더 빠른 단계로 올린다. */
+        private const val RESTING_PSTATE = 8
+
         /** NVIDIA 드라이버에 딸린 nvidia-smi로 GPU 사용률을 본다. 없거나 3초 안에 답이 없으면 null. */
         internal fun nvidiaGpuPercent(): Int? = runCatching {
             val exe = File(System.getenv("SystemRoot") ?: return null, "System32/nvidia-smi.exe").takeIf { it.isFile } ?: return null
-            val p = ProcessBuilder(exe.path, "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits").redirectErrorStream(true).start()
+            val p = ProcessBuilder(exe.path, "--query-gpu=utilization.gpu,pstate","--format=csv,noheader,nounits").redirectErrorStream(true).start()
             if (!p.waitFor(3, TimeUnit.SECONDS)) { p.destroyForcibly(); return null }
             gpuPercentOf(p.inputStream.bufferedReader().readText())
         }.getOrNull()
 
-        /** 줄마다 GPU 하나 — 가장 바쁜 것. */
-        internal fun gpuPercentOf(text: String): Int? = text.lines().mapNotNull { it.trim().toIntOrNull() }.maxOrNull()
+        /**
+         * 줄마다 GPU 하나(`25, P8`) — 가장 바쁜 것. 사용률은 "지금 속도에서 바쁜 시간의 비율"이라, 쉬는 속도에서는 화면을 조금만 그려도
+         * 20%를 넘는다(#1172: P8·210MHz에서 14~25%). 그래서 쉬는 단계면 0으로 본다. 단계를 모르면 사용률 그대로.
+         */
+        internal fun gpuPercentOf(text: String): Int? = text.lines().mapNotNull { line ->
+            val cells = line.split(',').map { it.trim() }
+            val percent = cells[0].toIntOrNull() ?: return@mapNotNull null
+            val pstate = cells.getOrNull(1)?.removePrefix("P")?.toIntOrNull()
+            if (pstate != null && pstate >= RESTING_PSTATE) 0 else percent
+        }.maxOrNull()
 
         fun sha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")

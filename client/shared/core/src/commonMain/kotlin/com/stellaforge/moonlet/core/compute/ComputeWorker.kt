@@ -116,6 +116,8 @@ class ComputeWorker(
     val enabled: Boolean get() = settings.getBoolean(KEY, false)
     @Volatile private var paused = true
     @Volatile private var pauseReason = "확인 중"
+    /** 서버에 마지막으로 알린 kind 목록. 아직 알린 적이 없으면 null. */
+    @Volatile private var announced: Set<String>? = null
     @Volatile private var current: Running? = null
     private var watcher: Job? = null
 
@@ -169,7 +171,9 @@ class ComputeWorker(
             else -> false to ""
         }
         if (nowPaused && current != null) current?.let { stopCurrent(it, "paused") }
-        if (nowPaused != paused) {
+        // 도구를 깔거나 지웠으면 쓰는 중이어도 바로 알린다 — 안 그러면 서버가 옛 목록으로 안다(#1172)
+        val kindsChanged = announced.let { it != null && it != kinds }
+        if (nowPaused != paused || kindsChanged) {
             paused = nowPaused
             pauseReason = reason
             refreshStatus()
@@ -251,12 +255,14 @@ class ComputeWorker(
 
     private suspend fun hello() {
         if (!allowed()) return
+        val kinds = host.kinds()
+        announced = kinds
         send {
             put("type", "job_hello")
             put("version", VERSION)
             put("enabled", enabled)
             put("paused", paused)
-            put("kinds", buildJsonArray { host.kinds().sorted().forEach { add(JsonPrimitive(it)) } })
+            put("kinds", buildJsonArray { kinds.sorted().forEach { add(JsonPrimitive(it)) } })
             put("slots", 1)
             put("host", host.hostName)
             put("wipes", host.wipes)
