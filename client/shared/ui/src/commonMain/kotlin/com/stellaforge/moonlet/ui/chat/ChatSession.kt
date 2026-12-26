@@ -21,6 +21,8 @@ import com.stellaforge.moonlet.core.chat.ChatDo
 import com.stellaforge.moonlet.core.chat.ChatHead
 import com.stellaforge.moonlet.core.chat.ChatLocal
 import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.LiveJob
+import com.stellaforge.moonlet.core.chat.LiveTurn
 import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.network.ApiException
 import com.stellaforge.moonlet.core.realtime.ConnectionState
@@ -31,6 +33,8 @@ import com.stellaforge.moonlet.ui.sdui.composerLinks
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -234,6 +238,34 @@ internal class ChatSession(
         if (handoff?.first == key) handoff = null
     }
 
+    /**
+     * 지금 턴 경과 글([ticking])마다 서버 값(tpl·elapsed)과 그 값을 받은 시각(단조 시계). 줄 밖에 두어, 스크롤로 지금 턴 줄이
+     * 버려졌다 다시 만들어져도 받은 시각부터 이어 센다(DV-22136 — 줄 안 remember만 쓰면 서버가 준 elapsed로 되돌아갔다).
+     * 키는 상태 줄 [TICK_STATUS] · 작업 줄 [tickKey]. 값이 바뀐 줄만 새로 재고, 사라진 줄은 지운다(다음 턴이 옛 시각을 물려받지 않게).
+     */
+    private val ticks = HashMap<String, Triple<String, Int, TimeMark>>()
+
+    private fun markTicks(live: LiveTurn?) {
+        val now = HashMap<String, Pair<String, Int>>()
+        fun put(key: String, tpl: String?, elapsed: Int?) {
+            if (tpl != null && elapsed != null) now[key] = tpl to elapsed
+        }
+        live?.status?.let { put(TICK_STATUS, it.tpl, it.elapsed) }
+        live?.jobs?.forEach { put(tickKey(it), it.tpl, it.elapsed) }
+        ticks.keys.retainAll(now.keys)
+        now.forEach { (k, v) ->
+            val old = ticks[k]
+            if (old == null || old.first != v.first || old.second != v.second) ticks[k] = Triple(v.first, v.second, TimeSource.Monotonic.markNow())
+        }
+    }
+
+    /** [key] 경과 글의 서버 값([tpl]·[elapsed])을 받은 시각. 아직 못 쟀으면(처음 화면이 캐시 등) 지금 잰다. */
+    internal fun tickSince(key: String, tpl: String, elapsed: Int): TimeMark {
+        val old = ticks[key]
+        if (old != null && old.first == tpl && old.second == elapsed) return old.third
+        return TimeSource.Monotonic.markNow().also { ticks[key] = Triple(tpl, elapsed, it) }
+    }
+
     private fun showServer(next: ChatView?) {
         val before = server
         // 지금 턴 줄이 화면에 없어 보인 글자를 모르면(0) 옮기지 않는다 — 답 줄은 바로 다 보인다
@@ -242,6 +274,7 @@ internal class ChatSession(
             next.items.firstOrNull { it.type == "answer" && it.key !in old }?.let { handoff = it.key to liveShown }
             liveShown = 0
         }
+        markTicks(next?.live)
         server = next
         if (next?.composer?.suggestion == null) spent = null // 서버가 보낸 추천을 지웠다 — 다음 턴 추천은 다시 보인다
         reshow()

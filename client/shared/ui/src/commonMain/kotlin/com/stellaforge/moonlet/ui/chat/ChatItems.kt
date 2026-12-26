@@ -77,11 +77,13 @@ import com.stellaforge.moonlet.core.chat.ChatFile
 import com.stellaforge.moonlet.core.chat.ChatItem
 import com.stellaforge.moonlet.core.chat.DocBlock
 import com.stellaforge.moonlet.core.chat.Greeting
+import com.stellaforge.moonlet.core.chat.LiveJob
 import com.stellaforge.moonlet.core.chat.LiveTurn
 import com.stellaforge.moonlet.core.chat.StateDot
 import com.stellaforge.moonlet.core.chat.TextRun
 import com.stellaforge.moonlet.core.chat.Todo
 import com.stellaforge.moonlet.core.chat.ticked
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 import com.stellaforge.moonlet.ui.components.ButtonVariant
@@ -718,11 +720,12 @@ internal fun streamed(doc: List<DocBlock>, from: Int? = null, onShown: ((Int) ->
  * 서버 시계와 맞출 필요가 없다. 새 데이터가 오면 그 값에서 다시 센다. [tpl]이 없으면(옛 서버) [text] 그대로.
  */
 @Composable
-internal fun ticking(text: String, tpl: String?, elapsed: Int?): String {
+internal fun ticking(text: String, tpl: String?, elapsed: Int?, since: ((String, Int) -> TimeMark)? = null): String {
     if (tpl == null || elapsed == null) return text
-    var plus by remember(tpl, elapsed) { mutableStateOf(0L) }
-    LaunchedEffect(tpl, elapsed) {
-        val mark = TimeSource.Monotonic.markNow()
+    // 받은 시각은 줄 밖([since], 보통 ChatSession.tickSince)에서 — 줄이 다시 만들어져도 이어 센다(DV-22136)
+    val mark = remember(tpl, elapsed) { since?.invoke(tpl, elapsed) ?: TimeSource.Monotonic.markNow() }
+    var plus by remember(mark) { mutableStateOf(mark.elapsedNow().inWholeSeconds) }
+    LaunchedEffect(mark) {
         while (true) {
             val ms = mark.elapsedNow().inWholeMilliseconds
             plus = ms / 1000
@@ -732,6 +735,12 @@ internal fun ticking(text: String, tpl: String?, elapsed: Int?): String {
     return ticked(text, tpl, elapsed, plus)
 }
 
+/** 지금 턴 상태 줄 경과의 받은 시각 키([ChatSession.tickSince]). */
+internal const val TICK_STATUS = "status"
+
+/** 작업 줄 [j] 경과의 받은 시각 키. */
+internal fun tickKey(j: LiveJob): String = "job:${j.id}"
+
 /** 지금 턴(SDUI live_now): 바탕 없는 답 글 → 작업 목록 → 움직이는 점 + 짧은 상태(또는 멈춘 상태 줄) → 답 끝이면 작업 줄 [멈추기]. */
 @Composable
 internal fun LiveRows(live: LiveTurn, session: ChatSession, open: OpenLink, copy: (String, String) -> Unit) {
@@ -740,11 +749,12 @@ internal fun LiveRows(live: LiveTurn, session: ChatSession, open: OpenLink, copy
         if (doc.isNotEmpty()) DocView(doc, open, copy)
         if (live.todos.isNotEmpty()) TodoList(live.todos, 12.dp)
         val st = live.status
-        if (st.working) WorkingStatus(ticking(st.text, st.tpl, st.elapsed))
-        else StatusIndicator(ticking(st.text, st.tpl, st.elapsed), st.tone, StatusStyle.DOT_TEXT)
+        val stText = ticking(st.text, st.tpl, st.elapsed) { t, e -> session.tickSince(TICK_STATUS, t, e) }
+        if (st.working) WorkingStatus(stText)
+        else StatusIndicator(stText, st.tone, StatusStyle.DOT_TEXT)
         live.jobs.forEach { j ->
             Row(horizontalArrangement = Arrangement.spacedBy(Space.SM), verticalAlignment = Alignment.CenterVertically) {
-                SmallLine(ticking(j.label, j.tpl, j.elapsed), maxLines = 2, modifier = Modifier.weight(1f))
+                SmallLine(ticking(j.label, j.tpl, j.elapsed) { t, e -> session.tickSince(tickKey(j), t, e) }, maxLines = 2, modifier = Modifier.weight(1f))
                 val args = buildJsonObject { put("job", JsonPrimitive(j.id)) }
                 MoonletButton("멈추기", { session.op("stop_job", args) }, variant = ButtonVariant.TEXT,
                     loading = session.busy[session.busyKey("stop_job", args)] == true)

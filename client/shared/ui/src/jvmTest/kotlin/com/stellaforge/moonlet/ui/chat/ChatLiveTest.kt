@@ -19,6 +19,7 @@ import com.stellaforge.moonlet.core.chat.ChatItem
 import com.stellaforge.moonlet.core.chat.DocBlock
 import com.stellaforge.moonlet.core.chat.ChatRepository
 import com.stellaforge.moonlet.core.chat.ChatView
+import com.stellaforge.moonlet.core.chat.LiveJob
 import com.stellaforge.moonlet.core.chat.LiveStatus
 import com.stellaforge.moonlet.core.chat.LiveTurn
 import com.stellaforge.moonlet.core.chat.OpResult
@@ -89,6 +90,60 @@ class ChatLiveTest {
             live = LiveStatus("도구 Bash · 20초", working = true, tpl = "도구 Bash · {t}", elapsed = 20) // 새 데이터 — 그 값에서 다시 센다
             scene.render(++i * 100_000_000L)
             assertEquals("도구 Bash · 20초", seen.last())
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * DV-22136(집주인: "왜 생각중표시가 스크롤올렸다오면 리셋되냐"): 지금 턴 줄이 스크롤로 버려졌다(LazyColumn) 다시 만들어져도
+     * 상태 줄·작업 줄 경과가 서버 elapsed로 되돌아가지 않고 받은 시각부터 이어 센다. 받은 시각을 줄 밖에 두지 않으면(옛 방식) 되돌아간다.
+     * 턴이 끝나 지금 턴이 사라진 뒤 같은 값이 다시 오면(다음 턴) 처음부터 센다.
+     */
+    @Test
+    fun elapsedKeepsCountingWhenTheRowIsRecreated() {
+        val turn = LiveTurn(
+            status = LiveStatus("생각 중 · 5초", working = true, tpl = "생각 중 · {t}", elapsed = 5),
+            jobs = listOf(LiveJob("j1", "⚙ find · 7초", tpl = "⚙ find · {t}", elapsed = 7)),
+        )
+        var live: LiveTurn? = turn
+        val repo = SteppingRepo { base.copy(live = live) }
+        val session = ChatSession(repo, 3, CoroutineScope(Dispatchers.Unconfined))
+        runBlocking { session.load() }
+        var shown by mutableStateOf(true)
+        val seen = mutableListOf<String>()
+        val scene = ImageComposeScene(100, 100, Density(1f)) {
+            if (shown) session.view?.live?.let { lv ->
+                val st = lv.status
+                val j = lv.jobs.single()
+                seen += ticking(st.text, st.tpl, st.elapsed) { t, e -> session.tickSince(TICK_STATUS, t, e) } + " | " +
+                    ticking(j.label, j.tpl, j.elapsed) { t, e -> session.tickSince(tickKey(j), t, e) } + " | " +
+                    ticking(st.text, st.tpl, st.elapsed) // 옛 방식(줄 안 remember만) — 되돌아감을 보여 준다
+            }
+        }
+        var t = 0L
+        fun wait(ms: Long) {
+            val end = System.nanoTime() + ms * 1_000_000
+            while (System.nanoTime() < end) { Thread.sleep(50); t += 50_000_000L; scene.render(t) }
+        }
+        try {
+            scene.render(t)
+            assertEquals("생각 중 · 5초 | ⚙ find · 7초 | 생각 중 · 5초", seen.last())
+            wait(2300)
+            assertEquals("생각 중 · 7초 | ⚙ find · 9초 | 생각 중 · 7초", seen.last(), "2초 남짓 지남")
+            shown = false // 스크롤로 지금 턴 줄이 화면 밖 — 버려진다
+            wait(1000)
+            shown = true // 다시 스크롤해 옴 — 줄을 새로 만든다
+            t += 50_000_000L
+            scene.render(t)
+            assertEquals("생각 중 · 8초 | ⚙ find · 10초 | 생각 중 · 5초", seen.last(), "새 방식은 이어 세고, 옛 방식은 5초로 되돌아간다")
+            live = null // 턴 끝
+            runBlocking { session.load() }
+            wait(200)
+            live = turn // 다음 턴이 우연히 같은 값으로 시작
+            runBlocking { session.load() }
+            wait(200)
+            assertEquals("생각 중 · 5초 | ⚙ find · 7초 | 생각 중 · 5초", seen.last(), "다음 턴은 옛 시각을 물려받지 않는다")
         } finally {
             scene.close()
         }
