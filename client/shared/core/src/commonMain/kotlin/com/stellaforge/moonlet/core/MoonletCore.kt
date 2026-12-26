@@ -11,6 +11,8 @@ import com.stellaforge.moonlet.core.auth.SettingsSessionStore
 import com.stellaforge.moonlet.core.settings.AppearanceStore
 import com.stellaforge.moonlet.core.settings.GriffinAlphaStore
 import com.stellaforge.moonlet.core.claude.ClaudeAuthRepository
+import com.stellaforge.moonlet.core.compute.ComputeHost
+import com.stellaforge.moonlet.core.compute.ComputeWorker
 import com.stellaforge.moonlet.core.data.AdminRepository
 import com.stellaforge.moonlet.core.chat.ChatApi
 import com.stellaforge.moonlet.core.chat.ChatCache
@@ -106,6 +108,8 @@ class PlatformServices(
     val backup: com.stellaforge.moonlet.core.files.BackupPlatform? = null,
     /** 지문 뒤의 열쇠로 주식 주문에 서명(AR-57). Android만 넘긴다. */
     val approvals: ApprovalKey? = null,
+    /** 범용 작업 실행기(LEADER-1480) — 서버가 내준 계산 작업을 이 PC에서 돌린다. Windows 데스크톱만 넘긴다. */
+    val compute: ComputeHost? = null,
     /** 로그아웃할 때 앱 안 웹뷰(브리핑 기사, LEADER-1101)의 쿠키·저장소를 지운다. 메인 스레드에서 부른다. */
     val clearWebData: () -> Unit = {},
 )
@@ -164,9 +168,10 @@ class MoonletCore(private val platform: PlatformServices) {
         onRemoteCommand = { remote?.onFrame(it) },
         onScreenRequest = { screen.onRequest(it) },
         onFilesRequest = { filesBridge.onRequest(it) },
+        onJob = { compute?.onFrame(it) },
         // 다시 붙으면 그리핀 저장소도 다시 받는다 — 끊긴 동안 놓친 cc 이벤트를 메운다
         onReady = {
-            remote?.onConnected(); screen.onConnected(); filesBridge.onConnected()
+            remote?.onConnected(); screen.onConnected(); filesBridge.onConnected(); compute?.onConnected()
             scope.launch(Dispatchers.Main) { griffinData.receive(null) }
         },
         beforeFirstConnect = route::awaitFirstProbe,
@@ -213,6 +218,16 @@ class MoonletCore(private val platform: PlatformServices) {
             files = platform.remoteFiles,
             transfers = platform.remoteFiles?.let { RemoteTransfers(it, ApiTransfers(api), scope) },
         )
+    /**
+     * 범용 작업(LEADER-1480, docs/compute-jobs.md): 서버가 내준 계산 작업을 이 PC에서 돌린다. 호스트가 없는 플랫폼은 null.
+     * "계산 나눠 주기" 스위치는 기본 꺼짐이고, 화면(스위치·작업 중 표시)은 /UX 설계 뒤에 붙인다.
+     */
+    val compute: ComputeWorker? = platform.compute?.let { host ->
+        ComputeWorker(
+            host, { realtime.send(it) }, scope, baseUrl = { route.current }, settings = Settings(),
+            allowed = { (session.state.value as? SessionState.SignedIn)?.me?.user?.isOwner == true },
+        ).also { it.start() }
+    }
     val updates = UpdateManager(
         api = api,
         installer = platform.appInstaller,
