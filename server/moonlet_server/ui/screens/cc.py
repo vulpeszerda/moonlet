@@ -69,8 +69,9 @@ ASKING = ("질문 대기", "human")  # 답을 기다리는 질문이 있으면 �
 ARCHIVE_LIMIT = 200
 TODO_MARK = {"completed": "✓", "in_progress": "▸", "pending": "○"}
 # `claude --model`·`--effort`에 넘길 값. "" = 넘기지 않음(claude 기본값)
-MODELS = [("", "기본"), ("opus", "opus"), ("sonnet", "sonnet"), ("haiku", "haiku")]
-MODEL_NOTES = {"": "Claude Code 기본값", "opus": "복잡한 작업과 일상 업무", "sonnet": "간단한 작업에 효율적", "haiku": "가장 빠른 답"}
+# fable: CLI 2.1.358에서 `claude-fable-5-2`로 풀리고 low~max 노력을 모두 받는다(집주인 지시 LEADER-1481, DV-22186 실측)
+MODELS = [("", "기본"), ("fable", "fable"), ("opus", "opus"), ("sonnet", "sonnet"), ("haiku", "haiku")]
+MODEL_NOTES = {"": "Claude Code 기본값", "fable": "가장 어렵고 긴 작업", "opus": "복잡한 작업과 일상 업무", "sonnet": "간단한 작업에 효율적", "haiku": "가장 빠른 답"}
 EFFORTS = [("", "기본"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max"),
            ("ultracode", "ultracode")]  # ultracode = xhigh + 워크플로 자동 지휘(DV-436)
 EFFORT_LABELS = {"": "기본", "low": "낮음", "medium": "중간", "high": "높음", "xhigh": "매우 높음", "max": "최대",

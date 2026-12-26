@@ -74,7 +74,8 @@ def test_list_new_and_start_open_nova_with_griffin_read_pack(env):
     assert [a["id"] for a in d["agents"]] == list(nova_packs.BACKENDS) and (d["agent"], d["draft"]) == ("claude", True)
     [chip] = d["composer"]["tools"]
     assert (chip["type"], chip["model"], chip["effort"], chip["op"]) == ("model", "claude-sonnet-5", "", "draft")
-    assert [c["id"] for c in chip["choices"]] == ["claude-sonnet-5", "opus", "sonnet", "haiku"] and "max" in chip["efforts"]
+    assert [c["id"] for c in chip["choices"]] == ["claude-sonnet-5", "fable", "opus", "sonnet", "haiku"] and "max" in chip["efforts"]  # fable도(LEADER-1481)
+    assert next(c for c in chip["choices"] if c["id"] == "fable")["note"] == "가장 어렵고 긴 작업"
     assert {"attach", "plus"}.isdisjoint(d["composer"])  # 첨부·[+]는 그대로 없다
     assert "value" not in d["composer"]
     # 첫 질문 미리 채우기 p(뷰어 열기 실패 [노바에게 묻기], LEADER-1360 UX-433 ①'): 입력창에만 — 보내기는 사람이
