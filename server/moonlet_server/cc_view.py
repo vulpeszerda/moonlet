@@ -968,8 +968,27 @@ HOME_RECENT_VERSION = 3
 # 레포 관리 화면을 걷은 앱(LEADER-791, UX-162). 이 v부터 최근 대화 탭 [+ 새 대화](recent_fab)·레포 줄 [⋮](menu)를 주고, [⋮] 시트에서 '레포 관리'를 뺀다.
 # 레포 추가는 이 앱이 admin.cc/repos?add=1을 가로채 바텀시트로 연다 — 옛 앱은 같은 do로 레포 관리 화면을 연다.
 HOME_REPO_SHEET_VERSION = 4
+# 최근 대화 탭 끝 [더 보기]로 7일보다 오래된 열린 세션을 LIST_PAGE개씩 이어 받는 앱(LEADER-1474, UX-482).
+# 이 v부터 pages를 읽고, 남은 오래된 열린 세션이 있으면 recent_more를 준다. 옛 앱은 지금처럼 7일 줄만.
+HOME_MORE_VERSION = 5
 # 최근 대화에 드는 기간 — 열린 세션 중 마지막 활동(updated_at)이 이 안인 것(UX-154: 7일)
 RECENT_DAYS = 7
+# [더 보기] 쪽수 상한 — 끝까지 닿게 넉넉히(50 × 1000 = 5만 세션). ARCHIVE_LIMIT(200)에 묶지 않는다(LEADER-1474)
+RECENT_MAX_PAGES = 1000
+
+
+def recent_rows(engine, first: list[dict], first_limit: int, since: float, extra: int) -> tuple[list[dict], bool]:
+    """최근 대화 탭 줄: 7일 안 열린 세션 전부 + 그보다 오래된 열린 세션 extra개(최근 활동 순), 그리고 더 남았는지.
+    first는 이미 받은 열린 세션(first_limit개까지 물은 것) — 모자라면 남았는지 볼 +1개까지 다시 받는다(200에 묶이지 않게)."""
+    rows, want = first, first_limit
+    while True:
+        rows = sorted(rows, key=lambda s: (-(s.get("updated_at") or 0), -s["id"]))
+        n7 = sum(1 for s in rows if (s.get("updated_at") or 0) >= since)
+        need = n7 + extra + 1
+        if len(rows) < want or need <= len(rows):
+            return rows[:n7 + extra], len(rows) > n7 + extra
+        want = need
+        rows = engine.sessions("open", want)
 # 홈 [⋮] 시트 '관리' 카드 끝의 통합 보관함 입구(LEADER-885) — r·b 없이 열면 모든 레포의 보관 세션이 최근 대화 줄 모양으로 온다
 ARCHIVE_ALL_ITEM = {"icon": "archive", "title": "보관함", "note": "모든 레포에서 보관한 대화를 봐요", "do": go("admin.cc/archive")}
 
@@ -997,14 +1016,17 @@ def repo_menu(r: dict) -> list[dict]:
              "do": op("delete", f"‘{r['name']}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요.", id=r["id"])}]
 
 
-def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_sheet: bool = False, q: str = "") -> dict:
+def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_sheet: bool = False, q: str = "",
+         more: bool = False, pages: int = 1) -> dict:
     """레포 목록(SDUI repos_home): 답을 기다리는 세션 → 레포(최근에 일한 것이 위).
     [menu]면(새 앱) 상단 바 [⋮] 시트의 카드(대화 · 관리 — 알파 모드 카드는 기기 설정이라 앱이 더한다)와 [+ 레포 추가] fab,
     아니면(옛 앱) 상단 바 입구 actions와 빈 목록 [레포 추가] 버튼(LEADER-755).
     [recent_tab]이면(두 탭 앱) '답을 기다려요' 대신 최근 대화 탭 줄(sessions — 세션 목록과 같은 줄이라 밀어서 보관·먼저 반영이 같다)과
     그 빈 안내(recent_empty)를 준다(LEADER-776).
     [repo_sheet]면(LEADER-791) 최근 대화 탭 [+ 새 대화](recent_fab)와 레포 줄 [⋮](menu)를 더하고 [⋮] 시트의 '레포 관리'를 뺀다.
-    [recent_tab]이고 q가 있으면 최근 대화 탭 줄 안에서 찾은 맞은 글 조각(hits)도 싣는다(LEADER-860, sessions()와 같은 꼴)."""
+    [recent_tab]이고 q가 있으면 최근 대화 탭 줄 안에서 찾은 맞은 글 조각(hits)도 싣는다(LEADER-860, sessions()와 같은 꼴).
+    [more]면(LEADER-1474) 7일보다 오래된 열린 세션을 LIST_PAGE × (pages − 1)개 더 붙이고, 남았으면 recent_more(다음 pages)를 준다.
+    그때 7일 줄이 없어도 recent_more가 있으면 빈 안내를 주지 않는다(앱이 [더 보기]를 바로 받는다). 찾기 범위는 불러온 줄까지."""
     ui._owner_only(ctx)
     topics = [ui.TOPIC]
     engine = ui._engine(ctx)
@@ -1031,9 +1053,22 @@ def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_shee
         since = time.time() - RECENT_DAYS * 86400
         names = {r["id"]: r["name"] for r in repos}
         labels = {b["name"]: b["label"] for b in backends}
-        tab = {"sessions": [recent_item(s, names.get(s["repo_id"]) or labels.get(ui.backend_of(s), ""))
-                            for s in recent if (s.get("updated_at") or 0) >= since],
-               "recent_empty": {"title": "최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요", "icon": "chat"}}
+        left = False
+        if more:
+            pages = max(1, min(pages, RECENT_MAX_PAGES))
+            try:
+                shown, left = recent_rows(engine, open_, ui.ARCHIVE_LIMIT, since, ui.LIST_PAGE * (pages - 1))
+            except EngineOff:
+                return {"v": VIEW_VERSION, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
+            except EngineError as e:
+                raise UiError(e.detail) from None
+        else:
+            shown = [s for s in recent if (s.get("updated_at") or 0) >= since]
+        tab = {"sessions": [recent_item(s, names.get(s["repo_id"]) or labels.get(ui.backend_of(s), "")) for s in shown]}
+        if left:
+            tab["recent_more"] = {"pages": str(pages + 1), "label": "더 보기"}
+        else:
+            tab["recent_empty"] = {"title": "최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요", "icon": "chat"}
         waiting = []
         # 최근 대화 탭의 거르기 칸이 묻는 대화 내용 찾기(LEADER-860) — 대상은 그 탭 줄만(세션 목록의 sessions()와 같은 꼴)
         q = q.strip()[:200]
@@ -1333,11 +1368,13 @@ def backend_data(b: dict) -> dict:
     return out
 
 
-def state_data(ctx: UiContext) -> dict:
+def state_data(ctx: UiContext, open_limit: int = 0) -> dict:
     """GET /api/cc/state: 레포(최근에 일한 것이 위 — 홈 레포 탭·새 세션 레포 시트와 같은 순서, 레포별 보관 수 closed) · 에이전트(backends) ·
     열린 세션 요약(sessions, 엔진 순서 — DV-922 2단계: 홈·세션 목록 줄은 앱이 이것으로 만든다) · 예약 API가 있나(schedules) ·
-    이 데이터를 만들기 시작할 때의 cc 이벤트 번호(seq — 앱이 이보다 새 이벤트로 고친 세션은 이 데이터로 덮지 않는다). 엔진이 꺼져 있으면 off."""
+    이 데이터를 만들기 시작할 때의 cc 이벤트 번호(seq — 앱이 이보다 새 이벤트로 고친 세션은 이 데이터로 덮지 않는다). 엔진이 꺼져 있으면 off.
+    열린 세션은 open_limit개까지(0이면 ARCHIVE_LIMIT). 더 남았으면 open_more — 앱 최근 대화 [더 보기]가 open_limit을 키워 다시 받는다(LEADER-1474)."""
     ui._owner_only(ctx)
+    limit = max(ui.ARCHIVE_LIMIT, min(open_limit, ui.LIST_PAGE * RECENT_MAX_PAGES))
     watcher = getattr(ctx.app.state, "cc_watcher", None) if ctx.app is not None else None
     seq = watcher.seq if watcher is not None else 0
     clock = Clock()
@@ -1346,7 +1383,7 @@ def state_data(ctx: UiContext) -> dict:
         clock.lap("repos")
         backends = ui._backends(ctx)
         clock.lap("backends")
-        open_ = ui._engine(ctx).sessions("open", ui.ARCHIVE_LIMIT)
+        open_ = ui._engine(ctx).sessions("open", limit + 1)
         closed = ui._engine(ctx).sessions("closed", ui.ARCHIVE_LIMIT) if repos else []
         clock.lap("sessions")
         schedules = ui._schedules(ctx) is not None
@@ -1355,9 +1392,11 @@ def state_data(ctx: UiContext) -> dict:
         return {"v": STATE_VERSION, "off": True, "repos": [], "backends": [], "sessions": []}
     except EngineError as e:
         raise UiError(e.detail) from None
+    more = len(open_) > limit
+    open_ = open_[:limit]
     repos = by_recent(repos, open_)
     clock.log("state")
-    return {"v": STATE_VERSION, "seq": seq,
+    return {"v": STATE_VERSION, "seq": seq, **({"open_more": True} if more else {}),
             "repos": [{"id": str(r["id"]), "name": r["name"], "path": r["path"], "closed": sum(1 for s in closed if s["repo_id"] == r["id"])}
                       for r in repos],
             "backends": [backend_data(b) for b in backends], "sessions": [session_summary(s) for s in open_], "schedules": schedules}

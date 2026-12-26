@@ -204,7 +204,8 @@ class MoonletApi(
         })
 
     // ---- 그리핀 도메인 데이터·전용 동작(DV-924) ----
-    internal suspend fun griffinState(): GriffinState = call(HttpMethod.Get, "api/cc/state")
+    /** [open] > 0이면 열린 세션 요약을 그만큼까지(서버 기본 200 너머, LEADER-1474). */
+    internal suspend fun griffinState(open: Int = 0): GriffinState = call(HttpMethod.Get, "api/cc/state" + if (open > 0) "?open=$open" else "")
 
     internal suspend fun griffinRepoGit(rid: String): RepoGit = call(HttpMethod.Get, "api/cc/repos/${rid.encodeURLParameter()}/git")
 

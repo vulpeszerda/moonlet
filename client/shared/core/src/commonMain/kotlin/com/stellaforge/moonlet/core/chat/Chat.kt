@@ -814,6 +814,10 @@ data class ListAction(val icon: String = "", val label: String = "", @SerialName
 @Serializable
 data class ListEmpty(val title: String = "", val icon: String = "", val button: ListAction? = null)
 
+/** 홈 최근 대화 탭 끝 [더 보기](LEADER-1474): 더 받을 쪽수 [pages](지금 + 1)와 버튼 글. 남은 오래된 열린 세션이 없으면 오지 않는다. */
+@Serializable
+data class ListMore(val pages: String = "", val label: String = "")
+
 /** 레포 한 줄. [active]면 열린 세션이 있다(아이콘 색). [menu]는 줄 [⋮] 시트(목록에서 빼기 — op는 SDUI 액션 admin.cc/repos, LEADER-791). */
 @Serializable
 data class RepoRow(
@@ -865,6 +869,8 @@ data class ChatList(
     val sessions: List<SessionRow> = emptyList(),
     val empty: ListEmpty? = null,
     @SerialName("recent_empty") val recentEmpty: ListEmpty? = null,
+    /** 최근 대화 탭 끝 [더 보기] — 7일보다 오래된 열린 세션이 더 남았을 때만(LEADER-1474). */
+    @SerialName("recent_more") val recentMore: ListMore? = null,
     val note: String? = null,
     val actions: List<ListAction> = emptyList(),
     val menu: List<List<SheetItem>> = emptyList(),
@@ -902,6 +908,9 @@ interface ChatRepository : ChatBackend {
     /** 그리핀 도메인 데이터(DV-924). null = 이 길이 없는 서버 — 새 세션 화면은 옛 길([newSession])로 그린다. */
     suspend fun state(): GriffinState? = null
 
+    /** 열린 세션 요약을 [open]개까지 받는 [state](0 = 서버 기본 200 — 홈 최근 대화 [더 보기]가 그 너머를 받을 때 키운다, LEADER-1474). */
+    suspend fun state(open: Int): GriffinState? = state()
+
     /** 새 세션 브랜치 칩 재료(DV-924). */
     suspend fun repoGit(rid: String): RepoGit = RepoGit()
 
@@ -930,7 +939,8 @@ class ChatApi(private val api: MoonletApi) : ChatRepository {
 
     // v: 이 앱이 아는 목록 모양 — 2부터 레포 목록 상단 바가 [⋮] 시트·[+ 레포 추가](서버 HOME_MENU_VERSION, LEADER-755),
     // 3부터 홈이 [최근 대화 | 레포] 두 탭(서버 HOME_RECENT_VERSION — '답을 기다려요' 대신 최근 대화 줄, LEADER-776),
-    // 4부터 최근 대화 [+ 새 대화]·레포 줄 [⋮]·[⋮] 시트에 '레포 관리' 없음(서버 HOME_REPO_SHEET_VERSION, LEADER-791)
+    // 4부터 최근 대화 [+ 새 대화]·레포 줄 [⋮]·[⋮] 시트에 '레포 관리' 없음(서버 HOME_REPO_SHEET_VERSION, LEADER-791),
+    // 5부터 최근 대화 탭이 pages만큼 오래된 열린 세션을 이어 받고 끝에 [더 보기](recent_more)(서버 HOME_MORE_VERSION, LEADER-1474)
     override suspend fun list(params: Map<String, String>, q: String): ChatList =
         api.griffinList(params.filterKeys { it in LIST_PARAMS } + (if (q.isBlank()) emptyMap() else mapOf("q" to q)) +
             ("v" to LIST_VERSION))
@@ -945,8 +955,10 @@ class ChatApi(private val api: MoonletApi) : ChatRepository {
         api.griffinPageForm(PageFormRequest(route, params, form, args))
 
     // 이 길이 없는 서버(404)면 null — 새 세션 화면이 옛 길로 그린다
-    override suspend fun state(): GriffinState? = try {
-        api.griffinState()
+    override suspend fun state(): GriffinState? = state(0)
+
+    override suspend fun state(open: Int): GriffinState? = try {
+        api.griffinState(open)
     } catch (e: ApiException) {
         if (e.status == 404) null else throw e
     }
@@ -974,9 +986,12 @@ internal data class PageFormRequest(val route: String, val params: Map<String, S
 /** 새 세션 화면이 서버에 넘기는 params(SDUI admin.cc/new와 같다) + 그리핀 메뉴 밖에서 연 화면의 소속(scope·target, #571 · 롤플레이 list). */
 private val NEW_PARAMS = setOf("r", "b", "m", "p", "tf", "title", "scope", "target", "list")
 
-/** 목록·보관함이 서버에 넘기는 params: 거르기(r·b·archive) + 소속(tf 모듈 대화 목록이면 scope=tf_module·target=모듈, #571 3단계 · 롤플레이 list=roleplay). */
-private val LIST_PARAMS = setOf("r", "b", "archive", "scope", "target", "list")
+/**
+ * 목록·보관함이 서버에 넘기는 params: 거르기(r·b·archive) + 소속(tf 모듈 대화 목록이면 scope=tf_module·target=모듈, #571 3단계 · 롤플레이 list=roleplay)
+ * + 홈 최근 대화 탭의 받은 쪽수(pages, LEADER-1474).
+ */
+private val LIST_PARAMS = setOf("r", "b", "archive", "scope", "target", "list", "pages")
 
-private const val LIST_VERSION = "4"
+private const val LIST_VERSION = "5"
 
 private const val NEW_VERSION = "2"

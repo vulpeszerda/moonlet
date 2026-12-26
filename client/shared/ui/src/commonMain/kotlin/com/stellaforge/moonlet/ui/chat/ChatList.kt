@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import com.stellaforge.moonlet.ui.common.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +29,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +86,7 @@ import com.stellaforge.moonlet.ui.griffin.RepoAddSheet
 import com.stellaforge.moonlet.ui.griffin.chatListFrom
 import com.stellaforge.moonlet.ui.griffin.listState
 import com.stellaforge.moonlet.ui.griffin.opensRepoAdd
+import com.stellaforge.moonlet.ui.griffin.recentNeed
 import com.stellaforge.moonlet.ui.sdui.BottomSheet
 import com.stellaforge.moonlet.ui.sdui.FAB_SHADOW
 import com.stellaforge.moonlet.ui.sdui.FloatingIn
@@ -112,6 +117,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -119,6 +125,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+
+/** 홈 최근 대화 탭 끝 [더 보기] 줄의 LazyColumn key(LEADER-1474). */
+private const val RECENT_MORE = "#more"
 
 /** 알파의 레포 목록 route — 앱이 SDUI 대신 [ChatListScreen]으로 그린다(LEADER-724 4). 옛 앱·기존 그리핀은 같은 route를 SDUI로 받는다. */
 internal const val CHAT_LIST_ROUTE = "admin.cc"
@@ -241,7 +250,21 @@ internal class ChatListState(
 
     private val scoped get() = params.keys.any { it in SCOPE_PARAMS }
 
-    private val built by derivedStateOf { shared?.takeIf { fromStore }?.let { chatListFrom(it, params, clock) } }
+    /**
+     * 홈 최근 대화 탭에 받은 쪽수(LEADER-1474, UX-482) — 처음 1(최근 7일 줄), [more]마다 하나씩 7일보다 오래된 열린 세션 [RECENT_PAGE]개가 붙는다.
+     * 이 상태가 스택의 화면에 붙어 있어 대화를 열었다 돌아와도·배경 새로 받기에도 그대로다. 그리핀을 새로 열면(새 상태) 1부터.
+     */
+    var pages by mutableStateOf(1)
+        private set
+
+    /** [more]가 서버에 묻는 중(줄 자리에 스피너). 저장소에 이미 든 줄로 붙일 때는 묻지 않아 켜지지 않는다. */
+    var moreLoading by mutableStateOf(false)
+        private set
+
+    /** 서버에 물을 params — 홈이면 받은 쪽수(pages)도(서버 HOME_MORE_VERSION, 찾기 범위도 불러온 줄까지). */
+    private fun asked(pages: Int = this.pages): Map<String, String> = if (params.isEmpty() && pages > 1) params + ("pages" to pages.toString()) else params
+
+    private val built by derivedStateOf { shared?.takeIf { fromStore }?.let { chatListFrom(it, params, clock, pages) } }
 
     val data: ChatList? get() = if (fromStore) built else fetched
     var error by mutableStateOf<String?>(null)
@@ -285,7 +308,7 @@ internal class ChatListState(
                 }
             }
             val seq = changes.begin()
-            val got = repo.list(params)
+            val got = repo.list(asked())
             fetched = got
             seen = seq
             error = null
@@ -351,12 +374,41 @@ internal class ChatListState(
 
     /** 대화 내용 찾기(SDUI DV-577과 같은 엔진 찾기). 결과는 거르기 상태에 — 거르는 낱말이 바뀌면 그 낱말로 다시 묻는다. */
     suspend fun find(q: String): Map<String, String>? = try {
-        repo.list(params, q).hits
+        repo.list(asked(), q).hits
     } catch (e: CancellationException) {
         throw e
     } catch (e: ApiException) {
         onError(e)
         null
+    }
+
+    /**
+     * 최근 대화 탭 끝 [더 보기](LEADER-1474): 다음 쪽(오래된 열린 세션 [RECENT_PAGE]개)을 붙인다. 받는 동안 또 부르면 무시한다.
+     * 저장소로 그리면 저장소에 든 줄로 바로 붙이고, 모자라면 저장소가 서버에서 더 받는다([GriffinData.reach]). 옛 길이면 서버 목록을 pages로 다시 받는다.
+     * 못 받으면 쪽수는 그대로(줄은 [더 보기] 버튼으로 남는다)이고 목록 실패 알림을 그대로 낸다.
+     */
+    suspend fun more() {
+        if (moreLoading) return
+        val next = pages + 1
+        moreLoading = true
+        try {
+            if (fromStore) {
+                val st = shared ?: return
+                store?.reach(recentNeed(st, clock, next))
+                shared = store?.state?.value
+            } else fetching.withLock {
+                val seq = changes.begin()
+                fetched = repo.list(asked(next))
+                seen = seq
+            }
+            pages = next
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            onError(e)
+        } finally {
+            moreLoading = false
+        }
     }
 
     /** 이 목록이 거르는 레포(r) 또는 backend(b). 보관함 표시(archive)는 뺀다. */
@@ -639,7 +691,8 @@ private fun ListBody(
     val filter = if (searchable) search.filter else SearchFilter()
     val words = filter.words
     // 입력을 멈추면 서버에 대화 내용까지 찾기를 묻는다(SDUI 렌더러 16과 같다). 더 치면 앞 물음은 버린다.
-    if (searchable) LaunchedEffect(searchable, search.open, search.query) {
+    // [더 보기]로 쪽수가 오르면 찾기 범위(불러온 줄)도 넓어져 다시 묻는다(LEADER-1474)
+    if (searchable) LaunchedEffect(searchable, search.open, search.query, state.pages) {
         val asked = search.words
         if (asked.isEmpty()) return@LaunchedEffect
         delay(SEARCH_DELAY_MS)
@@ -662,6 +715,20 @@ private fun ListBody(
         val atTop = Snapshot.withoutReadObservation { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
         if (atTop && head[0] != null) listState.requestScrollToItem(0)
         head[0] = first
+    }
+    // [더 보기] 줄이 보이면 다음 쪽을 받는다 — 스크롤 없이 처음부터 보여도(대화 [이전 보기]와 같은 규칙, issue #572).
+    // 거르는 중에는 저절로 받지 않는다(맞는 줄이 적으면 끝까지 연달아 받아 버린다 — 버튼만). 실패하면 쪽수가 그대로라 다시 돌지 않고 버튼으로 남는다
+    val scope = rememberCoroutineScope()
+    val moreAt = d.recentMore?.takeIf { recentTab }?.pages
+    if (moreAt != null && words.isEmpty()) LaunchedEffect(listState, moreAt) {
+        // 방금 붙인 줄이 배치된 뒤에 본다 — 앞 쪽의 배치(아직 [더 보기]가 보이던)를 읽고 끝까지 연달아 받지 않게
+        withFrameNanos { }
+        // 화면 안에 걸친 것만 센다 — 자리를 옮기는 애니메이션(animateItem) 동안은 화면 밖으로 밀린 줄도 visibleItemsInfo에 남는다
+        snapshotFlow {
+            val info = listState.layoutInfo
+            info.visibleItemsInfo.any { it.key == RECENT_MORE && it.offset < info.viewportEndOffset && it.offset + it.size > info.viewportStartOffset }
+        }.first { it }
+        state.more()
     }
     val barInset = LocalBottomBarInset.current
     // 줄도 떠 있는 버튼도 화면 끝에서 Inset.PAGE — 화면 틀 안쪽 여백(ScreenSide)을 통째로 벗어난다(SDUI 목록과 같은 자리, DV-804)
@@ -743,6 +810,19 @@ private fun ListBody(
                 else key(state.returned[s.id]) {
                     SwipeRow(swipe.label, MoonletIcons.named(swipe.icon)?.let { ic -> { Icon(ic, contentDescription = null) } },
                              { state.op(s.id, act.op!!, act.args) }, row)
+                }
+            }
+            // 최근 대화 탭 끝 [더 보기](LEADER-1474, UX-482 — 대화 [이전 보기]와 같은 모양): 받는 중이면 스피너, 아니면 글 버튼.
+            // 거르지 않을 때는 보이면 저절로 받는다(아래 LaunchedEffect), 거르는 중에는 눌러야 받는다
+            val more = d.recentMore?.takeIf { recentTab }
+            if (more != null) {
+                val top = gap()
+                item(key = RECENT_MORE) {
+                    Box(Modifier.animateItem().padding(top = top).padding(horizontal = Inset.PAGE).fillMaxWidth().padding(vertical = Space.XS)
+                        .testTag("recent-more"), contentAlignment = Alignment.Center) {
+                        if (state.moreLoading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else TextButton(onClick = { scope.launch { state.more() } }) { Text(more.label) }
+                    }
                 }
             }
             // 서버 목록이 비었어도 먼저 얹은 줄이 있으면 빈 안내는 두지 않는다. 레포 탭의 빈 안내(레포 없음)는 서버가 레포가 없을 때만 싣는다
