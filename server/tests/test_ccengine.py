@@ -1290,8 +1290,10 @@ def test_set_options_next_turn(eng, repo, tmp_path):
     eng.http.patch(f"/v1/sessions/{sid}", json={"model": "", "effort": ""})  # 빈 글 = 기본값
     eng.post(f"/v1/sessions/{sid}/messages", {"text": "#text 셋"})
     eng.wait_idle(sid)
-    assert "--model" not in fake_calls(tmp_path)[-1]["argv"] and "--effort" not in fake_calls(tmp_path)[-1]["argv"]
-    assert eng.session(sid)["session"]["model_used"] == "fake-model"
+    argv = fake_calls(tmp_path)[-1]["argv"]
+    # 이어 가는 대화의 기본은 default로 넘긴다 — 안 넘기면 CLI가 앞 턴 모델(sonnet)을 지킨다(DV-22220)
+    assert argv[argv.index("--model") + 1] == "default" and "--resume" in argv and "--effort" not in argv
+    assert eng.session(sid)["session"]["model_used"] == "fake-model" and claude_row()["default_model"] == "fake-model"
 
 
 def test_default_effort_learned_from_hook(eng, repo):
