@@ -39,12 +39,14 @@ class MeComputeTest {
         assertEquals("켜짐 · 맡길 계산을 기다리는 중" to "live", computeStatusLine(ComputeStatus.Waiting))
         assertEquals("쉬는 중 · PC를 쓰는 동안은 계산하지 않아요" to "idle", computeStatusLine(ComputeStatus.Paused("사람이 PC를 씀")))
         assertEquals("켜짐 · 확인 중" to "idle", computeStatusLine(ComputeStatus.Paused("확인 중")))
-        assertEquals("쉬는 중 · 이 PC에 계산 도구(ffmpeg)가 없어요" to "human", computeStatusLine(ComputeStatus.Paused("도구 없음")))
+        assertEquals("쉬는 중 · 이 PC에 깔린 계산 도구가 없어요" to "human", computeStatusLine(ComputeStatus.Paused("도구 없음")))
         assertEquals("쉬는 중 · 이 PC에서는 사용 중인지 알 수 없어요" to "blocked", computeStatusLine(ComputeStatus.Paused("사용 여부를 모름")))
         assertEquals("쉬는 중 · 디스크 부족" to "idle", computeStatusLine(ComputeStatus.Paused("디스크 부족")))
         assertEquals("계산하는 중 · 영상·소리 변환 42%" to "live", computeStatusLine(ComputeStatus.Working("j1", "ffmpeg", 42)))
+        assertEquals("계산하는 중 · 음성 받아쓰기 35%" to "live", computeStatusLine(ComputeStatus.Working("j4", "whisper", 35)))
+        assertEquals("계산하는 중 · 이미지 생성 35%" to "live", computeStatusLine(ComputeStatus.Working("j5", "comfy_sdxl", 35)))
         // 표에 없는 kind는 원문 그대로, 경계값 0·100%도 같은 틀
-        assertEquals("계산하는 중 · whisper 0%" to "live", computeStatusLine(ComputeStatus.Working("j2", "whisper", 0)))
+        assertEquals("계산하는 중 · new_kind 0%" to "live", computeStatusLine(ComputeStatus.Working("j2", "new_kind", 0)))
         assertEquals("계산하는 중 · 영상·소리 변환 100%" to "live", computeStatusLine(ComputeStatus.Working("j3", "ffmpeg", 100)))
     }
 

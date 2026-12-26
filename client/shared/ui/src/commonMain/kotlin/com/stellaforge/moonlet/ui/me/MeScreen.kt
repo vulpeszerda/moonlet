@@ -73,8 +73,12 @@ internal const val ComputeCardTag = "compute-card"
 internal const val ComputeRowTag = "compute-row"
 internal const val ComputeSwitchTag = "compute-switch"
 
-/** 실행기 kind → 사람이 읽는 이름(UX 명세 DV-22200). 표에 없는 kind는 원문 그대로. */
-private val COMPUTE_KINDS = mapOf("ffmpeg" to "영상·소리 변환")
+/** 실행기 kind → 사람이 읽는 이름(UX 명세 DV-22200·DV-22259). 표에 없는 kind는 원문 그대로. */
+private val COMPUTE_KINDS = mapOf(
+    "ffmpeg" to "영상·소리 변환",
+    "whisper" to "음성 받아쓰기",
+    "comfy_sdxl" to "이미지 생성",
+)
 
 internal fun computeKindName(kind: String): String = COMPUTE_KINDS[kind] ?: kind
 
@@ -89,7 +93,7 @@ internal fun computeStatusLine(status: ComputeStatus): Pair<String, String>? = w
     is ComputeStatus.Paused -> when (status.reason) {
         "사람이 PC를 씀" -> "쉬는 중 · PC를 쓰는 동안은 계산하지 않아요" to "idle"
         "확인 중" -> "켜짐 · 확인 중" to "idle"
-        "도구 없음" -> "쉬는 중 · 이 PC에 계산 도구(ffmpeg)가 없어요" to "human"
+        "도구 없음" -> "쉬는 중 · 이 PC에 깔린 계산 도구가 없어요" to "human"
         "사용 여부를 모름" -> "쉬는 중 · 이 PC에서는 사용 중인지 알 수 없어요" to "blocked"
         else -> "쉬는 중 · ${status.reason}" to "idle"
     }

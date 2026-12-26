@@ -98,7 +98,7 @@ class NativeSnapshotTest {
             "native-me" to {
                 MeContent(me, ThemeMode.SYSTEM, TextScale.NORMAL, ConnectionState.Connected, 58, {}, {}, {})
             },
-            // 계산 나눠 주기(LEADER-1480, UX 명세 DV-22200): Windows 데스크톱 집주인 — 상태 6가지
+            // 계산 나눠 주기(LEADER-1480, UX 명세 DV-22200): Windows 데스크톱 집주인 — 상태 6가지와 작업 종류 이름(DV-22259)
             *listOf(
                 "off" to ComputeStatus.Off,
                 "waiting" to ComputeStatus.Waiting,
@@ -106,6 +106,8 @@ class NativeSnapshotTest {
                 "no-tool" to ComputeStatus.Paused("도구 없음"),
                 "unknown" to ComputeStatus.Paused("사용 여부를 모름"),
                 "working" to ComputeStatus.Working("j1", "ffmpeg", 42),
+                "whisper" to ComputeStatus.Working("j2", "whisper", 35),
+                "image" to ComputeStatus.Working("j3", "comfy_sdxl", 35),
             ).map { (name, status) ->
                 "native-me-compute-$name" to @Composable {
                     MeContent(owner, ThemeMode.SYSTEM, TextScale.NORMAL, ConnectionState.Connected, 58, {}, {}, {}, compute = status)
