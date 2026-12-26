@@ -558,7 +558,8 @@
     "updated_at": 1789308800
    }
   ],
-  "schedules": true
+  "schedules": true,
+  "preview": 2
  },
  "lists": [
   {
@@ -1460,6 +1461,15 @@
        "note": "정해 둔 시각에 세션을 돌려요",
        "do": {
         "route": "admin.cc/schedules",
+        "params": {}
+       }
+      },
+      {
+       "icon": "language",
+       "title": "미리보기",
+       "note": "열린 개발 서버 2개",
+       "do": {
+        "route": "preview",
         "params": {}
        }
       },
@@ -2948,7 +2958,8 @@
     }
    ],
    "sessions": [],
-   "schedules": true
+   "schedules": true,
+   "preview": 0
   },
   "lists": [
    {
@@ -2983,6 +2994,15 @@
        }
       ],
       [
+       {
+        "icon": "language",
+        "title": "미리보기",
+        "note": "그리핀이 띄운 개발 서버를 열어 봐요",
+        "do": {
+         "route": "preview",
+         "params": {}
+        }
+       },
        {
         "icon": "archive",
         "title": "보관함",

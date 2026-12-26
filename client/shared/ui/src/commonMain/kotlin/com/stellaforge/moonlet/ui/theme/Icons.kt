@@ -222,6 +222,7 @@ object MoonletIcons {
         "history" -> History
         "theater_comedy" -> TheaterComedy
         "tune" -> Tune
+        "language" -> Language // 그리핀 [⋮] 관리 카드 '미리보기' 줄(UX 명세 DV-22131 6절)
         else -> null
     }
 

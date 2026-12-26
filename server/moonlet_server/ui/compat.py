@@ -97,6 +97,9 @@ GRID_RENDERER = 43
 # 렌더러 44: 노드 month_calendar(한 달 달력 칸, LEADER-1354 10번 · UP-403 모양 B). 낮출 것은 없다 — 화면이 이 값 미만 앱에는
 # 달력 없이 그달 일정을 날짜별 목록으로 보낸다(ui/screens/stock_schedule.py).
 CALENDAR_RENDERER = 44
+# 렌더러 45: 미리보기 앱 안 웹뷰(open_url의 web 속성 → 앱 화면 preview?id=…, 집주인 지시 LEADER-1472 · UX 명세 DV-22131 4절).
+# 낮출 것은 없다 — 모르는 앱은 web을 무시하고 브라우저로 연다. 화면은 목록 안내 첫 문장("앱 안에서"/"브라우저에서")만 이 값으로 고른다.
+PREVIEW_WEB_RENDERER = 45
 
 
 def line_color(color: str, client_version: int) -> str:

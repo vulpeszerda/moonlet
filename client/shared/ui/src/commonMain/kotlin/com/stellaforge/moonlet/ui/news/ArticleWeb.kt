@@ -57,7 +57,15 @@ internal interface WebHandle {
  * 플랫폼은 [attach]·[started]·[finished]·[fail]·[moved]만 부르고, 나머지 흐름([run])은 여기 한 곳이다.
  */
 @Stable
-internal class ArticlePage(val start: String, private val pairs: List<KoPair> = emptyList()) {
+internal class ArticlePage(
+    val start: String,
+    private val pairs: List<KoPair> = emptyList(),
+    /**
+     * HTTP 400 이상 답을 '못 열었다'로 보나. 미리보기(ui/preview)는 거짓 — "개발 서버가 꺼져 있어요"·"미리보기가 닫혔어요"는
+     * 관문이 내주는 오류 코드 페이지라 그대로 보여야 한다(UX 명세 DV-22131 4절). 연결 실패는 늘 못 연 것이다.
+     */
+    private val httpErrorFails: Boolean = true,
+) {
     var handle by mutableStateOf<WebHandle?>(null)
         private set
 
@@ -165,6 +173,11 @@ internal class ArticlePage(val start: String, private val pairs: List<KoPair> = 
     fun fail() {
         failed = true
         ready = true
+    }
+
+    /** 첫 문서가 HTTP [status]로 답했다(플랫폼이 알려 준다). */
+    fun httpStatus(status: Int) {
+        if (status >= 400 && httpErrorFails) fail()
     }
 
     fun moved(dy: Float) {

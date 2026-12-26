@@ -271,7 +271,7 @@ private class JvmWeb(private val page: ArticlePage, private val download: (Strin
                     since = now
                     last = seen
                     firstEntries = seen.entries
-                    if (seen.status >= 400) page.fail()
+                    page.httpStatus(seen.status)
                 }
                 else -> {
                     val dy = seen.y - before.y

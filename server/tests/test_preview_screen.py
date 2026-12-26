@@ -4,7 +4,8 @@
 - 2절 API: 목록·열기 표(preview 권한) · 공개 링크·끊기·닫기(집주인만, 만료 1·6·24시간 필수).
 - 3절 목록: 줄(제목·부제 두 줄·공개 알약·⋮) · 줄 누르기 = 새 표로 열기 · [⋮] 시트(가족은 한 줄) · 빈 화면(집주인·가족) · 엔진 꺼짐.
 - 5절 공개 링크 만들기: 집주인만, 기본 1시간, 만들고 공유 → 목록으로.
-- 7절 대화 카드(열림·닫힘). 6절 그리핀 홈 [⋮] 관리 카드 줄은 앱이 만드는 카드와 함께 PR-3에서(test_cc_store 맞대기 고정본이 앱 시험과 묶여 있다).
+- 7절 대화 카드(열림·닫힘). 6절 그리핀 홈 [⋮] 관리 카드 '미리보기' 줄(PR-3 — 앱이 상태 preview 수로 같은 줄을 만든다, test_cc_store 고정본).
+- 4절 2단계(PR-3): open_url의 web 속성 · 앱 안 웹뷰 화면의 액션 web(새 표·제목·주소)·menu(⋮ 시트).
 """
 
 import time
@@ -93,7 +94,7 @@ def test_owner_list_rows_pill_and_hint(client):  # noqa: F811
     assert pills == [["공개 · 52분"], []]
     assert all(any(n.get("type") == "icon_button" for n in walk(r["trailing"])) for r in rows)  # ⋮는 늘
     assert all(r["leading"]["children"][0]["path"] == pv.icon_badge("language")["children"][0]["path"] for r in rows)
-    assert _texts(page)[-1].startswith("줄을 누르면 브라우저에서 열려요. 30분 동안")
+    assert "열려요. 30분 동안 아무도 안 보면 저절로 닫혀요." in _texts(page)[-1]  # 첫 문장은 앱마다(test_hint_says_in_app_for_webview_apps)
 
 
 def test_open_gives_fresh_ticket_and_closed_toast(client):  # noqa: F811
@@ -101,10 +102,12 @@ def test_open_gives_fresh_ticket_and_closed_toast(client):  # noqa: F811
     fake = _engine(client)
     first = _effects(action(client, owner, "preview", "open", args={"id": PID}))
     second = _effects(action(client, owner, "preview", "open", args={"id": PID}))
-    assert first == [{"type": "open_url", "url": f"https://pv-{PID}.stella-forge.com/__moonlet/open?t=t1"}]
+    # web = 앱 안에서 열 화면(렌더러 45 앱) — 모르는 앱은 칸을 무시하고 url을 브라우저로(UX 명세 4절)
+    assert first == [{"type": "open_url", "url": f"https://pv-{PID}.stella-forge.com/__moonlet/open?t=t1",
+                      "web": {"route": "preview", "params": {"id": PID}}}]
     assert second[0]["url"].endswith("t=t2")  # 누를 때마다 새 표
-    assert _effects(action(client, owner, "preview", "browser", args={"id": PID}))[0]["type"] == "open_url"
-    gone = _effects(action(client, owner, "preview", "open", args={"id": "zzzz0000"}))
+    assert "web" not in _effects(action(client, owner, "preview", "browser", args={"id": PID}))[0]  # [⋮] 브라우저로 열기는 늘 밖
+    gone =_effects(action(client, owner, "preview", "open", args={"id": "zzzz0000"}))
     assert gone[0] == {"type": "toast", "message": "미리보기가 닫혔어요"} and gone[1] == {"type": "reload"}
     assert ("preview_ticket", "zzzz0000") in fake.calls
 
@@ -161,6 +164,77 @@ def test_unshare_close_and_reshare(client):  # noqa: F811
     assert not [n for r in _rows(page) for n in walk(r["trailing"]) if n.get("type") == "status"]  # 알약 사라짐
     assert _effects(action(client, owner, "preview", "close", args={"id": PID}))[0]["message"] == "미리보기를 닫았어요"
     assert [p["id"] for p in fake.previews_] == ["77c0de55"] and ("preview_close", PID) in fake.calls
+
+
+def test_hint_says_in_app_for_webview_apps(client):  # noqa: F811
+    """목록 안내 첫 문장: 웹뷰를 아는 앱(렌더러 45, 웹 클라이언트 빼고)은 "앱 안에서", 아니면 "브라우저에서"(UX 명세 3절)."""
+    owner = login(client, OWNER)
+    _engine(client)
+    hint = lambda h: _texts(client.post("/api/ui/screen", json={"route": "preview", "params": {}},  # noqa: E731
+                                        headers=owner | h).json())[-1]
+    assert hint({"X-Moonlet-UI": "45", "X-Moonlet-Client": "android/200/dev-1"}).startswith("줄을 누르면 앱 안에서 열려요. 30분")
+    assert hint({"X-Moonlet-UI": "45", "X-Moonlet-Client": "desktop/200/dev-2"}).startswith("줄을 누르면 앱 안에서")
+    assert hint({"X-Moonlet-UI": "45", "X-Moonlet-Client": "web//dev-3"}).startswith("줄을 누르면 브라우저에서")
+    assert hint({"X-Moonlet-UI": "44", "X-Moonlet-Client": "android/199/dev-1"}).startswith("줄을 누르면 브라우저에서")
+
+
+# ── 4절 2단계 앱 안 웹뷰(렌더러 45 앱 화면 preview?id=…) ──
+
+def test_web_action_fresh_ticket_title_host_and_closed(client):  # noqa: F811
+    owner = login(client, OWNER)
+    fake = _engine(client)
+    got = _effects(action(client, owner, "preview", "web", params={"id": PID}))
+    assert got == [{"type": "preview_web", "url": f"https://pv-{PID}.stella-forge.com/__moonlet/open?t=t1",
+                    "title": "가계부 대시보드", "host": f"pv-{PID}.stella-forge.com"}]
+    assert _effects(action(client, owner, "preview", "web", params={"id": PID}))[0]["url"].endswith("t=t2")  # 다시 열면 새 표
+    assert _effects(action(client, owner, "preview", "web", params={"id": "77c0de55"}))[0]["title"] == "포트 3000"
+    # 앱 링크·대화 카드로 왔는데 닫혔으면: 토스트 + 그 화면을 빼고 목록으로(UX 명세 3절 ?id)
+    gone = _effects(action(client, owner, "preview", "web", params={"id": "zzzz0000"}))
+    assert gone == [{"type": "toast", "message": "미리보기가 닫혔어요"}, {"type": "back"},
+                    {"type": "navigate", "route": "preview", "params": {}}]
+    assert ("preview_ticket", "zzzz0000") not in fake.calls  # 목록에 없으면 표를 받지 않는다
+    fam = _family(client, owner, on=False)
+    assert action(client, fam, "preview", "web", params={"id": PID}).status_code == 403
+
+
+def test_web_menu_sheet_and_close_leaves_the_page(client):  # noqa: F811
+    """앱 바 ⋮ = 목록 줄 [⋮]과 같은 시트(누를 때마다 새로). 웹뷰에서 닫으면 그 화면을 빼고(back), 끊으면 화면을 그대로 둔다."""
+    owner = login(client, OWNER)
+    fake = _engine(client)
+    [sh] = _effects(action(client, owner, "preview", "menu", params={"id": PID}))
+    heads = [n["headline"] for n in walk(sh["body"]) if n.get("type") == "list_item"]
+    assert sh["type"] == "sheet" and heads == ["브라우저로 열기", "이 미리보기를 연 대화로", "공개 링크 다시 공유", "공개 링크 끊기", "미리보기 닫기"]
+    items = {n["headline"]: n["action"] for n in walk(sh["body"]) if n.get("type") == "list_item"}
+    assert items["미리보기 닫기"]["args"] == {"id": PID, "web": "1"} and items["공개 링크 끊기"]["args"] == {"id": PID, "web": "1"}
+    assert _effects(action(client, owner, "preview", "unshare", params={"id": PID}, args=items["공개 링크 끊기"]["args"])) == [
+        {"type": "toast", "message": "공개 링크를 끊었어요"}]
+    assert _effects(action(client, owner, "preview", "close", params={"id": PID}, args=items["미리보기 닫기"]["args"])) == [
+        {"type": "toast", "message": "미리보기를 닫았어요"}, {"type": "back"}]
+    assert ("preview_close", PID) in fake.calls
+    assert _effects(action(client, owner, "preview", "menu", params={"id": PID})) == [{"type": "toast", "message": "미리보기가 닫혔어요"}]
+    fam = _family(client, owner, on=True)
+    [fsh] = _effects(action(client, fam, "preview", "menu", params={"id": "77c0de55"}))
+    assert [n["headline"] for n in walk(fsh["body"]) if n.get("type") == "list_item"] == ["브라우저로 열기"]  # 가족은 한 줄
+
+
+# ── 6절 그리핀 홈 [⋮] 관리 카드 ──
+
+def test_griffin_manage_card_preview_row(client):  # noqa: F811
+    """관리 카드: 예약 작업 · 미리보기 · 보관함(v4 앱 — 레포 관리 줄이 없다). 부제는 열린 수, 없으면 안내 글. 상태에는 preview 수."""
+    owner = login(client, OWNER)
+    fake = _engine(client)
+    v = cc_view.HOME_REPO_SHEET_VERSION
+    manage = client.get("/api/cc/list", params={"v": v}, headers=owner).json()["menu"][-1]
+    assert [m["title"] for m in manage] == ["예약 작업", "미리보기", "보관함"]
+    row = manage[1]
+    assert row == {"icon": "language", "title": "미리보기", "note": "열린 개발 서버 2개", "do": {"route": "preview", "params": {}}}
+    assert client.get("/api/cc/state", headers=owner).json()["preview"] == 2
+    fake.previews_ = []
+    manage = client.get("/api/cc/list", params={"v": v}, headers=owner).json()["menu"][-1]
+    assert manage[1]["note"] == "그리핀이 띄운 개발 서버를 열어 봐요"
+    assert client.get("/api/cc/state", headers=owner).json()["preview"] == 0
+    old = client.get("/api/cc/list", params={"v": 3}, headers=owner).json()["menu"][-1]
+    assert "미리보기" not in [m["title"] for m in old]  # 옛 앱(지구본 아이콘을 모름)은 '전체' 메뉴로
 
 
 # ── 5절 공개 링크 만들기 ──

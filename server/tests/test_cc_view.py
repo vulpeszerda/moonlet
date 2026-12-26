@@ -684,7 +684,8 @@ def test_home_repo_sheet_for_new_app(client):
     assert [i["title"] for i in old["menu"][-1]] == ["예약 작업", "레포 관리", "보관함"]
     assert data["recent_fab"] == {"icon": "add", "label": "새 대화", "do": {"route": "admin.cc/new", "params": {}}}
     assert data["fab"] == old["fab"] == {"icon": "add", "label": "레포 추가", "do": {"route": "admin.cc/repos", "params": {"add": "1"}}}
-    assert [i["title"] for i in data["menu"][-1]] == ["예약 작업", "보관함"] and data["menu"][:-1] == old["menu"][:-1]
+    # '레포 관리' 자리를 걷고 미리보기 입구(UX 명세 DV-22131 6절 — 예약 작업 · 미리보기 · 보관함)
+    assert [i["title"] for i in data["menu"][-1]] == ["예약 작업", "미리보기", "보관함"] and data["menu"][:-1] == old["menu"][:-1]
     assert data["sessions"] == old["sessions"] and [{k: v for k, v in r.items() if k != "menu"} for r in data["repos"]] == old["repos"]
     # 레포 줄 [⋮]의 빼기 = 레포 관리 화면의 빼기와 같은 do
     managed = {i["id"]: i["delete"] for i in page(client, owner, "admin.cc/repos").json()["repos"]["items"]}
@@ -700,7 +701,7 @@ def test_home_repo_sheet_for_new_app(client):
     client.app.state.cc = FakeEngine(schedules=None)
     plain = lists(client, owner, v=4).json()
     assert all(i["title"] != "레포 관리" for card in plain["menu"] for i in card)
-    assert plain["menu"][-1] == [cc_view.ARCHIVE_ALL_ITEM]
+    assert plain["menu"][-1] == [cc_view.preview_item(0), cc_view.ARCHIVE_ALL_ITEM]
     assert [i["title"] for i in lists(client, owner, v=3).json()["menu"][-1]] == ["레포 관리", "보관함"]
 
 
@@ -1049,7 +1050,7 @@ def test_new_view_logs_its_steps(client, caplog):
         client.get("/api/cc/repos/1/git", headers=owner)
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("cc 시간")]
     assert re.fullmatch(r"cc 시간 new repos=\d+ backends=\d+ sessions=\d+ tools=\d+", lines[0])
-    assert re.fullmatch(r"cc 시간 state repos=\d+ backends=\d+ sessions=\d+ schedules=\d+", lines[1])
+    assert re.fullmatch(r"cc 시간 state repos=\d+ backends=\d+ sessions=\d+ schedules=\d+ previews=\d+", lines[1])
     assert re.fullmatch(r"cc 시간 git r=1 git=\d+", lines[2])
 
 

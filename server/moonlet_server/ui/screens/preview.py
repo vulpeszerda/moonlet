@@ -2,6 +2,8 @@
 
   preview          목록(권한 preview, UP-444 C·UP-448 가): 줄을 누르면 열기 표를 받아 연다 · 줄 [⋮] 시트 · 빈 화면 · 엔진 꺼짐
   preview/share    공개 링크 만들기(집주인만, UP-445 A): 경고 · 만료 1·6·24시간(꼭 고름) · [링크 만들고 공유]
+  preview?id=…     웹뷰를 아는 앱(렌더러 45)은 앱 화면(ui/preview/PreviewScreen.kt)으로 그린다 — 액션 web(새 표)·menu(⋮ 시트).
+                   옛 앱·웹 클라이언트는 목록 그대로(줄을 누르면 브라우저).
 
 등록·관문·표는 엔진(ccengine/preview.py)에 있고, 서버는 엔진 API만 부른다(cc.EngineClient.previews…, import하지 않음).
 표는 60초·한 번이라 화면 JSON에 싣지 않고, 누를 때 액션이 받아 여는 명령을 돌려준다(UX 명세 4절).
@@ -9,8 +11,10 @@
 """
 
 import time
+from urllib.parse import urlsplit
 
 from ...cc import PREVIEW_TOPIC, TOPIC, EngineError, EngineOff, elapsed_label
+from ..compat import PREVIEW_WEB_RENDERER
 from ..nodes import (back, button, call, card, chips, column, copy, empty_state, icon_badge, icon_button, icon_item, list_item, navigate,
                      open_menu, open_url, reload, row, screen, section, share, sheet, status, text, toast)
 from ..registry import UiContext, UiError, ui_action, ui_screen
@@ -55,14 +59,25 @@ def supporting(p: dict, now: float | None = None) -> str:
     return f"{where}\n{opened} 열림" if opened else where
 
 
-def open_cmd(url: str) -> list[dict]:
-    """열기 명령. 지금은 늘 브라우저(웹 클라이언트는 새 탭) — 앱 안 웹뷰(PR-3)는 그 화면을 아는 앱에만."""
-    return [open_url(url)]
+def in_app(ctx: UiContext) -> bool:
+    """줄을 누르면 앱 안 웹뷰로 여는 앱인가(렌더러 45, 웹 클라이언트 빼고) — 목록 안내 첫 문장만 가른다. 여는 길은 open_cmd 하나다."""
+    return ctx.client_version >= PREVIEW_WEB_RENDERER and ctx.device_platform != "web"
 
 
-def more_sheet(ctx: UiContext, p: dict, now: float | None = None) -> dict:
-    """줄 [⋮] 시트(UX 명세 3절). 가족은 '브라우저로 열기' 한 줄만."""
+def hint(ctx: UiContext) -> str:
+    return HINT.replace("브라우저에서", "앱 안에서") if in_app(ctx) else HINT
+
+
+def open_cmd(url: str, pid: str) -> list[dict]:
+    """열기 명령(UX 명세 4절): open_url + web(앱 안에서 열 화면). 웹뷰를 아는 앱(렌더러 45 — Android·iOS·데스크톱)은 web의 화면
+    preview?id=…를 지금 탭 스택에 쌓고 그 화면이 새 표로 연다. 모르는 앱·웹 클라이언트는 web을 무시하고 url을 브라우저(새 탭)로."""
+    return [{**open_url(url), "web": {"route": MENU, "params": {"id": pid}}}]
+
+
+def more_sheet(ctx: UiContext, p: dict, now: float | None = None, web: bool = False) -> dict:
+    """줄 [⋮] 시트(UX 명세 3절). 가족은 '브라우저로 열기' 한 줄만. [web]이면 앱 안 웹뷰 화면 앱 바 ⋮(같은 시트) — 닫기 뒤 그 화면을 뺀다."""
     pid, owner = p["id"], ctx.user.is_owner
+    here = {"web": "1"} if web else {}
     first = [icon_item("브라우저로 열기", "open_in_new", action=call("browser", id=pid))]
     if owner and p.get("session"):
         first.append(icon_item("이 미리보기를 연 대화로", "chat", p.get("session_title") or None,
@@ -74,12 +89,12 @@ def more_sheet(ctx: UiContext, p: dict, now: float | None = None) -> dict:
             second += [
                 icon_item("공개 링크 다시 공유", "share", f"{left} 남음 · 로그인 없이 열려요", call("reshare", id=pid)),
                 icon_item("공개 링크 끊기", "block", action=call("unshare", confirm="공개 링크를 끊을까요? 링크를 가진 사람은 더 못 열어요.",
-                                                                 id=pid), color="danger"),
+                                                                 id=pid, **here), color="danger"),
             ]
         else:
             second.append(icon_item("공개 링크 만들기", "link", "로그인 없이 열리는 링크", navigate(SHARE, id=pid)))
         second.append(icon_item("미리보기 닫기", "close", "개발 서버는 그대로, 바깥에서만 못 열어요",
-                                call("close", confirm="이 미리보기를 닫을까요? 공개 링크도 함께 끊겨요.", id=pid), color="danger"))
+                                call("close", confirm="이 미리보기를 닫을까요? 공개 링크도 함께 끊겨요.", id=pid, **here), color="danger"))
     return sheet(name_of(p), card(*first, padding="none"), second and card(*second, padding="none"))
 
 
@@ -133,7 +148,7 @@ def previews(ctx: UiContext) -> dict:
     return screen(
         TITLE,
         card(*[preview_row(ctx, p, now) for p in items], padding="none"),
-        text(HINT, style="body_small", color="text_muted"),
+        text(hint(ctx), style="body_small", color="text_muted"),
         topics=[MENU],
         bg="bg_grouped",
         refresh=60,  # 공개 알약의 남은 분 · 'N분 전 열림'이 알림 없이도 바뀌게(가족은 엔진 알림을 받지 않는다)
@@ -176,8 +191,29 @@ def _gone(ctx: UiContext) -> list[dict]:
 @ui_action(MENU, "open")
 def open_preview(ctx: UiContext):
     """줄 누르기·대화 카드 [열기] — 누를 때마다 새 표(60초·한 번)."""
-    url = _ticket_url(ctx, _pid(ctx))
-    return open_cmd(url) if url else _gone(ctx)
+    pid = _pid(ctx)
+    url = _ticket_url(ctx, pid)
+    return open_cmd(url, pid) if url else _gone(ctx)
+
+
+@ui_action(MENU, "web")
+def web_page(ctx: UiContext):
+    """앱 안 웹뷰 화면(preview?id=…, 렌더러 45)이 열릴 때·다시 열 때: 새 표 붙은 주소와 앱 바 글(제목 · 주소 이름) — 명령 preview_web.
+    앱 링크·대화 카드로 들어왔는데 없거나 닫혔으면 토스트 "미리보기가 닫혔어요" + 그 자리에서 목록으로(UX 명세 3절 ?id)."""
+    pid = _pid(ctx)
+    p = _find(ctx, pid)
+    url = _ticket_url(ctx, pid) if p else None
+    if not url:
+        ctx.invalidate(MENU)
+        return [toast(CLOSED), back(), navigate(MENU)]
+    return [{"type": "preview_web", "url": url, "title": name_of(p), "host": urlsplit(url).hostname or ""}]
+
+
+@ui_action(MENU, "menu")
+def web_menu(ctx: UiContext):
+    """앱 안 웹뷰 화면 앱 바 ⋮ — 누를 때마다 지금 상태(공개 링크 남은 시간)로 목록 줄 [⋮]과 같은 시트."""
+    p = _find(ctx, _pid(ctx))
+    return [more_sheet(ctx, p, web=True)] if p else [toast(CLOSED)]
 
 
 @ui_action(MENU, "browser")
@@ -222,16 +258,16 @@ def unshare(ctx: UiContext):
     _owner(ctx)
     _engine_call(_engine(ctx).preview_unshare, _pid(ctx))
     ctx.invalidate(MENU)
-    return [toast("공개 링크를 끊었어요"), reload()]
+    return [toast("공개 링크를 끊었어요")] + ([] if ctx.arg("web") else [reload()])
 
 
 @ui_action(MENU, "close")
 def close(ctx: UiContext):
-    """미리보기 닫기 — 등록만 지운다(개발 서버 프로세스는 그대로). 공개 링크도 함께 끊긴다."""
+    """미리보기 닫기 — 등록만 지운다(개발 서버 프로세스는 그대로). 공개 링크도 함께 끊긴다. 앱 안 웹뷰에서 닫았으면(web) 그 화면을 뺀다."""
     _owner(ctx)
     _engine_call(_engine(ctx).preview_close, _pid(ctx))
     ctx.invalidate(MENU, TOPIC)
-    return [toast("미리보기를 닫았어요"), reload()]
+    return [toast("미리보기를 닫았어요"), back() if ctx.arg("web") else reload()]
 
 
 @ui_screen(SHARE)

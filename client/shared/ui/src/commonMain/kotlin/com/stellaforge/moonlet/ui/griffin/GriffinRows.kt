@@ -16,6 +16,7 @@ import com.stellaforge.moonlet.ui.chat.CHAT_NEW_ROUTE
 import com.stellaforge.moonlet.ui.chat.CHAT_SESSION_ROUTE
 import com.stellaforge.moonlet.ui.chat.GRIFFIN_REPO_ROUTE
 import com.stellaforge.moonlet.ui.chat.orEmpty
+import com.stellaforge.moonlet.ui.preview.PREVIEW_ROUTE
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.max
@@ -159,9 +160,11 @@ internal fun griffinHome(st: GriffinState, now: Double, pages: Int = 1): ChatLis
         RepoRow(r.id.toInt(), r.name, detail, mine.isNotEmpty(), running, asking, repoMenu(r), go(GRIFFIN_REPO_ROUTE, "r" to r.id))
     }
     val talk = st.backends.filter { it.pick != "repo" }.map { SheetItem("chat", it.label, "레포 없이 바로 대화해요", go(GRIFFIN_REPO_ROUTE, "b" to it.name)) }
-    // 관리 카드: 예약 작업(레포가 있을 때) → 통합 보관함(늘, LEADER-885 — r·b 없이 열면 모든 레포의 보관 세션)
+    // 관리 카드: 예약 작업(레포가 있을 때) → 미리보기(늘, UX 명세 DV-22131 6절 · UP-447 B — 그리핀 탭 안에 목록을 쌓는다)
+    // → 통합 보관함(늘, LEADER-885 — r·b 없이 열면 모든 레포의 보관 세션)
     val manage = listOfNotNull(
         SheetItem("schedule", "예약 작업", "정해 둔 시각에 세션을 돌려요", go("admin.cc/schedules")).takeIf { st.schedules && repos.isNotEmpty() },
+        SheetItem("language", "미리보기", if (st.preview > 0) "열린 개발 서버 ${st.preview}개" else "그리핀이 띄운 개발 서버를 열어 봐요", go(PREVIEW_ROUTE)),
         SheetItem("archive", "보관함", "모든 레포에서 보관한 대화를 봐요", go(CHAT_ARCHIVE_ROUTE)),
     )
     return ChatList(

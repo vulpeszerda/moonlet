@@ -26,6 +26,8 @@ data class GriffinState(
     val schedules: Boolean = false,
     /** 열린 세션이 [sessions]보다 더 있다(서버 기본 200개에서 잘림) — 홈 최근 대화 [더 보기]가 [GriffinData.reach]로 더 받는다(LEADER-1474). */
     @SerialName("open_more") val openMore: Boolean = false,
+    /** 열린 미리보기 수(홈 [⋮] 관리 카드 '미리보기' 줄 부제, UX 명세 DV-22131 6절). 이 칸을 모르는 옛 서버는 0. */
+    val preview: Int = 0,
 )
 
 /**
