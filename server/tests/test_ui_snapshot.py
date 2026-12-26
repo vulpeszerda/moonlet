@@ -30,7 +30,7 @@ from moonlet_server.ui.registry import SCREENS
 from moonlet_server.ui.screens import cc as cc_screen
 
 import cc_fixtures as cc_fx
-from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine
+from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine, previews_fixture
 from cooking_fixtures import fill_cooking
 from news_fixtures import fill_history, fill_news
 from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, PNL_TRADES, PREV, SIX, fill_stock
@@ -579,6 +579,10 @@ SNAPSHOTS = [
     ("admin-cc-regen-failed", "admin.cc/session", {"s": "24"}),
     # 사용 한도 오류(issue #1135): 실제 Codex 영어 원문 → 'Codex 사용 한도에 걸렸어요 · 오후 h:mm에 풀려요', 풀리기 전이라 [다시 받기] 없음
     ("admin-cc-limit-wait", "admin.cc/session", {"s": "27"}),
+    # 미리보기(UX 명세 DV-22131 ②③): 목록(공개 알약 있는 줄 · 레포 없는 줄) · 빈 화면 · 공개 링크 만들기. 엔진 목록은 cc_fixtures.previews_fixture
+    ("preview", "preview", {}),
+    ("preview-empty", "preview", {}),
+    ("preview-share", "preview/share", {"id": "77c0de55"}),
     # 예약 작업(DV-544): 목록(레포별) · 한 레포 · 한 예약 · 일시정지한 예약 · 만들기(빈 칸) · 고치기 · 예약이 연 세션([원래 예약 보기])
     ("admin-cc-schedules", "admin.cc/schedules", {}),
     ("admin-cc-schedules-repo", "admin.cc/schedules", {"r": "1"}),
@@ -1032,10 +1036,12 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     studio_ids |= fill_home_re(client.app, owner_id)
 
     out = []
+    previews = previews_fixture()
     for name, route, params in SNAPSHOTS:
         params = {k: item if v == ITEM else studio_ids.get(v, v) for k, v in params.items()}
         user = family if name.endswith(".family") else owner
         client.app.state.cc.off = name in ENGINE_OFF
+        client.app.state.cc.previews_ = [] if name == "preview-empty" else previews  # 미리보기 둘(빈 화면 장면만 없음)
         if route == "admin.cc/new" and "b" in params:  # 링크의 b는 첫 열 때만 — 앞 장면이 남긴 그 레포 초안을 지워야 그 에이전트로 그려진다
             cc_screen._DRAFTS.clear()
         if name in SCENE_BOARDS:  # 이 장면만 다른 board — 다른 tf 화면(흐름·모듈 목록)은 그대로 둔다

@@ -36,6 +36,10 @@ FEATURES: tuple[Feature, ...] = (
     # 앱 안 알림센터(UP-90). 키는 역할 데이터가 기대므로 옛 이름 messages 그대로 둔다.
     Feature("messages", "알림", "work", 12, "notifications"),
     Feature("checklist", "할 일", "work", 13, "task_alt"),
+    # 그리핀이 맥미니에서 띄운 개발 서버를 앱·브라우저로 여는 미리보기(집주인 지시 LEADER-1472, 설계 AR-69, 화면 UX 명세 DV-22131).
+    # 화면 ui/screens/preview.py, 관문·등록은 엔진(ccengine/preview.py). 보는 사람 = 역할에서 이 권한을 켠 사람(UP-444 C·UP-448 가) —
+    # 그래서 OWNER_FEATURES가 아니라 여기(역할 화면 칩이 생긴다). Captain만 자동, Crew·Visitor 기본값·DEFAULT_ADDITIONS에는 넣지 않는다(UP-298 A와 같은 방식).
+    Feature("preview", "미리보기", "work", 14, "language"),
     Feature("vpn", "VPN", "device", 32, "open_in_new"),
     # AI 이미지(2단계부터 영상·쇼츠) 만들기 — 가족용 sfw 기록(tools.py, 설계 AR-19). 화면 ui/screens/studio.py.
     # 막대 pin=4 — 브리핑(pin=3) 뒤라, 브리핑 권한이 있는 집주인에게는 '전체'로 밀리고 브리핑이 없는 Crew는 지금처럼 막대에(LEADER-1033, UX-298).

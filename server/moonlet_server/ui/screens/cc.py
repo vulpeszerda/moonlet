@@ -33,7 +33,7 @@ import time
 from datetime import datetime
 
 from ... import tf as tfcore
-from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, session_topic, shown_events
+from ...cc import TOPIC, EngineError, EngineOff, elapsed_label, file_link, preview_notice, session_topic, shown_events
 from ..compat import (
     CHAT_RENDERER, COMPOSER_RENDERER, DELTA_RENDERER, DOCK_RENDERER, LINK_RENDERER, MARK_RENDERER, PULSE_RENDERER, QUEUE_RENDERER,
     RICH_RENDERER, SHEET_RENDERER, SPINNER_RENDERER,
@@ -1483,6 +1483,9 @@ def event_node(ev: dict, link=None, spans: bool = False, rich: bool = False, tf:
         return text(" · ".join(bits), style="label_small",
                     color="warning" if left is not None and left <= LOW_CONTEXT else "text_muted")
     if kind == "notice":  # 엔진 안내는 `경로`처럼 마크다운이라 기호를 걷어 낸다(#235). 도구 요약은 명령 원문이라 그대로 둔다.
+        if d.get("preview_state") == "open" and preview_notice(ev):  # 미리보기 열림 → 카드(UX 명세 DV-22131 7절)
+            from .preview import chat_card
+            return chat_card(d)
         return text(inline(d.get("text", "")), style="label_small", color="text_muted")
     if kind == "answer":
         return text(f"답: {d.get('choice', '')}", style="label_small", color="text_muted")

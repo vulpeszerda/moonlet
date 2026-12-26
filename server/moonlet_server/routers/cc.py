@@ -36,6 +36,7 @@ from ..models import User, UserStatus
 from ..ui import audience, delta
 from ..ui.registry import UiError
 from ..ui.screens import cc as ui
+from ..ui.screens import preview as preview_ui
 
 router = APIRouter(prefix="/api/cc", tags=["cc"])
 # 그리핀 메뉴 밖 소속(#571)의 목록·새 대화·열기: tf 모듈 대화(tf_chat) · 노바(nova, LEADER-889). 그 밖의 소속은 cc_view.only_griffin이 거절한다
@@ -310,6 +311,74 @@ async def repo_delete(rid: int, user: CurrentUser, session: SessionDep, request:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
     await _announce(request, ctx)
     return out
+
+
+# ── 미리보기(설계 AR-69 PR-2, UX 명세 DV-22131 2절) — 화면은 ui/screens/preview.py, 등록·관문·표는 엔진 ──
+# 보기·열기 = 역할 권한 preview(UP-444 C), 공개 링크·닫기 = 집주인만(UP-445 A). 서버는 엔진 API만 부른다.
+
+def _can_preview(user: User) -> None:
+    if not user.is_owner and preview_ui.MENU not in user.role.permission_keys:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "미리보기 권한이 없습니다")
+
+
+async def _preview_engine(request: Request, name: str, *args) -> Any:
+    try:
+        return await run_in_threadpool(getattr(request.app.state.cc, name), *args)
+    except cc.EngineOff:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "세션 엔진이 꺼져 있어요") from None
+    except cc.EngineError as e:
+        raise HTTPException(e.status if e.status in (400, 404) else status.HTTP_502_BAD_GATEWAY, e.detail) from None
+
+
+async def _preview_touch(request: Request) -> None:
+    await request.app.state.hub.broadcast({"type": "ui", "topics": [preview_ui.MENU]})
+
+
+class PublicRequest(BaseModel):
+    hours: int  # 만료 필수 — 1·6·24시간(UP-445 A)
+
+
+@router.get("/previews")
+async def preview_list(user: CurrentUser, request: Request) -> list[dict]:
+    """열린 미리보기(최근에 연 것 먼저). 공개 링크 주소는 집주인에게만 싣는다."""
+    _can_preview(user)
+    items = await _preview_engine(request, "previews")
+    return [p if user.is_owner else {k: v for k, v in p.items() if k != "public_url"} for p in items]
+
+
+@router.post("/previews/{pid}/open")
+async def preview_open(pid: str, user: CurrentUser, request: Request) -> dict:
+    """열기 표 발급 → {url: https://pv-<id>.stella-forge.com/__moonlet/open?t=<표>}. 누를 때마다 새 표(60초·한 번)."""
+    _can_preview(user)
+    return {"url": (await _preview_engine(request, "preview_ticket", pid))["url"]}
+
+
+@router.post("/previews/{pid}/public")
+async def preview_public(pid: str, body: PublicRequest, user: CurrentUser, request: Request) -> dict:
+    """공개 링크 만들기(집주인만) → {url, expires_at}. 1·6·24시간 밖은 거절."""
+    _owner(user)
+    if str(body.hours) not in {h for h, _ in preview_ui.HOURS}:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "열어 둘 시간은 1·6·24시간 중 하나예요")
+    out = await _preview_engine(request, "preview_public", pid, body.hours)
+    await _preview_touch(request)
+    return out
+
+
+@router.delete("/previews/{pid}/public")
+async def preview_unshare(pid: str, user: CurrentUser, request: Request) -> dict:
+    _owner(user)
+    await _preview_engine(request, "preview_unshare", pid)
+    await _preview_touch(request)
+    return {}
+
+
+@router.delete("/previews/{pid}")
+async def preview_close(pid: str, user: CurrentUser, request: Request) -> dict:
+    """미리보기 닫기(집주인만) — 등록만 지운다. 개발 서버 프로세스는 그대로."""
+    _owner(user)
+    await _preview_engine(request, "preview_close", pid)
+    await _preview_touch(request)
+    return {}
 
 
 class StartRequest(BaseModel):

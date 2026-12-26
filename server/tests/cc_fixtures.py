@@ -508,6 +508,19 @@ GIT_STATE = {"git": True, "branch": "main", "head": None, "branches": ["main", "
              "strict": False, "default": "main", "top": True}
 
 
+def previews_fixture() -> list[dict]:
+    """엔진 /v1/previews 꼴 미리보기 둘(최근 것 먼저): 공개 링크가 52분 남은 가계부 대시보드 · 제목·레포 없는 포트 3000."""
+    return [
+        {"id": "k3f9a1b2", "session": 1, "session_title": "가계부 화면 만들기", "repo": "ledger-web", "title": "가계부 대시보드",
+         "port": 5173, "url": "https://pv-k3f9a1b2.stella-forge.com", "app_link": "moonlet://preview?id=k3f9a1b2",
+         "created": NOW - 600, "last_seen": NOW - 60, "expires_at": NOW + 41400, "websockets": 1, "down": False,
+         "public_expires_at": NOW + 52 * 60 + 30, "public_url": "https://pv-k3f9a1b2.stella-forge.com/__moonlet/share?k=k1"},
+        {"id": "77c0de55", "session": 2, "session_title": None, "repo": None, "title": "포트 3000", "port": 3000,
+         "url": "https://pv-77c0de55.stella-forge.com", "app_link": "moonlet://preview?id=77c0de55", "created": NOW - 7200,
+         "last_seen": NOW - 300, "expires_at": NOW + 36000, "websockets": 0, "down": False, "public_expires_at": None, "public_url": None},
+    ]
+
+
 class FakeEngine:
     """EngineClient와 같은 이름의 메서드. off=True면 모든 호출이 EngineOff."""
 
@@ -527,6 +540,43 @@ class FakeEngine:
         self.calls.append((name, *args))
         if self.off:
             raise EngineOff("꺼짐")
+
+    # 미리보기(AR-69, 엔진 api.py /v1/previews…). 기본은 없다 — 시험이 previews_에 PREVIEWS를 넣는다
+    previews_: list = []
+
+    def previews(self):
+        self._go("previews")
+        return [dict(p) for p in self.previews_]
+
+    def _preview(self, pid):
+        p = next((x for x in self.previews_ if x["id"] == pid), None)
+        if p is None:
+            raise EngineError("not_found", "그런 미리보기가 없어요. 닫혔을 수 있어요", 404)
+        return p
+
+    def preview_ticket(self, pid):
+        self._go("preview_ticket", pid)
+        p = self._preview(pid)
+        n = sum(1 for c in self.calls if c[0] == "preview_ticket")  # 누를 때마다 새 표
+        return {"ticket": f"t{n}", "expires_in": 60, "url": f"{p['url']}/__moonlet/open?t=t{n}"}
+
+    def preview_public(self, pid, hours):
+        self._go("preview_public", pid, hours)
+        p = self._preview(pid)
+        if not isinstance(hours, int) or not 1 <= hours <= 24:
+            raise EngineError("bad_hours", "만료는 1~24시간 사이 정수로 골라야 해요", 400)
+        p["public_expires_at"] = time.time() + hours * 3600
+        p["public_url"] = f"{p['url']}/__moonlet/share?k=k-{pid}"
+        return {"url": p["public_url"], "expires_at": p["public_expires_at"]}
+
+    def preview_unshare(self, pid):
+        self._go("preview_unshare", pid)
+        p = self._preview(pid)
+        p["public_expires_at"] = p["public_url"] = None
+
+    def preview_close(self, pid):
+        self._go("preview_close", pid)
+        self.previews_ = [x for x in self.previews_ if x["id"] != self._preview(pid)["id"]]
 
     def repos(self, git=False, menu=None):
         """menu: 엔진처럼 기본은 롤플레이 레포(줄의 rp)를 빼고, roleplay면 그것만(AR-64)."""

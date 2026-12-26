@@ -59,6 +59,7 @@ def test_card_screens_use_grouped_background(env):
     grouped |= {"home_re", "home_re-empty", "home_re-bigtax","home_re-asset", "home_re-asset-new",
                 "home_re-watch-new", "home_re-brief",  # 관심 단지 넣기·브리핑(DV-16926)
                 "home_re-policies"}  # 바뀐 정책 모두 보기(DV-16925)
+    grouped |= {"preview", "preview-empty", "preview-share"}  # 미리보기(UX 명세 DV-22131 — 회색 바탕 + 흰 카드)
     grouped |= {"rp-director", "rp-director-dim", "rp-saves", "rp-saves-empty"}  # 롤플레이 디렉터·세이브(UX 명세 DV-14883 2·3절 — 회색 바탕 + 흰 카드)
     bgs = {name: r.json().get("bg") for name, r in render_snapshots(env, V3)}
     assert {name for name, bg in bgs.items() if bg == "bg_grouped"} == grouped

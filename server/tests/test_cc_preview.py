@@ -110,7 +110,8 @@ def test_open_checks_port_owner_folder_and_blocked(tmp_path):
 
     out = asyncio.run(go())
     assert notes == [(1, f"🌐 미리보기 열림 — 가계부 새 화면(포트 {out['port']}). 앱의 미리보기 화면에서 열어요",
-                      {"preview": out["id"], "preview_state": "open"})]
+                      {"preview": out["id"], "preview_state": "open", "title": "가계부 새 화면", "port": out["port"]})]
+    assert "public_url" not in out  # 그리핀 도구 답(view)에는 공개 링크 칸이 없다(UP-445 A) — 서버 목록 API에만
     # 듣는 프로세스가 없거나 작업 폴더를 못 읽으면 거절
     none = Previews(DOMAIN, listeners=lambda port: [], cwd_of=lambda pid: "/")
     assert "없다" in asyncio.run(none.open(1, 5555, "", roots))["error"]
@@ -393,7 +394,10 @@ def test_engine_tool_griffin_only_and_session_folder(cfg, tmp_path, monkeypatch)
     assert asyncio.run(e.preview_tool(sid, 1, "close", {"id": "bbbbbbbb"}))["ok"] is False
     assert asyncio.run(e.preview_tool(sid, 1, "close", {"id": "aaaaaaaa"})) == {"ok": True, "closed": "aaaaaaaa"}
     notes = [x["data"] for x in e.store.events_of(sid, ("notice",))]
-    assert notes[-1] == {"text": "🌐 미리보기를 닫았어요 — a: 그리핀이 닫았어요", "preview": "aaaaaaaa", "preview_state": "closed"}
+    assert notes[-1] == {"text": "🌐 미리보기를 닫았어요 — a: 그리핀이 닫았어요", "preview": "aaaaaaaa", "preview_state": "closed",
+                         "title": "a", "port": 5173}
+    # 도구 목록 답에도 공개 링크 칸이 없다(UP-445 A)
+    assert all("public_url" not in p for p in asyncio.run(e.preview_tool(sid, 1, "list", {}))["previews"])
     # 세션 보관(close)도 그 세션 미리보기를 닫는다
     closed = []
     monkeypatch.setattr(e.previews, "close_session", lambda s, kill=True: closed.append(s) or asyncio.sleep(0, 0))
@@ -430,10 +434,13 @@ def test_server_api_lists_tickets_and_closes(cfg):  # noqa: F811
             assert c.post("/v1/previews/abcd1234/public", headers=auth, json=bad).status_code == 400, bad
         link = c.post("/v1/previews/abcd1234/public", headers=auth, json={"hours": 6}).json()
         assert "/__moonlet/share?k=" in link["url"]
-        assert c.get("/v1/previews", headers=auth).json()[1]["public_expires_at"] == link["expires_at"]
+        listed = c.get("/v1/previews", headers=auth).json()[1]
+        assert listed["public_expires_at"] == link["expires_at"] and listed["public_url"] == link["url"]  # [다시 공유](PR-2)
+        assert rows[1]["public_url"] is None
         assert c.post("/v1/previews/zzzz/public", headers=auth, json={"hours": 1}).status_code == 404
         assert c.delete("/v1/previews/abcd1234/public", headers=auth).status_code == 204
         assert c.get("/v1/previews", headers=auth).json()[1]["public_expires_at"] is None
+        assert c.get("/v1/previews", headers=auth).json()[1]["public_url"] is None
         # 훅 토큰(세션 안 에이전트)으로는 표·공개 링크를 못 받는다 — 스스로 바깥에 여는 링크를 만들 수 없게
         assert c.post("/v1/previews/abcd1234/ticket", headers=hook).status_code == 403
         assert c.post("/v1/previews/abcd1234/public", headers=hook, json={"hours": 1}).status_code == 403

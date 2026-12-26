@@ -732,7 +732,8 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         for p in sorted(e.previews.items.values(), key=lambda x: x.created, reverse=True):
             s = e.store.session(p.sid) or {}
             repo = e.store.repo(s["repo_id"]) if s.get("repo_id") else None
-            out.append({**e.previews.view(p), "session_title": s.get("title"), "repo": (repo or {}).get("name")})
+            out.append({**e.previews.view(p), "session_title": s.get("title"), "repo": (repo or {}).get("name"),
+                        "public_url": e.previews.public_url(p)})  # 서버 토큰만 받는 길 — [공개 링크 다시 공유](PR-2)
         return out
 
     @app.post("/v1/previews/{pid}/ticket")
