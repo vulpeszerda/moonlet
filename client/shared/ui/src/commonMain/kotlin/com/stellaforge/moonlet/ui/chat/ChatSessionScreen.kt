@@ -445,8 +445,10 @@ private fun Conversation(
             ) {
                 QueueIn(waiting) { WaitingQueue(it, session, Modifier.fillMaxWidth()) }
                 v.reconnecting?.let { Dock(it) }
-                // 대기열로 가는 글은 대화에 새 줄이 생기지 않으니 맨 위 붙이기를 걸지 않는다(LEADER-730)
-                Composer(v, session, open, perform, openSheet) { if (!v.composer.queues) stick.arm(serverPin) }
+                // 대기열로 보낸 글도 붙이기를 건다 — 그 글이 실제 턴이 되어 새 내 말 줄(새 pin)이 오면 그때 붙인다. 그 전에는 pin이 그대로라
+                // 아무 일도 없다(LEADER-730). 걸지 않으면 그 턴은 맨 아래를 따라갔다(LEADER-1477).
+                // 선택지 카드 답은 새 내 말 줄이 없어 붙일 줄이 없다 — 지금 자리를 지킨다
+                Composer(v, session, open, perform, openSheet, onAnswer = stick::stay) { stick.arm(serverPin) }
             }
         },
     ) { composerHeight -> Box(Modifier.fillMaxSize()) {
@@ -488,7 +490,7 @@ private fun Conversation(
                     }
                 }
                 v.live?.let { live -> item(key = LIVE) { Page { SelectableText { LiveRows(live, session, open, copy) } } } }
-                v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session) } } }
+                v.asks.forEach { ask -> item(key = "ask:${ask.id}") { Page { AskCardView(ask, session, onAnswer = stick::stay) } } }
                 shown.forEach { p ->
                     p.divider?.let { label ->
                         item(key = p.dividerKey, contentType = "time") {
@@ -832,6 +834,7 @@ private fun Composer(
     open: OpenLink,
     perform: (ChatDo) -> Unit,
     openSheet: (ChatSheet) -> Unit,
+    onAnswer: () -> Unit,
     onSend: () -> Unit,
 ) {
     val spec = v.composer
@@ -840,7 +843,7 @@ private fun Composer(
     // 열린 tf 결정도 이 자리에서 답한다(LEADER-920 안 B). 그리핀 질문과 함께면 질문 먼저, 하나씩("질문 N개 중 1"). X로 닫은 결정은 빼고
     val decisions = v.items.filter { it.inComposer && it.ticket !in session.tfClosed }.distinctBy { it.ticket }
     val count = asks.size + decisions.size
-    if (asks.isNotEmpty() && !spec.disabled) return AnswerBar(asks.first(), count, session)
+    if (asks.isNotEmpty() && !spec.disabled) return AnswerBar(asks.first(), count, session, onAnswer)
     if (decisions.isNotEmpty() && !spec.disabled) return TfAnswerBar(decisions.first(), count, session)
     val attach = spec.attach
     val tiles = attach?.let { a -> rememberPlusTiles(a.max) { picked -> session.attach(picked, a.max, a.chunk) } }
@@ -894,10 +897,14 @@ private fun Composer(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AnswerBar(ask: AskCard, count: Int, session: ChatSession) {
+private fun AnswerBar(ask: AskCard, count: Int, session: ChatSession, onAnswer: () -> Unit) {
     val permission = ask.kind == "permission"
     fun args(vararg more: Pair<String, JsonPrimitive>) = buildJsonObject { put("ask", JsonPrimitive(ask.id)); more.forEach { (k, x) -> put(k, x) } }
-    fun answer(choice: String) = session.op("answer", args("choice" to JsonPrimitive(choice)))
+    // 답하면 입력창으로 보낸 것처럼 답을 따라 맨 아래로 내려가지 않는다(LEADER-1477, [StickBottom.stay])
+    fun answer(choice: String) {
+        onAnswer()
+        session.op("answer", args("choice" to JsonPrimitive(choice)))
+    }
     val loading = session.busy.keys.any { (it.startsWith("answer:") || it.startsWith("dismiss:")) && "\"ask\":${ask.id}" in it }
     val key = "ask_${ask.id}"
     val head = if (permission) "그리핀이 허락을 구해요" else "그리핀이 물어요"
@@ -912,6 +919,7 @@ private fun AnswerBar(ask: AskCard, count: Int, session: ChatSession) {
         draft = if (!permission && ask.free) session.drafts[key].orEmpty() else null,
         onDraft = { session.drafts[key] = it },
         onSend = {
+            onAnswer()
             session.op("answer", args("free" to JsonPrimitive(1), "text" to JsonPrimitive(session.drafts[key].orEmpty()))) { session.drafts.remove(key) }
         },
         sending = loading,

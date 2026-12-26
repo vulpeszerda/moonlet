@@ -193,16 +193,49 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         aimed = null
     }
 
-    /** 돌아와 새 답을 받았다 — 아래에 새로 읽을 것이 없으면(맨 아래) 지금처럼 따라간다. 있으면 그 자리 그대로 [↓]. */
+    /**
+     * 돌아와 새 답을 받았다 — 아래에 새로 읽을 것이 없으면(맨 아래) 지금처럼 따라간다. 있으면 그 자리 그대로 [↓].
+     * 내 말을 지키는 중이면 그대로 지킨다 — 짧은 답이면 보낸 자리가 곧 끝이라, 돌아오기만 해도 따라가기가 켜졌다(LEADER-1477).
+     */
     fun resume() {
         if (!hush) return
         hush = false
         if (pinned == null) {
-            if (!state.canScrollForward) follow = true
-        } else if (atEnd(state.layoutInfo)) {
+            if (!state.canScrollForward && !still) follow = true
+        } else if (!hold && bottom(state.layoutInfo)) {
             follow = true
             aimed = null
         }
+    }
+
+    /**
+     * 사람이 끝까지 내리기 전에는 맨 아래에 있어도 따라가지 않는다(붙인 줄이 없을 때, LEADER-1477) — 선택지 카드로 답했다([stay]).
+     * 사람 스크롤이 맨 아래에 닿거나 [jump]하면 푼다.
+     */
+    var still = false
+
+    /** [still] 동안 사람의 마지막 스크롤이 아래(끝 쪽)였나 — 자리 바뀜만으로는 모른다(질문 카드가 빠지면 목록이 스스로 자리를 고친다). */
+    private var down = false
+
+    /** 맨 아래에 닿았을 때 따라가도 되나. [still]이면 사람이 아래로 스크롤해 닿았을 때만 — 그때 [still]을 푼다. */
+    fun mayFollow(): Boolean {
+        if (!still) return true
+        if (!down) return false
+        still = false
+        down = false
+        return true
+    }
+
+    /**
+     * 선택지 카드(답하기 입력창)로 답했다(LEADER-1477) — 보낼 때처럼 답을 따라 내려가지 않는다. 대화에 새 내 말 줄이 생기지 않아 붙일 줄이 없으니
+     * 지금 자리를 지킨다. 사람이 직접 끝까지 내리거나 [↓]를 누르면 다시 따라간다.
+     */
+    fun stay() {
+        follow = false
+        aimed = null
+        touched = false
+        down = false
+        if (pinned != null) keep() else still = true
     }
 
     /** 맨 위에 붙인 줄의 key. 없으면 보통 따라가기. */
@@ -236,7 +269,11 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
      */
     val userScroll = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (available.y == 0f || pinned == null) return Offset.Zero
+            if (available.y == 0f) return Offset.Zero
+            if (pinned == null) {
+                if (still) down = available.y < 0f
+                return Offset.Zero
+            }
             if (available.y < 0f) {
                 val room = fromEnd(state.layoutInfo)?.coerceAtLeast(0)
                 if (room != null && -available.y > room) {
@@ -289,6 +326,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         armed = false
         follow = false
         hush = false
+        still = false
         pinned = pin
         this.lift = lift
         hold = true
@@ -328,6 +366,13 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         }
     }
 
+    /** 지금 자리를 지킨다 — 붙인 직후와 같은 상태(넉넉한 빈 칸). 사람이 움직이면 [watch]·[letGo]가 놓는다. */
+    private fun keep() {
+        hold = true
+        heldAt = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
+        restAt = heldAt
+    }
+
     /** 사람이 움직였다 — 지키기·따라가기를 멈추고 읽는 자리로 둔다. */
     private fun letGo() {
         touched = true
@@ -356,7 +401,9 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         val info = state.layoutInfo
         if (touched) {
             touched = false
-            if (atEnd(info)) follow = true
+            // 답 끝까지 내려왔으면 따라간다. 짧은 턴의 끝(= 보낸 자리, 내 말이 맨 위)이면 보낸 직후처럼 지킨다 — 거기서 따라가기를 켜면
+            // 살짝 건드리기만 해도 켜져, 답이 한 화면을 넘을 때 내 말이 위로 밀려났다(LEADER-1477)
+            if (atEnd(info)) { if (belowPin(info)) follow = true else keep() }
             fit(info) // 따라가기면 빈 칸을 넉넉히 — 다음 배치를 기다리면 그 사이 답이 줄 때 목록 끝이 모자란다
         }
         if (follow) aim()
@@ -427,6 +474,20 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
 
     /** 끝에 닿았거나 지나쳤다(넉넉한 빈 칸 속으로 내려간 것 포함). */
     private fun atEnd(info: LazyListLayoutInfo): Boolean = fromEnd(info)?.let { it <= 1 } ?: false
+
+    /**
+     * 끝이 붙인 자리(내 말이 맨 위, [lift])보다 아래인가 — 붙인 줄부터 끝까지가 한 화면보다 길다(붙인 줄이 위로 화면 밖이면 그렇다).
+     * 아니면 끝 = 보낸 자리라, 거기 닿은 것은 "끝까지 내렸다"가 아니다(LEADER-1477). 높이를 모르면 아니다.
+     */
+    private fun belowPin(info: LazyListLayoutInfo): Boolean {
+        val items = info.visibleItemsInfo
+        if (items.none { it.key == pinned } && items.any { it.key == FILLER_KEY } && items.first().index > pinIndex(info)) return true
+        val span = span(info) ?: return false
+        return target(info, span) > lift + 1
+    }
+
+    /** 사람이 내려와 닿은 답 끝 — 여기서만 다시 따라간다. */
+    private fun bottom(info: LazyListLayoutInfo): Boolean = atEnd(info) && belowPin(info)
 
     /**
      * 끝([target])으로 가는 스크롤 자리(목록 번호 · 어긋남). 붙인 줄부터 끝까지 사이에 못 본 줄이 있어 높이를 모르면(멀리 올려 읽다가 [↓])
@@ -536,6 +597,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
      */
     suspend fun jump(animate: Boolean = false) {
         hush = false
+        still = false
         hold = false
         heldAt = null
         touched = false
@@ -614,7 +676,8 @@ internal fun rememberStickBottom(state: LazyListState, startTop: Boolean = false
                     stick.pinned != null -> stick.track()
                     // 줄을 아직 배치하기 전의 "아래 없음"은 맨 아래에 닿은 것이 아니다(start_top이 첫 프레임에 따라가기를 켜지 않게)
                     // 돌아와 새 답을 받기 전([StickBottom.hush])의 맨 아래도 아니다 — 기기에 둔 옛 대화가 짧아 닿은 것이다(LEADER-886)
-                    !behind -> if (laidOut && !stick.hush) stick.follow = true
+                    // 선택지 카드로 답한 뒤([StickBottom.still])는 사람이 아래로 스크롤해 맨 아래에 닿았을 때만(LEADER-1477)
+                    !behind -> if (laidOut && !stick.hush && stick.mayFollow()) stick.follow = true
                     moved -> stick.follow = false
                     // 손가락이 닿아 있는 등 다른 스크롤이 도는 중이면 끼어들지 않는다(그 스크롤이 끝나면 다시 판단).
                     stick.follow && !scrolling -> try {
