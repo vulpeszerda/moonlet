@@ -2,7 +2,7 @@
 
 맥미니(Moonlet 서버)에 계산이 모자랄 때, Moonlet 데스크톱 앱이 깔린 가족 PC에 작업을 맡기고 결과를 돌려받는 방식이다.
 집주인 지시 moonlet.LEADER-1480(2026-12-26, 그리핀 대화에서 "범용작업"을 고름). 서버 작업 큐 + 데스크톱 실행기 + 작업 종류 `ffmpeg`(영상·소리 변환)·`whisper`(음성 → 글)·`comfy_sdxl`(글 → 그림).
-집주인 결정: nsfw는 임시 폴더에서 돌리고 바로 지움(moonlet.UP-449 A), PC 설치는 ffmpeg·whisper·ComfyUI·SDXL까지(moonlet.UP-450 B3).
+집주인 결정: nsfw는 임시 폴더에서 돌리고 바로 지움(moonlet.UP-449 A), PC 설치는 ffmpeg·whisper까지(moonlet.UP-450 B3에서 ComfyUI·SDXL은 moonlet.LEADER-1490으로 멈춤, 10절 B).
 
 - 서버: `server/moonlet_server/compute.py`(큐·상태·배정) · `routers/compute.py`(파일 길) · 표 `compute_jobs`(새 빈 표) · 시험 `tests/test_compute.py`
 - 앱: `client/shared/core/.../compute/ComputeWorker.kt`(프로토콜) · `client/apps/desktop/.../DesktopComputeHost.kt`(Windows 실행기)·`Comfy.kt`(그림 생성) · 시험 `ComputeWorkerTest`·`DesktopComputeHostTest`
@@ -218,7 +218,10 @@ nsfw 작업도 PC에 맡긴다. 파일은 `compute-tmp/<id>` 안에만 있고, �
 |---|---|---|
 | ffmpeg | `ffmpeg` | moonlet.DV-22234 |
 | whisper.cpp + small 모델(8절 표) | `whisper` | moonlet.DV-22237 |
-| ComfyUI + SDXL 기본 모델(받는 크기 약 9GB, `E:`, 8절 표) | `comfy_sdxl` | moonlet.DV-22237 |
+| ComfyUI + SDXL 기본 모델(받는 크기 약 9GB, `E:`, 8절 표) | `comfy_sdxl` | **멈춤** — 깔지 않는다(아래) |
+
+ComfyUI·SDXL 설치와 그림 경로 잇기는 집주인 정정(moonlet.LEADER-1490, 2026-12-26)으로 멈췄다. 집주인이 뜻한 작업은 그림 생성이 아니라 `gradle test` 같은 빌드·테스트였다.
+만들어 둔 `comfy_sdxl` 코드는 남아 있지만, 도구가 없는 PC는 이 종류를 알리지 않으므로 돌지 않는다.
 
 아래 둘은 아직 정하지 않았고, 추천대로 하지 않고 있다.
 
@@ -228,9 +231,9 @@ nsfw 작업도 PC에 맡긴다. 파일은 `compute-tmp/<id>` 안에만 있고, �
 
 ## 11. 다음 단계
 
-1. PC에 도구 설치·실제 확인(moonlet.DV-22237).
+1. PC에 whisper 설치·실제 확인(moonlet.DV-22237). ComfyUI·SDXL은 깔지 않는다.
 2. 첫 사용처 연결(예: 그리핀이 받은 영상의 소리 뽑기 → 글로).
-3. 지금의 그림 생성 경로를 `comfy_sdxl`에 잇기 — 아래 조사 결과를 보고 집주인·Leader가 정한다.
+3. ~~지금의 그림 생성 경로를 `comfy_sdxl`에 잇기~~ — ComfyUI·SDXL 설치와 그림 경로 잇기는 집주인 정정(moonlet.LEADER-1490)으로 멈춤. 아래 조사는 기록으로만 남긴다.
 
 ### 지금의 그림 생성 경로를 이으려면 (moonlet.DV-22236 조사, 2026-12-26. 코드를 읽기만 함)
 
