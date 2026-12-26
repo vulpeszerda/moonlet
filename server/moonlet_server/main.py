@@ -14,6 +14,7 @@ from .cc import CcWatcher, EngineClient
 from .claude_login import ClaudeLoginManager
 from .config import Settings, check_startup, get_settings
 from .crash_report import init_sentry
+from .compute import ComputeQueue
 from .db import Database
 from .files import FilesError, Transfers, tmp_dir_for
 from .files_bridge import LocalBridge
@@ -33,7 +34,7 @@ from .rc_local import LocalRcServer, ensure_token
 from .screen import ScreenView
 from .realtime import ConnectionHub
 from .release_queue import ReleaseQueue
-from .routers import admin, app_updates, auth, cc as cc_router, claude, cooking as cooking_router, features, files as files_router, me, messages, news as news_router, studio, tf as tf_router, ui, usage, vpn, ws
+from .routers import admin, app_updates, auth, cc as cc_router, claude, compute as compute_router, cooking as cooking_router, features, files as files_router, me, messages, news as news_router, studio, tf as tf_router, ui, usage, vpn, ws
 from .security import GoogleIdTokenVerifier, GoogleVerifier, LoginRateLimiter
 from . import nova_packs
 from .stock import StockService
@@ -200,6 +201,9 @@ def create_app(
         app.state.files_local = LocalFiles(app.state.files)
         app.state.files_remote = RemoteFiles(app.state.rc, app.state.files)
         app.state.files_bridge = LocalBridge(db, app.state.hub)  # 파일 노바가 이 휴대폰 파일을 읽는 길(LEADER-1360)
+        # 범용 작업 프로토콜(LEADER-1480): 데스크톱 PC에 계산을 빌려 맡기는 줄. 작업 폴더는 releases_dir 옆 compute-jobs/(server.env 새 줄 없음)
+        app.state.compute = ComputeQueue(db, app.state.hub, Path(settings.releases_dir).parent / "compute-jobs")
+        app.state.compute.start()
         # 파일 노바 주간 정리안(LEADER-1362 3번, UP-418·419) — 기본 일요일 10:00 다운로드·데스크톱 → AI 한 번 → 집주인 Android + 파일 첫 화면 줄
         from .files_tidy import TidyScheduler
         tidy = app.state.files_tidy = TidyScheduler(app, db, app.state.messenger, settings=settings)
@@ -214,6 +218,7 @@ def create_app(
         if rc_local:
             await rc_local.stop()
         await tidy.close()
+        await app.state.compute.close()
         await mandate_runner.close()
         if stock_watch:
             await stock_watch.close()
@@ -270,7 +275,7 @@ def create_app(
         allow_headers=["*"],
     )
     app.add_middleware(SecurityHeaders)  # 가장 바깥 — CORS 사전 요청 응답에도 붙는다(issue #832)
-    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, cc_router, usage, files_router, news_router, cooking_router, ws):
+    for module in (auth, me, features, ui, admin, messages, app_updates, vpn, claude, tf_router, studio, cc_router, usage, files_router, news_router, cooking_router, compute_router, ws):
         app.include_router(module.router)
     app.include_router(app_updates.public_router)
 
