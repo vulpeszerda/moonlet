@@ -36,6 +36,18 @@ interface ComputeHost {
     /** 마지막 키보드·마우스 입력 뒤 ms. 모르면 null — 사람이 쓰는지 모르면 맡지 않는다. */
     fun idleMs(): Long?
 
+    /**
+     * 키보드·마우스 입력이 없어도 사람이 쓰는 중인가 — 게임패드로 하는 게임, 보고 있는 영상(집주인 결정 UP-450: 게임 중에는 맡지 않음).
+     * [working]이면 지금 우리 작업이 돌고 있다(그 작업이 쓰는 GPU를 게임으로 보지 않게).
+     */
+    suspend fun inUse(working: Boolean): Boolean = false
+
+    /** 앱이 죽어 남은 임시 폴더까지 [tidy]로 지우는 호스트인가. 서버는 이것이 true인 기기에만 nsfw 작업을 준다(집주인 결정 UP-449 A). */
+    val wipes: Boolean get() = false
+
+    /** 지난 작업이 남긴 임시 폴더를 지운다(앱이 죽었거나, 파일이 잠겨 못 지운 것). 도는 작업의 폴더는 건드리지 않는다. 1초마다 불린다. */
+    fun tidy() {}
+
     /** 작업 중에는 절전에 들지 않게. */
     fun keepAwake(on: Boolean) {}
 
@@ -145,13 +157,15 @@ class ComputeWorker(
     }
 
     private suspend fun checkIdle() {
+        host.tidy()  // 스위치가 꺼져 있어도 — 앱이 죽어 남은 파일은 켜자마자 지운다
         val idle = host.idleMs()
         val kinds = host.kinds()
+        val working = current != null
         val (nowPaused, reason) = when {
             kinds.isEmpty() -> true to "도구 없음"
             idle == null -> true to "사용 여부를 모름"
-            current != null && idle < INPUT_MS -> true to "사람이 PC를 씀"
-            current == null && idle < IDLE_BEFORE_WORK -> true to "사람이 PC를 씀"
+            idle < (if (working) INPUT_MS else IDLE_BEFORE_WORK) -> true to "사람이 PC를 씀"
+            host.inUse(working) -> true to "사람이 PC를 씀"
             else -> false to ""
         }
         if (nowPaused && current != null) current?.let { stopCurrent(it, "paused") }
@@ -245,6 +259,7 @@ class ComputeWorker(
             put("kinds", buildJsonArray { host.kinds().sorted().forEach { add(JsonPrimitive(it)) } })
             put("slots", 1)
             put("host", host.hostName)
+            put("wipes", host.wipes)
         }
     }
 

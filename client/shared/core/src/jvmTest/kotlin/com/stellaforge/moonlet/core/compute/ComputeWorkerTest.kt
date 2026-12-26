@@ -31,6 +31,11 @@ class ComputeWorkerTest {
         val ran = mutableListOf<String>()
         val awake = mutableListOf<Boolean>()
         var cancelled = 0
+        var using = false
+        var tidied = 0
+        override val wipes = true
+        override suspend fun inUse(working: Boolean) = using
+        override fun tidy() { tidied++ }
         override fun kinds() = tools
         override fun idleMs() = idle
         override fun keepAwake(on: Boolean) { awake += on }
@@ -119,6 +124,36 @@ class ComputeWorkerTest {
         assertTrue(of("job_hello").last()["paused"]!!.jsonPrimitive.boolean)
         host.idle = 5 * 60_000L; advanceTimeBy(1_100); runCurrent()
         assertFalse(of("job_hello").last()["paused"]!!.jsonPrimitive.boolean)
+    }
+
+    /** 키보드·마우스는 10분 쉬었지만 전체 화면 게임·영상이 떠 있다 — 새로 맡지 않고, 도는 중이면 돌려준다(UP-450). */
+    @Test
+    fun fullScreenOrGameBlocksAndHandsBackWithoutKeyboardInput() = runTest {
+        host.using = true
+        val w = worker()
+        w.setEnabled(true); advanceTimeBy(1_100); runCurrent()
+        assertTrue(of("job_hello").last()["paused"]!!.jsonPrimitive.boolean)
+        w.onFrame(offer("j1")); runCurrent()
+        assertEquals("paused", of("job_reject").single()["reason"]!!.jsonPrimitive.content)
+        assertTrue(host.ran.isEmpty())
+        host.using = false; advanceTimeBy(1_100); runCurrent()
+        assertFalse(of("job_hello").last()["paused"]!!.jsonPrimitive.boolean)
+        w.onFrame(offer("j2")); runCurrent()
+        assertEquals(1, host.ran.size)
+        host.using = true; advanceTimeBy(1_100); runCurrent()  // 게임패드로 게임을 켬
+        assertEquals(1, host.cancelled)
+        assertEquals("paused", of("job_result").single()["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
+        assertIs<ComputeStatus.Paused>(w.status.value)
+    }
+
+    /** 스위치가 꺼져 있어도 앱이 켜지면 남은 임시 폴더를 지우고, 그런 앱임을 서버에 알린다(UP-449 A). */
+    @Test
+    fun tidiesLeftoversEvenWhenOffAndTellsServer() = runTest {
+        val w = worker()
+        assertEquals(1, host.tidied)
+        w.onConnected(); runCurrent()
+        assertFalse(of("job_hello").last()["enabled"]!!.jsonPrimitive.boolean)
+        assertTrue(of("job_hello").last()["wipes"]!!.jsonPrimitive.boolean)
     }
 
     @Test

@@ -50,7 +50,7 @@ def on_loop(client, fn, *args, **kw):
 def submit(client, path, **kw):
     kw.setdefault("sfw", True)
     kw.setdefault("origin", "test")
-    return on_loop(client, q(client).submit, "ffmpeg", kw.pop("params", {"preset": "audio_wav16k"}), path, **kw)
+    return on_loop(client, q(client).submit, kw.pop("kind", "ffmpeg"), kw.pop("params", {"preset": "audio_wav16k"}), path, **kw)
 
 
 class Device:
@@ -74,9 +74,10 @@ class Device:
             got.append(frame)
         return got
 
-    def hello(self, enabled=True, paused=False, kinds=("ffmpeg",)):
+    def hello(self, enabled=True, paused=False, kinds=("ffmpeg",), **extra):
+        """extra 없이 부르면 wipes를 모르는 옛 앱(1.0.126)이 보내는 그대로다."""
         return self.send_collect({"type": "job_hello", "version": 1, "enabled": enabled, "paused": paused,
-                                  "kinds": list(kinds), "slots": 1, "host": "STELLA-PC"})
+                                  "kinds": list(kinds), "slots": 1, "host": "STELLA-PC", **extra})
 
     def send_collect(self, frame):
         self.conn.send_json(frame)
@@ -120,7 +121,7 @@ def test_round_trip(client, media):
         assert client.put(offer["output"]["url"], content=b"x", headers={"X-Job-Token": offer["token"]}).status_code == 403
         assert on_loop(client, q(client).workers)[0] | {"seen": 0} == {
             "device_id": "desktop-0001", "host": "STELLA-PC", "enabled": True, "paused": False, "kinds": ["ffmpeg"],
-            "slots": 1, "running": 0, "eligible": True, "seen": 0}
+            "wipes": False, "slots": 1, "running": 0, "eligible": True, "seen": 0}
     finally:
         dev.close()
 
@@ -146,12 +147,16 @@ def test_only_owner_desktop_with_switch_on_gets_jobs(client, media):
             d.close()
 
 
-def test_not_sfw_is_never_offered_and_expires(client, media):
+def test_not_sfw_never_goes_to_old_app_and_expires(client, media):
+    """남은 임시 폴더를 지우지 못하는 옛 앱에는 nsfw 작업을 주지 않는다(UP-449 A). 뒤에 선 sfw 작업은 막지 않는다."""
     dev = Device(client, login(client, OWNER))
     try:
         dev.hello()
         job_id = submit(client, media, sfw=False, wait_s=60)
         assert offers(dev.sync()) == []
+        assert offers(dev.hello(wipes="yes")) == []  # true만 받는다
+        ok = submit(client, media)
+        assert [o["id"] for o in offers(dev.sync())] == [ok]
         client.clock.now += 61
         on_loop(client, q(client).tick)
         job = q(client).get(job_id)
@@ -160,10 +165,46 @@ def test_not_sfw_is_never_offered_and_expires(client, media):
         dev.close()
 
 
+def test_not_sfw_goes_to_wiping_app_without_file_name(client, media):
+    owner = login(client, OWNER)
+    old, new = Device(client, owner, device_id="desktop-0old"), Device(client, owner, device_id="desktop-0new")
+    try:
+        new.hello(wipes=True)
+        old.hello()  # 더 최근에 알린 쪽이지만 옛 앱
+        job_id = submit(client, media, sfw=False)
+        assert offers(old.sync()) == []
+        [offer] = offers(new.sync())
+        assert offer["id"] == job_id and offer["input"]["name"] == ""
+        assert "talk" not in str(offer)
+        run_job(client, new, offer)
+        assert q(client).get(job_id)["state"] == "done"
+    finally:
+        old.close()
+        new.close()
+
+
+def test_whisper_round_trip(client, media):
+    dev = Device(client, login(client, OWNER))
+    try:
+        dev.hello()  # ffmpeg만 아는 PC
+        job_id = submit(client, media, kind="whisper", params={"format": "srt"})
+        assert offers(dev.sync()) == []
+        [offer] = offers(dev.hello(kinds=("ffmpeg", "whisper")))
+        assert (offer["kind"], offer["params"]) == ("whisper", {"language": "ko", "format": "srt"})
+        text = "1\n00:00:00,000 --> 00:00:01,000\n안녕하세요\n".encode()
+        run_job(client, dev, offer, output=text)
+        assert q(client).output_path(job_id).name == "output.srt"
+        assert q(client).output_path(job_id).read_bytes() == text
+    finally:
+        dev.close()
+
+
 def test_submit_checks_kind_and_params(client, media, tmp_path):
     for kind, params, code in (("python", {}, "bad_kind"), ("ffmpeg", {"preset": "rm -rf"}, "bad_params"),
                                ("ffmpeg", {"preset": "audio_m4a", "args": ["-i"]}, "bad_params"),
-                               ("ffmpeg", {"preset": "thumb_jpg", "at": -1}, "bad_params")):
+                               ("ffmpeg", {"preset": "thumb_jpg", "at": -1}, "bad_params"),
+                               ("whisper", {"language": "--help"}, "bad_params"), ("whisper", {"format": "json"}, "bad_params"),
+                               ("whisper", {"model": "C:/x.bin"}, "bad_params")):
         with pytest.raises(JobError) as e:
             on_loop(client, q(client).submit, kind, params, media, sfw=True, origin="t")
         assert e.value.code == code

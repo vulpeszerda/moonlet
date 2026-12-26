@@ -5,8 +5,9 @@
 
 웹소켓 프레임(routers/ws.py):
   기기 → 서버
-    {"type":"job_hello","version":1,"enabled":bool,"paused":bool,"kinds":["ffmpeg"],"slots":1,"host":"…"}
+    {"type":"job_hello","version":1,"enabled":bool,"paused":bool,"kinds":["ffmpeg"],"slots":1,"host":"…","wipes":true}
         맡을 수 있는지(연결마다, 바뀔 때마다). enabled = "계산 나눠 주기" 스위치(기본 꺼짐). paused = 사람이 PC를 쓰는 중.
+        wipes = 앱이 죽어도 남은 임시 폴더를 지우는 버전(없으면 옛 앱 — sfw 작업만 준다).
     {"type":"job_claim","id"}                       제안을 받음 → running, 임대 시작
     {"type":"job_reject","id","reason"}             제안을 안 받음 → 다시 줄로(시도 수 안 셈)
     {"type":"job_progress","id","pct":0..100}       heartbeat — 임대를 늘린다(LEASE_S 안에 한 번은 와야 함)
@@ -21,7 +22,8 @@ url은 상대 경로라 기기가 지금 쓰는 서버 주소(집 Wi-Fi면 집 �
 지키는 것
 - kind는 화이트리스트(KINDS)이고 params는 kind마다 정한 값만 받는다. 명령줄·코드는 보내지 않는다 — 기기가 자기 표로 명령을 만든다.
 - 맡는 기기 = 연결 중 · 집주인 계정 · desktop · job_hello가 켜짐이고 멈춤 아님 · 그 kind를 앎 · 빈 자리 있음.
-- sfw가 아닌 작업은 PC에 내주지 않는다(집주인 결정 전 안전한 쪽, 설계 7절). 줄에 넣을 수는 있고 기한이 지나면 expired.
+- sfw가 아닌 작업은 남은 임시 폴더까지 지우는 앱(job_hello의 wipes)에만 준다(집주인 결정 UP-449 A, 설계 7절).
+  원래 파일 이름은 기기에 보내지 않는다. 그런 기기가 없으면 줄에서 기다리다 expired.
 - 작업 하나에 기기 하나. 임대가 끝나거나 끊기면 회수해 다시 줄로(max_attempts까지). 서버가 다시 켜지면 도는 작업은 줄로 돌아간다.
 """
 
@@ -101,8 +103,25 @@ def _ffmpeg_check(params: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# 음성 → 글(집주인 결정 UP-450 B3). 기기의 WhisperArgs와 같은 값. 입력은 wav·mp3·flac·ogg(영상은 먼저 ffmpeg audio_wav16k로).
+WHISPER_LANGUAGES = ("ko", "en", "ja", "auto")
+WHISPER_FORMATS = ("txt", "srt")  # 글만 · 시각이 붙은 자막
+
+
+def _whisper_check(params: dict[str, Any]) -> dict[str, Any]:
+    out = {"language": params.get("language", "ko"), "format": params.get("format", "txt")}
+    if out["language"] not in WHISPER_LANGUAGES:
+        raise JobError("bad_params", f"language는 {'·'.join(WHISPER_LANGUAGES)} 중 하나입니다")
+    if out["format"] not in WHISPER_FORMATS:
+        raise JobError("bad_params", f"format은 {'·'.join(WHISPER_FORMATS)} 중 하나입니다")
+    if extra := set(params) - set(out):
+        raise JobError("bad_params", f"모르는 params: {', '.join(sorted(extra))}")
+    return out
+
+
 KINDS: dict[str, Kind] = {
     "ffmpeg": Kind("ffmpeg", _ffmpeg_check, 2 * 3600, lambda p: FFMPEG_PRESETS[p["preset"]]),
+    "whisper": Kind("whisper", _whisper_check, 2 * 3600, lambda p: p["format"]),
 }
 
 
@@ -117,11 +136,13 @@ class Worker:
     kinds: frozenset[str] = frozenset()
     slots: int = 1
     host: str = ""
+    wipes: bool = False  # 앱이 죽어도 남은 임시 폴더를 지우는 버전인가(옛 앱은 이 칸을 안 보낸다)
     seen: float = field(default_factory=time.monotonic)
 
-    def can_take(self, kind: str, running: int) -> bool:
+    def can_take(self, kind: str, sfw: bool, running: int) -> bool:
         return (self.owner and self.connection.platform == "desktop" and not self.connection.closed
-                and self.enabled and not self.paused and kind in self.kinds and running < self.slots)
+                and self.enabled and not self.paused and kind in self.kinds and running < self.slots
+                and (sfw or self.wipes))
 
 
 def _hash(path: Path) -> str:
@@ -260,7 +281,7 @@ class ComputeQueue:
         """/UX 화면·관측용 — 기기마다 스위치·멈춤·아는 종류·맡은 수."""
         running = self._running_counts()
         return [{"device_id": d, "host": w.host, "enabled": w.enabled, "paused": w.paused, "kinds": sorted(w.kinds),
-                 "slots": w.slots, "running": running.get(d, 0), "eligible": w.owner and w.connection.platform == "desktop"}
+                 "wipes": w.wipes, "slots": w.slots, "running": running.get(d, 0), "eligible": w.owner and w.connection.platform == "desktop"}
                 for d, w in self._workers.items()]
 
     # ---- 웹소켓 쪽 ----
@@ -326,6 +347,7 @@ class ComputeQueue:
         worker.kinds = kinds
         worker.slots = slots if isinstance(slots, int) and not isinstance(slots, bool) and 1 <= slots <= 4 else 1
         worker.host = str(frame.get("host") or "")[:64]
+        worker.wipes = frame.get("wipes") is True
         worker.seen = time.monotonic()
         if not worker.enabled or worker.paused:
             # 끄거나 멈추면 아직 claim 안 한 제안은 바로 거둔다. 도는 작업은 기기가 job_result(paused)로 돌려준다.
@@ -429,10 +451,10 @@ class ComputeQueue:
         running = self._running_counts()
         offers: list[tuple[Worker, dict[str, Any]]] = []
         with self.db.open() as s:
-            for job in s.scalars(select(ComputeJob).where(ComputeJob.state == "queued", ComputeJob.sfw.is_(True))
+            for job in s.scalars(select(ComputeJob).where(ComputeJob.state == "queued")
                                  .order_by(ComputeJob.created_at)).all():
                 able = [(d, w) for d, w in self._workers.items()
-                        if w.can_take(job.kind, running.get(d, 0)) and self.hub.get(d) is w.connection]
+                        if w.can_take(job.kind, job.sfw, running.get(d, 0)) and self.hub.get(d) is w.connection]
                 if not able:
                     continue
                 device_id, worker = min(able, key=lambda dw: (running.get(dw[0], 0), -dw[1].seen))
@@ -443,7 +465,7 @@ class ComputeQueue:
                 offers.append((worker, {
                     "type": "job_offer", "id": job.id, "kind": job.kind, "params": job.params,
                     "input": {"url": f"/api/compute/jobs/{job.id}/input", "size": job.input_size,
-                              "sha256": job.input_sha256, "name": job.input_name},
+                              "sha256": job.input_sha256, "name": job.input_name if job.sfw else ""},
                     "output": {"url": f"/api/compute/jobs/{job.id}/output"},
                     "token": token, "lease_s": int(LEASE_S)}))
             s.commit()

@@ -1,7 +1,8 @@
 # 범용 작업 프로토콜 — 데스크톱 PC를 계산 작업자로 빌려 쓰기
 
 맥미니(Moonlet 서버)에 계산이 모자랄 때, Moonlet 데스크톱 앱이 깔린 가족 PC에 작업을 맡기고 결과를 돌려받는 방식이다.
-집주인 지시 moonlet.LEADER-1480(2026-12-26, 그리핀 대화에서 "범용작업"을 고름). 1차 구현은 서버 작업 큐 + 데스크톱 실행기 + `ffmpeg` 한 종류.
+집주인 지시 moonlet.LEADER-1480(2026-12-26, 그리핀 대화에서 "범용작업"을 고름). 서버 작업 큐 + 데스크톱 실행기 + 작업 종류 `ffmpeg`(영상·소리 변환)·`whisper`(음성 → 글).
+집주인 결정: nsfw는 임시 폴더에서 돌리고 바로 지움(moonlet.UP-449 A), PC 설치는 ffmpeg·whisper·ComfyUI·SDXL까지(moonlet.UP-450 B3).
 
 - 서버: `server/moonlet_server/compute.py`(큐·상태·배정) · `routers/compute.py`(파일 길) · 표 `compute_jobs`(새 빈 표) · 시험 `tests/test_compute.py`
 - 앱: `client/shared/core/.../compute/ComputeWorker.kt`(프로토콜) · `client/apps/desktop/.../DesktopComputeHost.kt`(Windows 실행기) · 시험 `ComputeWorkerTest`·`DesktopComputeHostTest`
@@ -35,11 +36,11 @@ sequenceDiagram
 | rc를 다시 쓰지 않고 같은 웹소켓에 작업 전용 메시지 | **채택** | rc는 줄을 세우지 않고 결과가 안 오면 "모름"으로 끝난다(`rc.py`). 작업은 줄·회수·재시도가 필요해 성질이 다르다. 연결·인증은 이미 있는 `/ws`를 그대로 쓴다. |
 | pull 방식(기기가 능력·한가함을 알리고 받아 감) | **수정 채택** | 기기가 `job_hello`로 "맡을 수 있음"을 알리고(pull의 핵심), 서버가 그 기기에만 `job_offer`를 보낸다. 기기가 매번 폴링하지 않아도 되고, 배정 규칙이 서버 한 곳에 모인다. 기기는 `job_reject`로 거절할 수 있다. |
 | 작업마다 임대(lease) + heartbeat, 끊기면 회수해 다른 곳에서 | **채택** | 임대 60초, `job_progress`가 올 때마다 연장. 끊기거나 임대가 끝나면 줄로 되돌려 다른 PC에 맡긴다(`max_attempts`까지, 기본 3). |
-| `kind` 화이트리스트, 임의 코드 실행 없음 | **채택** | 1차는 `ffmpeg` 하나. `whisper`·`gradle_test`·`comfy_sdxl`은 PC 설치 결정(10절) 뒤에 같은 틀로 더한다. |
+| `kind` 화이트리스트, 임의 코드 실행 없음 | **채택** | `ffmpeg`·`whisper`. `comfy_sdxl`은 다음 티켓(moonlet.DV-22236)에서 같은 틀로 더한다. |
 | "계산 나눠 주기" 스위치 기본 꺼짐 · 사람이 쓰면 즉시 멈추고 반납 · 작업 중 절전 막기 | **채택** | 5절. |
 | Wake-on-LAN으로 밤에 몰아 처리 | **보류** | `wake.py`가 이미 있지만, 밤에 PC를 켜는 것은 가족 PC 사용 방식을 바꾸는 일이라 집주인 결정(10절 C)으로 둔다. 다시 볼 조건: 작업이 `expired`(맡을 PC 없음)로 끝난 일이 일주일에 3건 이상 생기면. |
 | 큰 파일: 집 네트워크 안 HTTP 직접 전송 | **채택(형태 수정)** | 주소를 상대 경로로 주므로 앱이 지금 쓰는 서버 주소로 붙는다. 집 Wi-Fi면 이미 집 안 주소(AR-36)라 따로 만들 것이 없다. PC끼리 직접 주고받는 길은 만들지 않는다(필요해질 때). |
-| 모델 미리 받아 두기 | **보류** | GPU 작업(`comfy_sdxl`)·`whisper`에 필요. 설치 범위 결정(10절 B) 뒤. |
+| 모델 미리 받아 두기 | **채택** | 집주인이 설치 범위 B3을 골랐다(10절). 모델은 작업 때 받지 않고 미리 깔아 둔다(8절 표). |
 | RunPod 경로를 대비책으로 남김 | **채택** | 6절. 그림·영상은 지금처럼 `media-gpu` 디스패처 → RunPod. 이 큐는 그 길을 바꾸지 않는다. |
 | Ray·Dask | **거절** | Windows 지원이 약하고, 우리 로그인·권한(집주인 계정 기기만)을 따로 붙여야 하며, 가족 PC에 파이썬 런타임을 깔아야 한다. 우리 규모(PC 한두 대, 작업 몇 건)에는 지금 큐로 충분하다. |
 
@@ -49,7 +50,7 @@ sequenceDiagram
 
 | 프레임 | 칸 | 뜻 |
 |---|---|---|
-| `job_hello` | `version` `enabled` `paused` `kinds[]` `slots` `host` | 맡을 수 있는지. 연결마다, 바뀔 때마다. |
+| `job_hello` | `version` `enabled` `paused` `kinds[]` `slots` `host` `wipes` | 맡을 수 있는지. 연결마다, 바뀔 때마다. `wipes`는 남은 임시 폴더까지 지우는 버전이라는 뜻(7절) — 옛 앱은 이 칸이 없다. |
 | `job_claim` | `id` | 제안을 받음 → `running`, 임대 시작 |
 | `job_reject` | `id` `reason` | 안 받음 → 다시 줄로(시도 수 안 셈) |
 | `job_progress` | `id` `pct` | heartbeat. 임대의 1/4(15초)마다 |
@@ -87,12 +88,22 @@ stateDiagram-v2
 
 ## 5. 스케줄링 — 어느 PC에 맡길지
 
-맡을 수 있는 기기 = 연결 중 · **집주인 계정** · `desktop` · `job_hello`가 켜짐이고 멈춤 아님 · 그 kind를 앎 · 빈 자리(`slots`, 1차는 1) 있음.
+맡을 수 있는 기기 = 연결 중 · **집주인 계정** · `desktop` · `job_hello`가 켜짐이고 멈춤 아님 · 그 kind를 앎 · 빈 자리(`slots`, 1차는 1) 있음 · nsfw 작업이면 `wipes`가 true(7절).
 가족 다른 사람 계정으로 로그인한 PC는 1차에서 빼 둔다(rc와 같은 기준). 넓히려면 집주인 결정(10절 D).
 
 - 순서: 오래된 작업부터. 기기는 맡은 수가 적은 쪽 → 최근에 알린 쪽.
 - 한가함(앱이 판단): 키보드·마우스 입력이 **5분** 없으면 맡는다. 작업 중 입력이 **2초** 안에 있으면 사람이 돌아온 것 → 바로 멈추고 `job_result(paused)`로 돌려준다. 다시 5분 쉬면 다시 맡는다.
   입력 시간을 모르는 플랫폼(macOS 앱 등)은 맡지 않는다 — 그래서 1차 실행기는 Windows만.
+- 게임·영상(집주인에게 "게임 중에는 맡지 않음"이라고 알림, UP-450): 게임패드로 게임하거나 영상을 보면 키보드·마우스 입력이 없다.
+  그래서 입력이 5분 없어도 아래 중 하나면 "사람이 PC를 씀"으로 본다. 모든 작업 종류에 똑같이 적용한다.
+
+  | 보는 것 | 잡는 것 | 언제 |
+  |---|---|---|
+  | 어느 모니터든 화면을 다 덮은 창(바탕 화면·최대화한 보통 창·드라이버 오버레이는 뺌) | 전체 화면 게임·영상 | 1초마다. 작업 중에 뜨면 바로 멈추고 돌려준다 |
+  | 다른 앱이 건 "화면을 끄지 마" 요청(`ES_DISPLAY_REQUIRED`) | 창으로 보는 영상, 화상 통화 | 1초마다. 작업 중에도 |
+  | GPU 사용률 20% 이상(`nvidia-smi`, 10초마다) | 창으로 하는 게임 | 맡기 전에만 — 작업 중에는 우리 작업이 쓰는 GPU와 못 가린다 |
+
+  전체 화면·화면 요청을 알아내지 못하면 쓰는 중으로 본다(모르면 맡지 않는다). NVIDIA GPU가 아니면 GPU는 보지 않는다.
 - 작업 중에는 `SetThreadExecutionState`로 절전에 들지 않게 한다(화면 끄기는 막지 않는다). 끝나면 원래대로.
 
 대비책(PC를 못 쓸 때)
@@ -109,33 +120,59 @@ stateDiagram-v2
 
 ## 7. 보안
 
-- **임의 코드·명령줄 없음**: 서버는 `kind`와 그 kind가 받는 값만 보낸다(`ffmpeg`는 `preset` 이름과 `at` 숫자). 실제 명령줄은 **앱 안의 표**(`FfmpegPresets`)가 만든다. 서버가 뚫려도 PC에서 정해진 변환 말고는 못 돌린다.
+- **임의 코드·명령줄 없음**: 서버는 `kind`와 그 kind가 받는 값만 보낸다(`ffmpeg`는 `preset` 이름과 `at` 숫자, `whisper`는 `language`와 `format` 이름). 실제 명령줄은 **앱 안의 표**(`FfmpegPresets`·`WhisperArgs`)가 만든다. 서버가 뚫려도 PC에서 정해진 일 말고는 못 돌린다.
 - 서버도 `submit`에서 kind·params를 다시 검사한다(모르는 kind·preset·남는 칸은 거절).
 - 앱은 입력·결과 주소가 `/api/compute/`로 시작할 때만 받는다(다른 곳으로 파일을 보내게 만들 수 없게).
 - 작업마다 새 임시 폴더(앱 데이터 `compute-tmp/<id>`)에서 돌리고, 끝나면(실패·취소여도) 통째로 지운다.
 - 스위치는 기본 꺼짐이고 **PC 앞 사람만** 켠다. 서버는 켤 수 없다(rc 허용과 같은 원칙).
 
-### nsfw 처리 — 집주인이 고를 항목
+### nsfw 처리 — 집주인 결정: 임시 폴더에서 돌리고 바로 지움 (moonlet.UP-449 A)
 
-1차 구현은 결정 전까지 **sfw가 아닌 작업은 PC에 내주지 않는다**(`submit`이 `sfw`를 꼭 받고, 큐가 `sfw=False`를 걸러 낸다). 결정이 나면 이 한 줄을 바꾼다.
+nsfw 작업도 PC에 맡긴다. 파일은 `compute-tmp/<id>` 안에만 있고, 다음 때마다 지운다.
 
-| | A. 임시 폴더에서 돌리고 바로 지움 | B. PC에는 sfw만 (추천) |
-|---|---|---|
-| 가족 PC 디스크 | 작업 중 몇 분~몇십 분 임시 파일이 있다. 끝나면 지우지만 휴지통을 거치지 않는 삭제라 복구 도구로는 흔적이 남을 수 있다. | nsfw 파일이 PC에 오지 않는다. |
-| 모델 파일 | nsfw 그림 생성(`comfy_sdxl`)을 맡기려면 그 모델(수 GB)을 PC에 받아 둬야 한다 — 가족 누구나 볼 수 있는 폴더에 남는다. | nsfw 모델을 PC에 두지 않는다. |
-| 쓸 수 있는 작업 | 모든 작업. | nsfw 작업은 지금처럼 RunPod(`media-gpu`)·맥미니로. PC는 sfw만. |
-| 사람이 PC를 쓰다 마주칠 위험 | 작업 중 화면에는 안 뜨지만, 폴더를 열면 보일 수 있다. | 없음. |
+| 때 | 지우는 곳 |
+|---|---|
+| 성공 · 실패 · 취소 · 반납(사람이 돌아옴, 스위치 끔) | 실행기의 `finally`. 도구 프로세스가 끝난 것을 확인하고 지운다(Windows는 쓰는 중인 파일을 못 지운다) |
+| 창 닫기 · 앱 업데이트 · 로그오프 | 앱이 꺼질 때 도는 훅(`wipeOnExit`) |
+| 앱 강제 종료 · 정전 | 앱이 다시 켜질 때, 스위치가 꺼져 있어도(`tidy`). 도구는 앱과 묶여 있어(작업 개체) 앱이 죽으면 같이 끝난다 |
+| 파일이 잠겨 못 지움 | `tidy`가 1초마다 다시 |
 
-추천: **B**. 가족이 같이 쓰는 PC에 남을 수 있는 것을 처음부터 없애는 쪽이 단순하고, nsfw 작업은 이미 RunPod 길이 있어 잃는 것이 적다.
+- 이 지우기를 갖춘 앱은 `job_hello`에 `wipes: true`를 보낸다. 서버는 그런 기기에만 nsfw 작업을 준다. **옛 앱에는 예전처럼 sfw만 준다.**
+- 임시 폴더 밖에 남기지 않는 것: 원래 파일 이름은 PC에 보내지 않는다(nsfw면 `name`이 빈 값, 도구에는 늘 `input`). 도구의 임시 폴더(`TEMP`)도 작업 폴더로 돌린다.
+  ffmpeg 로그(`FFREPORT`)는 끈다. 도구가 찍는 글(받아쓴 문장 포함)은 진행 %만 읽고 버린다. `whisper-cli`는 캐시를 만들지 않는다.
+- `submit`은 `sfw`를 꼭 받는다(부르는 쪽이 밝힌다).
 
-## 8. 1차 구현 범위
+막지 못하는 것
+- 앱이 강제로 꺼진 뒤 다시 켜지 않으면, 그때까지는 임시 폴더가 남아 있다.
+- 휴지통을 거치지 않고 지우지만 덮어쓰지는 않는다. 복구 도구로는 흔적이 나올 수 있다(결정 요청 때 알린 점).
+- Windows가 스스로 쓰는 것(메모리 스왑 파일, 도구가 비정상 종료했을 때의 오류 보고)은 앱이 다루지 않는다.
 
-- `ffmpeg` 한 종류, preset 넷: `audio_wav16k`(음성 인식 앞 단계, 모노 16kHz) · `audio_m4a` · `video_720p` · `thumb_jpg`(`at`초 장면).
-  `whisper`가 아니라 `ffmpeg`를 고른 까닭: whisper는 모델 파일(수백 MB~수 GB)을 PC에 받아 둬야 해 설치 결정(10절)이 먼저다. ffmpeg는 명령이 정해져 있어 화이트리스트로 묶기 쉽다.
-- ffmpeg는 **설치하지 않는다**. PATH나 앱 폴더 옆 `tools/`에 있을 때만 `kinds`에 `ffmpeg`를 알린다. 없으면 앱은 "도구 없음"으로 멈춤 상태다.
+## 8. 작업 종류와 PC에 까는 도구
+
+| kind | 받는 값 | 결과 | 입력 |
+|---|---|---|---|
+| `ffmpeg` | `preset`: `audio_wav16k`(음성 인식 앞 단계, 모노 16kHz) · `audio_m4a` · `video_720p` · `thumb_jpg`(+`at`초) | wav · m4a · mp4 · jpg | ffmpeg가 읽는 영상·소리 |
+| `whisper` | `language`: `ko`(기본) · `en` · `ja` · `auto` / `format`: `txt`(기본) · `srt`(시각이 붙은 자막) | txt · srt(UTF-8) | wav · mp3 · flac · ogg. 영상은 먼저 `ffmpeg` `audio_wav16k`로 |
+
+앱은 도구를 **설치하지 않는다**. 도구(와 모델)가 정한 자리에 있을 때만 그 kind를 알린다. 하나도 없으면 "도구 없음"으로 멈춤 상태다.
+1초마다 다시 찾으므로 깐 뒤 앱을 다시 켤 필요는 없다.
+
+**놓을 자리**: `%LOCALAPPDATA%\MoonletTools\`. 앱 폴더(`%LOCALAPPDATA%\Moonlet\`) 안이나 옆 `tools/`는 앱 업데이트가 통째로 비워서 쓰지 않는다.
+
+| 도구 | 고정할 판본 · 받는 곳 | 크기 | sha256 | 놓을 자리 |
+|---|---|---|---|---|
+| whisper.cpp CPU판 | `b5907`(2026-11-20) `https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip` | 9,168,428바이트(풀면 약 24MB) | `ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b` | zip의 `Release\` 안 `whisper-cli.exe`·`whisper.dll`·`ggml*.dll`을 `MoonletTools\whisper\`에 |
+| whisper 모델 small(여러 언어) | Hugging Face `ggerganov/whisper.cpp` 커밋 `5359861c739e955e79d9a303bcbc70fb988958b1`의 `ggml-small.bin` `https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin` | 487,601,967바이트 | `1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b` | `MoonletTools\whisper\ggml-small.bin` |
+| ffmpeg | 설치 티켓 moonlet.DV-22234가 고정 | | | PATH에 있는 폴더 또는 `MoonletTools\ffmpeg.exe` |
+
+- `v1.9.6` 같은 정식 태그에는 Windows 실행 파일이 붙어 있지 않다. 그래서 실행 파일이 있는 `b5907`로 고정한다.
+- **GPU(CUDA)판이 아니라 CPU판인 까닭**: CUDA판은 zip만 736MB라, 모델까지 1.2GB가 넘는다(집주인에게 알린 크기는 약 500MB). CPU판은 모델까지 약 512MB다.
+  명령줄이 같아서, 느리면 같은 폴더의 파일만 CUDA판(`whisper-bin-win-cuda-12.4.0-x64.zip`)으로 바꾸면 되고 앱은 고치지 않는다.
+- faster-whisper를 쓰지 않는 까닭: PC에 파이썬 런타임이 필요하다.
+
 - 부르는 쪽 API(서버 코드 안): `app.state.compute.submit(kind, params, 입력 경로, sfw=, origin=, wait_s=, max_attempts=)` → id · `await wait(id, timeout)` · `output_path(id)` · `cancel(id)` · `recent()` · `workers()`.
-  이번에는 큐를 쓰는 기능을 붙이지 않았다 — 첫 사용처가 생길 때 붙인다(층 규칙 3절).
-- 시험: 서버는 가짜 데스크톱 기기가 웹소켓·파일 길로 처음부터 끝까지(배정·임대 회수·끊김·다른 PC로 이동·돌려줌·해시 불일치·취소·재시작). 앱은 가짜 호스트로 프로토콜, 가짜 서버 + 가짜/진짜 ffmpeg로 실행기.
+  아직 큐를 쓰는 기능을 붙이지 않았다 — 첫 사용처가 생길 때 붙인다(층 규칙 3절).
+- 시험: 서버는 가짜 데스크톱 기기가 웹소켓·파일 길로 처음부터 끝까지(배정·임대 회수·끊김·다른 PC로 이동·돌려줌·해시 불일치·취소·재시작·옛 앱에 nsfw를 안 줌). 앱은 가짜 호스트로 프로토콜, 가짜 서버 + 가짜/진짜 ffmpeg·가짜 whisper로 실행기(비정상 종료 뒤 지우기·전체 화면 포함).
 
 ## 9. 데스크톱 앱 화면 — 요구만 (화면 설계·구현은 /UX)
 
@@ -158,19 +195,19 @@ stateDiagram-v2
 
 서버에서 받을 수 있는 값(관리 화면을 만들 때): `workers()` = 기기마다 `host`·`enabled`·`paused`·`kinds`·`running`·`eligible`, `recent()` = 작업마다 `kind`·`state`·`progress`·`device_id`·`attempts`·`error_code`·`error_message`·`created_at`.
 
-## 10. 집주인이 고를 항목
+## 10. 집주인 결정
 
-**A. nsfw 처리** — 7절 표. 추천 B(PC에는 sfw만).
+**A. nsfw 처리** — 결정됨: 임시 폴더에서 돌리고 바로 지움(moonlet.UP-449, 7절).
 
-**B. PC 설치 범위**
+**B. PC 설치 범위** — 결정됨: B3(moonlet.UP-450) = 실행기 + ffmpeg·whisper + ComfyUI·SDXL.
 
-| 안 | PC에 생기는 것 | 쓸 수 있는 작업 | 비고 |
-|---|---|---|---|
-| B1. 앱 업데이트로 실행기만 | Moonlet 앱 코드만(스위치 기본 꺼짐) | 이미 PC에 있는 도구로 되는 것. 지금 PC에 ffmpeg가 없으면 사실상 없음 | 앱 배포 한 번 |
-| B2. B1 + ffmpeg·whisper 도구 설치 (추천) | ffmpeg(약 100MB), whisper 실행 파일 + 모델(small 약 500MB) | 영상·소리 변환, 음성 → 글 | 설치는 DV가 rc로, 버전 고정 |
-| B3. B2 + GPU 모델 받아 두기 | 그림 모델(SDXL 약 7GB) + ComfyUI | 그림 생성(sfw) | PC GPU 사양 확인 뒤(별도 ops 티켓) |
+| 까는 것 | 쓰는 kind | 티켓 |
+|---|---|---|
+| ffmpeg | `ffmpeg` | moonlet.DV-22234 |
+| whisper.cpp + small 모델(8절 표) | `whisper` | moonlet.DV-22237 |
+| ComfyUI + SDXL(약 9GB, `E:`) | `comfy_sdxl`(moonlet.DV-22236에서 구현) | moonlet.DV-22237 |
 
-추천: **B2**. 앱만 깔면(B1) 맡길 일이 거의 없고, B3는 GPU 사양 확인 결과를 보고 따로 정하는 것이 맞다.
+아래 둘은 아직 정하지 않았고, 추천대로 하지 않고 있다.
 
 **C. 밤에 PC를 켜서 처리(Wake-on-LAN)** — 켜면 밤사이 쌓인 작업을 PC가 처리하지만 PC가 스스로 켜진다. 추천: 지금은 안 함(2절 보류 조건).
 
@@ -178,6 +215,5 @@ stateDiagram-v2
 
 ## 11. 다음 단계
 
-1. 집주인 결정(10절) → 앱 실행기 PR 머지·배포 여부.
-2. /UX가 9절 요구로 스위치·작업 중 표시 설계 → DV 구현.
-3. 첫 사용처 연결(예: 그리핀이 받은 영상의 소리 뽑기). 그때 `whisper` kind를 같은 틀로 더한다.
+1. `comfy_sdxl` 구현(moonlet.DV-22236) → PC에 도구 설치·실제 확인(moonlet.DV-22237).
+2. 첫 사용처 연결(예: 그리핀이 받은 영상의 소리 뽑기 → 글로).
