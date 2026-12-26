@@ -1356,6 +1356,9 @@ class Engine:
         allowed = list(p.tools)  # tf 보내기·답은 집주인이 대화에서 확인한 말(owner_said)이 있어야 나간다(LEADER-753·769)
         if s["model"]:
             argv += ["--model", s["model"]]
+        elif resume or fork:
+            # 이어 가는 대화에 --model이 없으면 CLI는 그 대화가 마지막에 쓴 모델을 지킨다 — 새 모델이 나와도 옛 모델에 머문다(DV-22220).
+            argv += ["--model", "default"]
         if s["effort"]:
             argv += ["--effort", s["effort"]]
             if s["effort"] == "ultracode":
