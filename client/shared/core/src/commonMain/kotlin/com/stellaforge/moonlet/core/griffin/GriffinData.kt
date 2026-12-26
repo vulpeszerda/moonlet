@@ -70,7 +70,7 @@ class GriffinData(
         val seq = ++started
         loading++
         val got = try {
-            repo.state()
+            repo.state(open)
         } finally {
             if (g == gen) loading--
         }
@@ -82,6 +82,20 @@ class GriffinData(
             publish()
         }
         return got
+    }
+
+    /**
+     * 열린 세션 요약을 몇 개까지 받나(0 = 서버 기본 200). 한 번 키우면 [refresh]·[resync] 모두 그만큼 받는다 —
+     * 홈 최근 대화 [더 보기]로 이어 받은 줄이 배경 새로 받기 때 사라지지 않게(LEADER-1474). [clear]로 돌아간다.
+     */
+    private var open = 0
+
+    /** 열린 세션이 [n]개 넘게 보이게 더 받는다 — 지금 든 것이 모자라고 서버에 더 남았을 때만(그 밖엔 묻지 않는다). */
+    suspend fun reach(n: Int) {
+        val st = confirmed ?: return
+        if (!st.openMore || st.sessions.orEmpty().size >= n) return
+        open = maxOf(open, n)
+        refresh()
     }
 
     /** 비어 있고 받는 중도 아닐 때만 받는다(홈을 열 때 미리 — 새 세션 화면이 바로 뜨게). */
@@ -142,6 +156,7 @@ class GriffinData(
     fun clear() {
         gen++
         loading = 0
+        open = 0
         _state.value = null
         confirmed = null
         unsupported = false

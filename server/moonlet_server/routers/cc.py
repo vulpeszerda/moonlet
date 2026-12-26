@@ -161,12 +161,13 @@ async def _announce(request: Request, ctx) -> None:
 @router.get("/list")
 async def session_list(user: CurrentUser, session: SessionDep, request: Request, r: int | None = None, b: str | None = None,
                        q: str = "", archive: bool = False, v: int = 1, scope: str | None = None, target: str | None = None,
-                       list_: Annotated[str | None, Query(alias="list")] = None) -> dict:
+                       list_: Annotated[str | None, Query(alias="list")] = None, pages: int = 1) -> dict:
     """그리핀 알파의 목록 데이터(LEADER-724 4): 아무것도 없으면 레포 목록, r(레포)·b(레포 없는 backend)면 그 세션 목록.
     archive면 보관함(r·b로 거름, 없으면 모두 — DV-804). q는 세션 목록·보관함·홈 최근 대화 탭의 대화 내용 찾기.
     v는 앱이 아는 목록 모양 — HOME_MENU_VERSION 이상이면 레포 목록 상단 바를 [⋮] 시트·fab로 준다(LEADER-755),
     HOME_RECENT_VERSION 이상이면 '답을 기다려요' 대신 최근 대화 탭 줄을 준다(LEADER-776),
-    HOME_REPO_SHEET_VERSION 이상이면 최근 대화 [+ 새 대화]·레포 줄 [⋮]을 주고 [⋮] 시트의 '레포 관리'를 뺀다(LEADER-791).
+    HOME_REPO_SHEET_VERSION 이상이면 최근 대화 [+ 새 대화]·레포 줄 [⋮]을 주고 [⋮] 시트의 '레포 관리'를 뺀다(LEADER-791),
+    HOME_MORE_VERSION 이상이면 pages(받은 쪽수)만큼 7일보다 오래된 열린 세션을 최근 대화에 붙이고 남았으면 recent_more를 준다(LEADER-1474).
     scope·target은 그리핀 메뉴 밖에서 연 목록의 소속(#571) — tf_module이면 그 모듈의 대화 목록·보관함(tf_chat), 모르는 소속은 거절.
     옛 앱·기존 그리핀은 이 길을 부르지 않는다(SDUI 목록 그대로). 가족은 자기 기사 토론 노바 목록만(LEADER-1177)."""
     if scope != nova.SCOPE:
@@ -187,7 +188,7 @@ async def session_list(user: CurrentUser, session: SessionDep, request: Request,
         if params:
             return await run_in_threadpool(cc_view.sessions, ctx, r, b, q)
         return await run_in_threadpool(cc_view.home, ctx, v >= cc_view.HOME_MENU_VERSION, v >= cc_view.HOME_RECENT_VERSION,
-                                       v >= cc_view.HOME_REPO_SHEET_VERSION, q)
+                                       v >= cc_view.HOME_REPO_SHEET_VERSION, q, v >= cc_view.HOME_MORE_VERSION, pages)
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 
@@ -220,13 +221,14 @@ async def new_session(user: CurrentUser, session: SessionDep, request: Request, 
 
 
 @router.get("/state")
-async def griffin_state(user: CurrentUser, session: SessionDep, request: Request) -> dict:
-    """그리핀 도메인 데이터(DV-924, cc_view.state_data): 레포·에이전트. 새 앱은 이것을 저장소(GriffinData)에 두고 새 세션 화면을 바로 그린다."""
+async def griffin_state(user: CurrentUser, session: SessionDep, request: Request, open: int = 0) -> dict:
+    """그리핀 도메인 데이터(DV-924, cc_view.state_data): 레포·에이전트. 새 앱은 이것을 저장소(GriffinData)에 두고 새 세션 화면을 바로 그린다.
+    open은 열린 세션 요약을 몇 개까지 받을지 — 홈 최근 대화 [더 보기]가 200개 너머를 이어 받을 때 키운다(LEADER-1474). 0이면 기본."""
     _owner(user)
     ctx = cc_view.new_context(user, session, request.app, {})
     request.state.usage = ("screen", cc_view.NEW_ROUTE, "state")
     try:
-        return await run_in_threadpool(cc_view.state_data, ctx)
+        return await run_in_threadpool(cc_view.state_data, ctx, open)
     except UiError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
 

@@ -4,6 +4,7 @@ import com.stellaforge.moonlet.core.chat.ChatDo
 import com.stellaforge.moonlet.core.chat.ChatList
 import com.stellaforge.moonlet.core.chat.ListAction
 import com.stellaforge.moonlet.core.chat.ListEmpty
+import com.stellaforge.moonlet.core.chat.ListMore
 import com.stellaforge.moonlet.core.chat.RepoChoice
 import com.stellaforge.moonlet.core.chat.RepoRow
 import com.stellaforge.moonlet.core.chat.SessionRow
@@ -32,6 +33,9 @@ import kotlin.math.round
 private const val TOPIC = "admin.cc"
 private const val RECONNECT_REFRESH = 3
 private const val RECENT_DAYS = 7
+
+/** 최근 대화 [더 보기] 한 번에 붙는 오래된 열린 세션 수(서버 LIST_PAGE, LEADER-1474). */
+internal const val RECENT_PAGE = 50
 private const val MENU_TITLE = "그리핀"
 private const val ARCHIVE_CONFIRM = "이 세션을 보관할까요? 돌던 턴은 멈추고, 대화는 보관함에 남아 언제든 다시 시작할 수 있어요."
 private const val HOME_NOTE = "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요."
@@ -126,10 +130,11 @@ private fun repoMenu(r: RepoChoice) = listOf(SheetItem("delete", "목록에서 �
         confirm = "‘${r.name}’ 레포를 목록에서 뺄까요? 폴더는 그대로예요.")))
 
 /**
- * 홈(서버 cc_view.home, v=4 — [⋮] 시트·최근 대화 탭·레포 줄 [⋮]): 레포(최근에 일한 것이 위) · 최근 대화(7일 안에 활동한 열린 세션,
- * 아래 줄 앞에 레포 이름 — 레포 없는 대화는 엔진 이름) · [⋮] 시트 카드(레포 없는 대화 · 예약 작업·통합 보관함) · [+ 레포 추가] · [+ 새 대화].
+ * 홈(서버 cc_view.home, v=5 — [⋮] 시트·최근 대화 탭·레포 줄 [⋮]): 레포(최근에 일한 것이 위) · 최근 대화(7일 안에 활동한 열린 세션 +
+ * [pages]만큼 이어 받은 오래된 열린 세션, 아래 줄 앞에 레포 이름 — 레포 없는 대화는 엔진 이름)와 끝 [더 보기] ·
+ * [⋮] 시트 카드(레포 없는 대화 · 예약 작업·통합 보관함) · [+ 레포 추가] · [+ 새 대화].
  */
-internal fun griffinHome(st: GriffinState, now: Double): ChatList {
+internal fun griffinHome(st: GriffinState, now: Double, pages: Int = 1): ChatList {
     if (st.off) return off()
     val open = engineOrder(st.sessions.orEmpty())
     // 엔진 레포 순서(이름·id)에서 최근에 일한 것이 위로(서버 by_recent)
@@ -138,7 +143,12 @@ internal fun griffinHome(st: GriffinState, now: Double): ChatList {
     val names = repos.associate { it.id to it.name }
     val labels = st.backends.associate { it.name to it.label }
     val since = now - RECENT_DAYS * 86400
-    val recent = open.filter { (it.updatedAt ?: 0.0) >= since }.map { s ->
+    // 최근 대화 = 7일 안 열린 세션 전부 + 그보다 오래된 열린 세션 LIST_PAGE × (pages − 1)개(서버 cc_view.recent_rows, LEADER-1474).
+    // 더 남았으면(저장소에 있거나 서버에 더 있음 — openMore) [더 보기]
+    val n7 = open.count { (it.updatedAt ?: 0.0) >= since }
+    val upTo = n7 + RECENT_PAGE * (maxOf(1, pages) - 1)
+    val more = if (open.size > upTo || st.openMore) ListMore((maxOf(1, pages) + 1).toString(), "더 보기") else null
+    val recent = open.take(upTo).map { s ->
         val item = sessionItem(s, now)
         val where = names[s.repoId.toString()]?.takeIf { it.isNotEmpty() } ?: labels[backendOf(s)].orEmpty()
         item.copy(detail = joined(where, item.detail), asks = s.asks)
@@ -158,7 +168,9 @@ internal fun griffinHome(st: GriffinState, now: Double): ChatList {
         title = MENU_TITLE,
         repos = rows,
         sessions = recent,
-        recentEmpty = ListEmpty("최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요", "chat"),
+        // [더 보기]가 있으면 빈 안내는 없다 — 7일 줄이 없어도 오래된 대화를 바로 받는다(UX-482 빈 상태)
+        recentEmpty = ListEmpty("최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요", "chat").takeIf { more == null },
+        recentMore = more,
         empty = if (repos.isEmpty()) ListEmpty("세션을 열 레포를 먼저 등록해 주세요", "folder") else null,
         note = HOME_NOTE,
         menu = listOf(talk, manage).filter { it.isNotEmpty() },  // manage는 보관함 줄이 늘 있어 빠지지 않는다
@@ -196,9 +208,13 @@ internal fun griffinSessions(st: GriffinState, rid: Int?, b: String?, now: Doubl
     )
 }
 
+/** 최근 대화를 [pages]쪽까지 그리고 더 남았는지도 알려면 저장소에 있어야 할 열린 세션 수(7일 줄 + 오래된 줄 + 1, LEADER-1474). */
+internal fun recentNeed(st: GriffinState, now: Double, pages: Int): Int =
+    st.sessions.orEmpty().count { (it.updatedAt ?: 0.0) >= now - RECENT_DAYS * 86400 } + RECENT_PAGE * (maxOf(1, pages) - 1) + 1
+
 /** 목록 params(chatListParams 결과 — 보관함은 빼고)로 저장소에서 목록을 만든다. */
-internal fun chatListFrom(st: GriffinState, params: Map<String, String>, now: Double): ChatList = when {
-    params.isEmpty() -> griffinHome(st, now)
+internal fun chatListFrom(st: GriffinState, params: Map<String, String>, now: Double, pages: Int = 1): ChatList = when {
+    params.isEmpty() -> griffinHome(st, now, pages)
     "b" in params -> griffinSessions(st, null, params["b"], now)
     else -> griffinSessions(st, params["r"]?.toIntOrNull(), null, now)
 }

@@ -1433,9 +1433,9 @@
       "asks": 0
      }
     ],
-    "recent_empty": {
-     "title": "최근 7일 동안 새 대화가 없어요. 레포 탭에서 세션을 열어요",
-     "icon": "chat"
+    "recent_more": {
+     "pages": "2",
+     "label": "더 보기"
     },
     "empty": null,
     "note": "레포를 누르면 그 레포의 세션이 보여요. 도구는 자동으로 허용되고, 작업 브랜치·worktree는 입력창 브랜치 칩에서 정해요.",

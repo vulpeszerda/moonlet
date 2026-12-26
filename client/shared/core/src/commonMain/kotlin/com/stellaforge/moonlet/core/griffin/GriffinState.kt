@@ -24,6 +24,8 @@ data class GriffinState(
     val backends: List<ChatAgent> = emptyList(),
     val sessions: List<GriffinSummary>? = null,
     val schedules: Boolean = false,
+    /** 열린 세션이 [sessions]보다 더 있다(서버 기본 200개에서 잘림) — 홈 최근 대화 [더 보기]가 [GriffinData.reach]로 더 받는다(LEADER-1474). */
+    @SerialName("open_more") val openMore: Boolean = false,
 )
 
 /**

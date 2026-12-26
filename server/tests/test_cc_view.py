@@ -570,6 +570,108 @@ def test_home_recent_tab_search(client, monkeypatch):
     assert plain["sessions"] == data["sessions"]
 
 
+def _sorted_engine(fake):
+    """진짜 엔진처럼 최근 활동 순으로 limit개를 주고, 물은 limit을 적는 가짜 엔진(FakeEngine은 넣은 순서 그대로 준다)."""
+    real, asked = fake.sessions, []
+
+    def sessions(status=None, limit=50, **kw):
+        asked.append((status, limit))
+        return sorted(real(status, 10**6, **kw), key=lambda s: (-s["updated_at"], -s["id"]))[:limit]
+
+    fake.sessions = sessions
+    return asked
+
+
+def test_home_recent_more_pages(client, monkeypatch):
+    """v=5 앱(LEADER-1474, UX-482): 최근 대화 탭 = 7일 안 열린 세션 전부 + 오래된 열린 세션 50 × (pages − 1)개(최근 활동 순).
+    남았으면 recent_more(다음 pages), 끝이면 없다. 7일 줄이 없어도 recent_more가 있으면 빈 안내가 없다. 보관한 세션은 안 나온다.
+    v=4(옛 앱)는 pages를 보내도 지금처럼 7일 줄만이다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    asked = _sorted_engine(fake)
+    fresh = [fx._s(40 + i, f"이번 주 {i}", "idle", "", 3600 * (i + 1)) for i in range(2)]
+    old = [fx._s(1000 + i, f"옛 대화 {i}", "idle", "", 86400 * 8 + 60 * i) for i in range(120)]
+    gone = [fx._s(2000 + i, f"보관 {i}", "closed", "", 86400 * 9 + 60 * i) for i in range(5)]
+    monkeypatch.setattr(fx, "SESSIONS", [*gone, *old, *fresh])
+    recent_ids = [s["id"] for s in sorted([*fresh, fx.CHAT_SESSION], key=lambda s: -s["updated_at"])]
+    old_ids = [s["id"] for s in old]  # 이미 최근 활동 순(60초씩 더 오래됨)
+
+    def ids(data):
+        return [s["id"] for s in data["sessions"]]
+
+    one = lists(client, owner, v=5).json()
+    assert ids(one) == recent_ids and one["recent_more"] == {"pages": "2", "label": "더 보기"} and "recent_empty" not in one
+    two = lists(client, owner, v=5, pages=2).json()
+    assert ids(two) == recent_ids + old_ids[:50] and two["recent_more"]["pages"] == "3"
+    four = lists(client, owner, v=5, pages=4).json()
+    assert ids(four) == recent_ids + old_ids and "recent_more" not in four
+    assert not {s["id"] for s in gone} & set(ids(four))
+    # 옛 앱(v=4)은 pages를 보내도 7일 줄만 — recent_more 없이 빈 안내도 지금 그대로
+    legacy = lists(client, owner, v=4, pages=3).json()
+    assert ids(legacy) == recent_ids and "recent_more" not in legacy and legacy["recent_empty"]
+    # 7일 줄이 없어도 오래된 열린 세션이 있으면 빈 안내 없이 recent_more만
+    monkeypatch.setattr(fx, "SESSIONS", old)
+    monkeypatch.setattr(fx, "CHAT_SESSION", {**fx.CHAT_SESSION, "status": "closed"})
+    bare = lists(client, owner, v=5).json()
+    assert bare["sessions"] == [] and bare["recent_more"]["pages"] == "2" and "recent_empty" not in bare
+    # 열린 세션이 하나도 없으면 지금 빈 안내 그대로
+    monkeypatch.setattr(fx, "SESSIONS", gone)
+    none = lists(client, owner, v=5).json()
+    assert none["sessions"] == [] and "recent_more" not in none and none["recent_empty"]["icon"] == "chat"
+    assert asked
+
+
+def test_home_recent_more_reaches_past_archive_limit(client, monkeypatch):
+    """열린 세션이 200개(ARCHIVE_LIMIT)를 넘어도 [더 보기]로 끝까지 닿는다 — 엔진에는 필요한 개수 + 1만큼 묻는다."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    asked = _sorted_engine(fake)
+    old = [fx._s(1000 + i, f"옛 대화 {i}", "idle", "", 86400 * 8 + 60 * i) for i in range(260)]
+    monkeypatch.setattr(fx, "SESSIONS", old)
+    monkeypatch.setattr(fx, "CHAT_SESSION", {**fx.CHAT_SESSION, "status": "closed"})
+    five = lists(client, owner, v=5, pages=5).json()
+    assert [s["id"] for s in five["sessions"]] == [s["id"] for s in old[:200]] and five["recent_more"]["pages"] == "6"
+    asked.clear()
+    six = lists(client, owner, v=5, pages=6).json()
+    assert [s["id"] for s in six["sessions"]] == [s["id"] for s in old[:250]] and six["recent_more"]["pages"] == "7"
+    assert ("open", 251) in asked
+    seven = lists(client, owner, v=5, pages=7).json()
+    assert [s["id"] for s in seven["sessions"]] == [s["id"] for s in old] and "recent_more" not in seven
+
+
+def test_state_open_limit_reaches_past_archive_limit(client, monkeypatch):
+    """앱 저장소(GET /api/cc/state)는 열린 세션을 200개까지 — 더 남으면 open_more. 앱 [더 보기]가 open을 키우면 그만큼 받는다(LEADER-1474)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    _sorted_engine(fake)
+    old = [fx._s(1000 + i, f"옛 대화 {i}", "idle", "", 86400 * 8 + 60 * i) for i in range(260)]
+    monkeypatch.setattr(fx, "SESSIONS", old)
+    monkeypatch.setattr(fx, "CHAT_SESSION", {**fx.CHAT_SESSION, "status": "closed"})
+    base = client.get("/api/cc/state", headers=owner).json()
+    assert len(base["sessions"]) == 200 and base["open_more"] is True
+    assert client.get("/api/cc/state", params={"open": 50}, headers=owner).json()["sessions"] == base["sessions"]
+    more = client.get("/api/cc/state", params={"open": 251}, headers=owner).json()
+    assert [s["id"] for s in more["sessions"]] == [s["id"] for s in old[:251]] and more["open_more"] is True
+    end = client.get("/api/cc/state", params={"open": 301}, headers=owner).json()
+    assert len(end["sessions"]) == 260 and "open_more" not in end
+
+
+def test_home_recent_more_search_covers_loaded_rows(client, monkeypatch):
+    """q가 있으면 같은 pages로 불러온 줄(7일 + 이어 받은 오래된 줄) id 전부로 찾는다 = 찾는 범위는 불러온 줄까지(LEADER-860)."""
+    owner = login(client, OWNER)
+    fake = client.app.state.cc = FakeEngine()
+    _sorted_engine(fake)
+    old = [fx._s(1000 + i, f"옛 대화 {i}", "idle", "", 86400 * 8 + 60 * i) for i in range(70)]
+    monkeypatch.setattr(fx, "SESSIONS", [*fx.SESSIONS, *old])
+    data = lists(client, owner, v=5, pages=2, q="가이드").json()
+    (call,) = [c for c in fake.calls if c[0] == "search"]
+    assert call[2] == [s["id"] for s in data["sessions"]] and old[49]["id"] in call[2] and old[50]["id"] not in call[2]
+    fake.calls.clear()
+    lists(client, owner, v=5, q="가이드").json()
+    (call,) = [c for c in fake.calls if c[0] == "search"]
+    assert old[0]["id"] not in call[2]
+
+
 def test_home_repo_sheet_for_new_app(client):
     """v=4 앱(LEADER-791, UX-162): 최근 대화 탭 [+ 새 대화](r 없는 새 세션), 레포 줄 [⋮] '목록에서 빼기'(레포 관리 빼기와 같은 SDUI 액션·확인 글),
     [⋮] 시트에서 '레포 관리' 줄이 빠지고 예약 작업이 없으면 ② 카드도 없다. [+ 레포 추가]는 같은 do(새 앱이 시트로 가로챈다).

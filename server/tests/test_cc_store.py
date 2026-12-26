@@ -142,14 +142,14 @@ def _parity_rows() -> list[dict]:
 
 def test_list_parity_fixture_for_the_app(client, monkeypatch):
     """새 앱은 홈·세션 목록 줄 글을 저장소 요약으로 제가 만든다(DV-928, Kotlin GriffinRows). 그 시험의 기대값은 같은 순간의
-    서버 목록 응답(GET /api/cc/list v=4)이다 — 서버 줄 글 규칙(session_detail·list_state·repo_counts·메뉴·밀기)이 바뀌면 여기서 걸린다:
-    고정본을 지우고 이 시험을 다시 돌려 새로 쓰고, 앱 쪽(GriffinRows.kt)도 맞춘다."""
+    서버 목록 응답(GET /api/cc/list v=5 — 최근 대화 [더 보기] recent_more 포함, pages 없이 = 첫 쪽)이다 — 서버 줄 글 규칙
+    (session_detail·list_state·repo_counts·메뉴·밀기)이 바뀌면 여기서 걸린다: 고정본을 지우고 이 시험을 다시 돌려 새로 쓰고, 앱 쪽(GriffinRows.kt)도 맞춘다."""
     owner = login(client, OWNER)
     clock = SimpleNamespace(time=lambda: float(BASE), monotonic=time.monotonic)
     monkeypatch.setattr(cc, "time", clock)
     monkeypatch.setattr(cc_view, "time", clock)
     client.app.state.cc = Engine(_parity_rows())
-    v = cc_view.HOME_REPO_SHEET_VERSION
+    v = cc_view.HOME_MORE_VERSION
 
     def lists():
         out = []
