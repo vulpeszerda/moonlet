@@ -289,7 +289,7 @@ def share_screen(ctx: UiContext) -> dict:
              spacing="xs"),
         card(text(WARN, style="body_medium", runs=[{"text": "링크를 가진 사람은 누구나 "}, {"text": "로그인 없이", "bold": True},
                                                    {"text": WARN.removeprefix("링크를 가진 사람은 누구나 로그인 없이")}]),
-             bg="warning_bg"),
+             color="warning_bg"),
         section("얼마 동안 열까요"),
         chips("hours", HOURS, "1", style="segmented"),
         button("링크 만들고 공유", call("make", id=p["id"]), variant="filled", width="fill"),
