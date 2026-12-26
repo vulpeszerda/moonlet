@@ -167,6 +167,34 @@ def test_ticket_is_one_time_short_lived_and_per_preview(tmp_path):
     assert t4 not in pv.tickets
 
 
+def test_public_link_expiry_required_revoke_and_replace(tmp_path):
+    pv = _pv(tmp_path)
+    a = preview.Preview("aaaaaaaa", 1, 5000, "a", (1,), "127.0.0.1")
+    pv.items[a.id] = a
+    for bad in (None, 0, 25, 1.5, "1", True, -1):  # 만료 없음·24시간 초과·정수 아님은 거절
+        with pytest.raises(ValueError):
+            pv.make_public(a.id, bad)
+    assert pv.make_public("zzzzzzzz", 1) is None
+    link = pv.make_public(a.id, 1)
+    k = link["url"].split("k=", 1)[1]
+    assert link["url"].startswith(f"https://pv-aaaaaaaa.{DOMAIN}/__moonlet/share?k=") and len(k) >= 40  # 128비트 넘게
+    assert abs(link["expires_at"] - (time.time() + 3600)) < 5 and pv.view(a)["public_expires_at"] == link["expires_at"]
+    c1, age = pv.redeem_public(a, k)
+    c2, _ = pv.redeem_public(a, k)  # 같은 링크를 여러 사람이 연다
+    assert pv.has_cookie(a, c1) and pv.has_cookie(a, c2) and 3590 <= age <= 3600
+    assert pv.redeem_public(a, "wrong") is None
+    new = pv.make_public(a.id, 6)  # 다시 만들면 옛 링크·쿠키는 끊긴다
+    assert pv.redeem_public(a, k) is None and not pv.has_cookie(a, c1)
+    k2 = new["url"].split("k=", 1)[1]
+    c3, _ = pv.redeem_public(a, k2)
+    a.public = (k2, time.time() - 1)  # 만료되면 쿠키도 무효
+    assert not pv.has_cookie(a, c3) and a.public is None and pv.view(a)["public_expires_at"] is None
+    pv.make_public(a.id, 24)
+    c4, _ = pv.redeem_public(a, a.public[0])
+    assert pv.revoke_public(a.id) and not pv.has_cookie(a, c4) and a.public is None
+    assert pv.revoke_public("zzzzzzzz") is False
+
+
 def test_host_must_be_pv_id_under_domain(tmp_path):
     pv = _pv(tmp_path)
     a = preview.Preview("abcd1234", 1, 5000, "a", (1,), "127.0.0.1")
@@ -217,6 +245,21 @@ def test_gateway_http_auth_headers_cache_and_redirect(tmp_path):
                 assert r.json()["body"] == "hello"
                 r = await c.get("/redir", headers=hdr)  # 개발 서버의 localhost 리다이렉트 → 미리보기 주소
                 assert r.status_code == 302 and r.headers["location"] == f"https://{host}/echo?x=1"
+                # 공개 링크: 로그인 없이 열리고, 끊으면 그 쿠키도 막힌다
+                link = pv.make_public(out["id"], 1)
+                async with httpx.AsyncClient(base_url=base, headers={"host": host}) as guest:
+                    r = await guest.get(link["url"].split(host, 1)[1])
+                    assert r.status_code == 302 and r.headers["location"] == "/"
+                    gc = r.headers["set-cookie"].split(";", 1)[0]
+                    assert "Max-Age=" in r.headers["set-cookie"] and "Domain" not in r.headers["set-cookie"]
+                    assert (await guest.get("/echo", headers={"cookie": gc})).status_code == 200
+                    pv.revoke_public(out["id"])
+                    assert (await guest.get("/echo", headers={"cookie": gc})).status_code == 401
+                    r = await guest.get(link["url"].split(host, 1)[1])
+                    assert r.status_code == 403 and "링크가 끊겼어요" in r.text
+                # 안내 페이지는 Moonlet 빈 화면 꼴(아이콘 · 굵은 한 줄 · 회색 설명, UX 명세 4절)
+                r = await c.get("/", headers={"host": f"pv-00000000.{DOMAIN}"})
+                assert "<svg" in r.text and "class=t>미리보기가 닫혔어요</p>" in r.text and "class=d>" in r.text
                 # 다른 미리보기의 쿠키는 안 통한다
                 pv.items["ffffffff"] = preview.Preview("ffffffff", 2, dev, "o", (1,), "127.0.0.1")
                 r = await c.get("/echo", headers={"host": f"pv-ffffffff.{DOMAIN}", "cookie": f"{COOKIE}={cookie}"})
@@ -225,7 +268,7 @@ def test_gateway_http_auth_headers_cache_and_redirect(tmp_path):
                 p = pv.items[out["id"]]
                 p.port = _closed_port()
                 r = await c.get("/echo", headers=hdr)
-                assert r.status_code == 502 and p.down_since is not None
+                assert r.status_code == 502 and p.down_since is not None and "개발 서버가 꺼져 있어요" in r.text
 
     asyncio.run(go())
 
@@ -364,17 +407,36 @@ def test_server_api_lists_tickets_and_closes(cfg):  # noqa: F811
     from moonlet_server.ccengine.api import create_engine_app
 
     app = create_engine_app(cfg, "server-token-123456", "hook-token-123456")
+    repo = cfg.repo_root / "work/demo"
+    repo.mkdir(parents=True)
     with TestClient(app) as c:
         auth = {"authorization": "Bearer server-token-123456"}
-        pv = app.state.engine.previews
-        pv.items["abcd1234"] = preview.Preview("abcd1234", 3, 5173, "a", (1,), "127.0.0.1")
+        hook = {"authorization": "Bearer hook-token-123456"}
+        e = app.state.engine
+        sid = e.store.add_session(e.store.add_repo("demo", str(repo))["id"], "가계부 화면", None, None, "claude")["id"]
+        pv = e.previews
+        pv.items["abcd1234"] = preview.Preview("abcd1234", sid, 5173, "a", (1,), "127.0.0.1", created=time.time() - 60)
+        pv.items["eeee0000"] = preview.Preview("eeee0000", 999, 5174, "b", (1,), "127.0.0.1")  # 세션이 없어진 것
         rows = c.get("/v1/previews", headers=auth).json()
-        assert [(r["id"], r["session"], r["port"], r["url"]) for r in rows] == [("abcd1234", 3, 5173, f"https://pv-abcd1234.{DOMAIN}")]
+        assert [(r["id"], r["session"], r["session_title"], r["repo"], r["port"]) for r in rows] == [
+            ("eeee0000", 999, None, None, 5174), ("abcd1234", sid, "가계부 화면", "demo", 5173)]  # 최근에 연 것 먼저
+        assert rows[1]["url"] == f"https://pv-abcd1234.{DOMAIN}" and rows[1]["app_link"] == "moonlet://preview?id=abcd1234"
+        assert rows[1]["public_expires_at"] is None
         t = c.post("/v1/previews/abcd1234/ticket", headers=auth).json()
         assert t["expires_in"] == 60 and t["ticket"] in pv.tickets
         assert c.post("/v1/previews/zzzz/ticket", headers=auth).status_code == 404
-        # 훅 토큰(세션 안 에이전트)으로는 표를 못 받는다 — 스스로 바깥에 여는 링크를 만들 수 없게
-        assert c.post("/v1/previews/abcd1234/ticket", headers={"authorization": "Bearer hook-token-123456"}).status_code == 403
+        # 공개 링크: 만료 필수(1~24시간) · 끊기
+        for bad in ({}, {"hours": 0}, {"hours": 48}, {"hours": "1"}):
+            assert c.post("/v1/previews/abcd1234/public", headers=auth, json=bad).status_code == 400, bad
+        link = c.post("/v1/previews/abcd1234/public", headers=auth, json={"hours": 6}).json()
+        assert "/__moonlet/share?k=" in link["url"]
+        assert c.get("/v1/previews", headers=auth).json()[1]["public_expires_at"] == link["expires_at"]
+        assert c.post("/v1/previews/zzzz/public", headers=auth, json={"hours": 1}).status_code == 404
+        assert c.delete("/v1/previews/abcd1234/public", headers=auth).status_code == 204
+        assert c.get("/v1/previews", headers=auth).json()[1]["public_expires_at"] is None
+        # 훅 토큰(세션 안 에이전트)으로는 표·공개 링크를 못 받는다 — 스스로 바깥에 여는 링크를 만들 수 없게
+        assert c.post("/v1/previews/abcd1234/ticket", headers=hook).status_code == 403
+        assert c.post("/v1/previews/abcd1234/public", headers=hook, json={"hours": 1}).status_code == 403
         assert c.delete("/v1/previews/abcd1234", headers=auth).status_code == 204
         assert c.delete("/v1/previews/abcd1234", headers=auth).status_code == 404
 

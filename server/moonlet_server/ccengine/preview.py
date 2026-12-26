@@ -5,7 +5,8 @@
 - 주소: 미리보기마다 `pv-<id>.<preview_domain>`(집주인 결정 UP-443 A). 터널 와일드카드 규칙이 관문 `127.0.0.1:<preview_port>`로 보낸다(별도 ops).
 - 인증: 관문은 Moonlet 서버가 권한(`preview`, UP-444 C)을 확인하고 엔진에서 받아 간 60초짜리 한 번 쓰는 표만 믿는다.
   `/__moonlet/open?t=<표>` → 그 주소 전용 쿠키 `__Host-mlpv`(Domain 없음·HttpOnly·Secure·SameSite=Lax) → 그 뒤는 쿠키로.
-  Moonlet 로그인 토큰은 미리보기 주소로 가지 않는다. 공개 링크(UP-445 A)는 앱에서 집주인만 만든다 — 여기 도구에는 없다(PR-2).
+  Moonlet 로그인 토큰은 미리보기 주소로 가지 않는다. 공개 링크(UP-445 A, `/__moonlet/share?k=`, 만료 1~24시간 필수)는 서버 토큰 API로만
+  만든다(서버가 집주인만 허락, PR-2) — 그리핀 도구·훅 토큰으로는 못 만든다. 끊거나 미리보기가 닫히면 그 링크로 받은 쿠키도 무효.
 - 넘길 때: `Host`를 `localhost:<포트>`로 바꿔 쓰고(원래 이름은 X-Forwarded-Host), `Authorization`·`Cf-Access-*`·관문 쿠키를 지우고,
   모든 응답에 `Cache-Control: private, no-store`, 개발 서버의 `Location: http://localhost:<포트>/…`는 미리보기 주소로.
 - 수명: 30분 미사용(요청·열린 WebSocket 없음) · 등록 12시간 · 세션 닫힘 · 개발 서버 5분 넘게 꺼짐 중 하나면 닫는다. 목록은 메모리에만
@@ -35,6 +36,9 @@ log = logging.getLogger(__name__)
 PREFIX = "pv-"
 COOKIE = "__Host-mlpv"
 OPEN_PATH = "/__moonlet/open"
+SHARE_PATH = "/__moonlet/share"
+APP_LINK = "moonlet://preview?id={id}"  # 앱의 미리보기 화면(/UX가 route `preview`로 정함, LEADER-1475)
+PUBLIC_MAX_HOURS = 24  # 공개 링크 만료 상한(UP-445 A — 기본 1시간·최대 24시간, 고르는 값은 서버·앱이 정한다)
 TICKET_TTL = 60.0
 IDLE = 30 * 60.0
 MAX_AGE = 12 * 60 * 60.0
@@ -64,6 +68,9 @@ class Preview:
     ws: int = 0
     down_since: float | None = None
     cookies: set = field(default_factory=set)
+    # 공개 링크(로그인 없이, UP-445 A — 집주인이 앱에서만, 서버 토큰 API로만): (링크 값, 만료 시각) · 그 링크로 받은 쿠키 → 만료 시각
+    public: tuple[str, float] | None = None
+    public_cookies: dict = field(default_factory=dict)
 
 
 def lsof_listeners(port: int) -> list[int]:
@@ -136,9 +143,11 @@ class Previews:
         return self.items.get(pid) if ID_RE.match(pid) else None
 
     def view(self, p: Preview) -> dict:
+        self._expire_public(p)
         return {"id": p.id, "session": p.sid, "title": p.title, "port": p.port, "url": self.url_of(p),
-                "created": p.created, "last_seen": p.last_seen, "expires_at": p.created + self.max_age,
-                "websockets": p.ws, "down": p.down_since is not None}
+                "app_link": APP_LINK.format(id=p.id), "created": p.created, "last_seen": p.last_seen,
+                "expires_at": p.created + self.max_age, "websockets": p.ws, "down": p.down_since is not None,
+                "public_expires_at": p.public[1] if p.public else None}
 
     # ── 등록 ──
     async def open(self, sid: int, port, title: str, roots: list[str]) -> dict:
@@ -219,14 +228,59 @@ class Previews:
         p.cookies.add(c)
         return c
 
+    def has_cookie(self, p: Preview, value: str | None) -> bool:
+        """로그인 쿠키(표로 받은 것) 또는 아직 살아 있는 공개 링크로 받은 쿠키인가."""
+        if not value:
+            return False
+        if any(hmac.compare_digest(value, c) for c in p.cookies):
+            return True
+        self._expire_public(p)
+        return any(hmac.compare_digest(value, c) for c in p.public_cookies)
+
+    # ── 공개 링크(서버 토큰 API로만 — 그리핀 도구에는 없다, UP-445 A) ──
+    def make_public(self, pid: str, hours) -> dict | None:
+        """로그인 없이 여는 링크를 만든다(있으면 바꾸고 옛 링크·그 쿠키는 끊는다). 만료는 1~24시간 필수. 없는 미리보기 None, 틀린 값 ValueError."""
+        p = self.items.get(pid)
+        if p is None:
+            return None
+        if isinstance(hours, bool) or not isinstance(hours, int) or not 1 <= hours <= PUBLIC_MAX_HOURS:
+            raise ValueError(f"만료는 1~{PUBLIC_MAX_HOURS}시간 사이 정수로 골라야 해요")
+        p.public_cookies.clear()
+        p.public = (secrets.token_urlsafe(32), time.time() + hours * 3600)
+        log.info("미리보기 %s 공개 링크 만듦(%s시간)", pid, hours)
+        return {"url": f"{self.url_of(p)}{SHARE_PATH}?k={p.public[0]}", "expires_at": p.public[1]}
+
+    def revoke_public(self, pid: str) -> bool:
+        """공개 링크를 끊는다(그 링크로 받은 쿠키도). 없는 미리보기 False."""
+        p = self.items.get(pid)
+        if p is None:
+            return False
+        if p.public:
+            log.info("미리보기 %s 공개 링크 끊음", pid)
+        p.public = None
+        p.public_cookies.clear()
+        return True
+
+    def redeem_public(self, p: Preview, k: str) -> tuple[str, int] | None:
+        """공개 링크 값을 쿠키로(여러 사람이 같은 링크를 연다 — 한 번 쓰는 표와 다름). (쿠키 값, 남은 초) 또는 None."""
+        self._expire_public(p)
+        if not p.public or not k or not hmac.compare_digest(k, p.public[0]):
+            return None
+        c = secrets.token_urlsafe(32)
+        p.public_cookies[c] = p.public[1]
+        return c, max(1, int(p.public[1] - time.time()))
+
     @staticmethod
-    def has_cookie(p: Preview, value: str | None) -> bool:
-        return bool(value) and any(hmac.compare_digest(value, c) for c in p.cookies)
+    def _expire_public(p: Preview) -> None:
+        if p.public and p.public[1] <= time.time():
+            p.public = None
+            p.public_cookies.clear()
 
     # ── 수명 ──
     async def sweep(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         for p in list(self.items.values()):
+            self._expire_public(p)
             if now - p.created >= self.max_age:
                 self.close(p.id, f"연 지 {int(self.max_age // 3600)}시간이 지났어요. 계속 보려면 다시 열어요")
                 continue
@@ -250,10 +304,26 @@ class Previews:
 
 
 # ── 관문(ASGI) ──
+# 관문 안내 페이지 — Moonlet 빈 화면과 같은 꼴(아이콘 · 굵은 한 줄 · 회색 설명, UX 명세 DV-22131 4절). 아이콘은 Material Symbols `language`
+_GLOBE = ("<svg width=48 height=48 viewBox='0 -960 960 960' fill='currentColor' aria-hidden=true><path d='M480-80q-82 0-155-31.5t-127.5-86Q143"
+          "-252 111.5-325T80-480q0-83 31.5-155.5t86-127Q252-817 325-848.5T480-880q83 0 155.5 31.5t127 86q54.5 54.5 86 127T880-480q0 82-31.5 "
+          "155t-86 127.5q-54.5 54.5-127 86T480-80Zm0-82q26-36 45-75t31-83H404q12 44 31 83t45 75Zm-104-16q-18-33-31.5-68.5T322-320H204q29 50 72.5 "
+          "87t99.5 55Zm208 0q56-18 99.5-55t72.5-87H638q-9 38-22.5 73.5T584-178ZM170-400h136q-3-20-4.5-39.5T300-480q0-21 1.5-40.5T306-560H170q-5 "
+          "20-7.5 39.5T160-480q0 21 2.5 40.5T170-400Zm216 0h188q3-20 4.5-39.5T580-480q0-21-1.5-40.5T574-560H386q-3 20-4.5 39.5T380-480q0 21 1.5 "
+          "40.5T386-400Zm268 0h136q5-20 7.5-39.5T800-480q0-21-2.5-40.5T790-560H654q3 20 4.5 39.5T660-480q0 21-1.5 40.5T654-400Zm-16-240h118q-29-50"
+          "-72.5-87T584-782q18 33 31.5 68.5T638-640Zm-234 0h152q-12-44-31-83t-45-75q-26 36-45 75t-31 83Zm-200 0h118q9-38 22.5-73.5T376-782q-56 18"
+          "-99.5 55T204-640Z'/></svg>")
+
+
 def _page(status: int, title: str, text: str) -> tuple[int, list, bytes]:
-    body = (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>{html.escape(title)}</title><body style='font-family:sans-serif;padding:2em;line-height:1.6'>"
-            f"<h3>{html.escape(title)}</h3><p>{html.escape(text)}</p>").encode()
+    body = ("<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>{html.escape(title)}</title><style>"
+            "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fbf8fd;color:#1b1b21;"
+            "font-family:-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Noto Sans KR',Roboto,sans-serif}"
+            ".e{max-width:320px;padding:24px;text-align:center}.i{color:#5d5e72}.t{font-size:18px;font-weight:700;margin:12px 0 6px}"
+            ".d{font-size:14px;line-height:1.5;color:#5d5e72;margin:0}"
+            "@media(prefers-color-scheme:dark){body{background:#131318;color:#e4e1e9}.i,.d{color:#c6c5dd}}</style>"
+            f"<div class=e><div class=i>{_GLOBE}</div><p class=t>{html.escape(title)}</p><p class=d>{html.escape(text)}</p></div></html>").encode()
     return status, [(b"content-type", b"text/html; charset=utf-8"), (b"cache-control", b"private, no-store")], body
 
 
@@ -331,17 +401,23 @@ def gateway_app(get_previews):
             await websocket(scope, receive, send, pv, p, hdrs, public_host)
             return
         if p is None:
-            await respond(send, _page(404, "미리보기가 없어요", "닫혔거나 없는 미리보기예요. Moonlet 앱의 미리보기 화면에서 다시 열어 주세요."))
+            await respond(send, _page(404, "미리보기가 닫혔어요", "Moonlet 앱의 미리보기 화면에서 다시 열어 주세요."))
             return
         path, query = scope.get("path") or "/", scope.get("query_string", b"").decode("latin-1")
-        if path == OPEN_PATH:
-            t = (parse_qs(query).get("t") or [""])[0]
-            c = pv.redeem(p, t)
+        if path in (OPEN_PATH, SHARE_PATH):
+            left = max(1, int(p.created + pv.max_age - time.time()))
+            if path == OPEN_PATH:
+                c = pv.redeem(p, (parse_qs(query).get("t") or [""])[0])
+                age = left
+                bad = ("링크가 지났어요", "이 링크는 한 번만, 1분 안에만 열려요. Moonlet 앱에서 다시 열어 주세요.")
+            else:
+                got = pv.redeem_public(p, (parse_qs(query).get("k") or [""])[0])
+                c, age = (got[0], min(left, got[1])) if got else (None, 0)
+                bad = ("링크가 끊겼어요", "만료됐거나 끊긴 공개 링크예요. 링크를 보낸 사람에게 다시 받아 주세요.")
             if c is None:
-                await respond(send, _page(403, "링크가 지났어요", "이 링크는 한 번만, 1분 안에만 열려요. Moonlet 앱에서 [열기]를 다시 눌러 주세요."))
+                await respond(send, _page(403, *bad))
                 return
             p.last_seen = time.time()
-            age = max(1, int(p.created + pv.max_age - time.time()))
             cookie = f"{COOKIE}={c}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Lax"
             await send({"type": "http.response.start", "status": 302, "headers": [
                 (b"location", b"/"), (b"set-cookie", cookie.encode()), (b"cache-control", b"private, no-store")]})
@@ -349,7 +425,7 @@ def gateway_app(get_previews):
             return
         out, mine = upstream_headers(hdrs, p, public_host)
         if not pv.has_cookie(p, mine):
-            await respond(send, _page(401, "로그인이 필요해요", "Moonlet 앱의 미리보기 화면에서 [열기]를 눌러 열어 주세요."))
+            await respond(send, _page(401, "로그인이 필요해요", "Moonlet 앱의 미리보기 화면에서 열어 주세요."))
             return
         p.last_seen = time.time()
         await proxy_http(scope, receive, send, p, out, f"https://{public_host}", path, query)
@@ -376,7 +452,7 @@ def gateway_app(get_previews):
             resp = await c.send(req, stream=True)
         except httpx.HTTPError:
             p.down_since = p.down_since or time.time()
-            await respond(send, _page(502, "서버가 꺼져 있어요", "개발 서버가 응답하지 않아요. 그리핀 대화에서 서버를 다시 띄워 달라고 해 주세요."))
+            await respond(send, _page(502, "개발 서버가 꺼져 있어요", "그리핀 대화에서 서버를 다시 띄워 달라고 해 주세요. 5분 넘게 꺼져 있으면 미리보기가 닫혀요."))
             return
         p.down_since = None
         try:

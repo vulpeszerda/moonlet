@@ -185,6 +185,11 @@ class CloseIn(BaseModel):
     worktree: str = Field(default="keep", pattern="^(keep|remove)$")  # 보관 때 worktree를 남길지 지울지(DV-437)
 
 
+class PublicIn(BaseModel):
+    """미리보기 공개 링크 만료(시간). 엔진은 1~24 정수만 받는다 — 고르는 값(1·6·24)은 서버·앱이 정한다(UP-445 A)."""
+    hours: Any = None
+
+
 class BranchIn(BaseModel):
     """롤플레이 내 말풍선 [⑂ 여기서 갈라 내기](DV-14883): 고른 내 말 seq."""
     seq: int
@@ -721,8 +726,14 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
     # ── 미리보기 (서버 토큰, 설계 AR-69 — 서버가 권한 `preview`를 확인한 뒤 부른다, UP-444 C) ──
     @app.get("/v1/previews")
     async def previews(request: Request):
-        pv = eng(request).previews
-        return [pv.view(p) for p in pv.items.values()]
+        """열린 미리보기(최근에 연 것 먼저). 세션 제목·레포 이름을 붙인다(세션·레포가 없어졌으면 null)."""
+        e = eng(request)
+        out = []
+        for p in sorted(e.previews.items.values(), key=lambda x: x.created, reverse=True):
+            s = e.store.session(p.sid) or {}
+            repo = e.store.repo(s["repo_id"]) if s.get("repo_id") else None
+            out.append({**e.previews.view(p), "session_title": s.get("title"), "repo": (repo or {}).get("name")})
+        return out
 
     @app.post("/v1/previews/{pid}/ticket")
     async def preview_ticket(request: Request, pid: str):
@@ -731,6 +742,23 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         if t is None:
             raise EngineError("not_found", "그런 미리보기가 없어요. 닫혔을 수 있어요", 404)
         return t
+
+    @app.post("/v1/previews/{pid}/public")
+    async def preview_public(request: Request, pid: str, body: PublicIn):
+        """공개 링크 만들기(로그인 없이 열림, UP-445 A) — 서버가 집주인인지 본 뒤 부른다. 있으면 새 링크로 바꾸고 옛 링크는 끊는다."""
+        try:
+            out = eng(request).previews.make_public(pid, body.hours)
+        except ValueError as e:
+            raise EngineError("bad_hours", str(e), 400) from None
+        if out is None:
+            raise EngineError("not_found", "그런 미리보기가 없어요. 닫혔을 수 있어요", 404)
+        return out
+
+    @app.delete("/v1/previews/{pid}/public")
+    async def preview_unpublic(request: Request, pid: str):
+        if not eng(request).previews.revoke_public(pid):
+            raise EngineError("not_found", "그런 미리보기가 없어요. 닫혔을 수 있어요", 404)
+        return Response(status_code=204)
 
     @app.delete("/v1/previews/{pid}")
     async def preview_close(request: Request, pid: str):

@@ -1896,7 +1896,8 @@ class Engine:
             return {"ok": False, "error": "이 세션에는 작업 폴더가 없어 미리보기를 열 수 없다"}
         out = await self.previews.open(sid, args.get("port"), str(args.get("title") or ""), roots)
         if out.get("ok"):
-            out["note"] = "집주인에게 'Moonlet 앱의 미리보기 화면에서 열 수 있어요'라고 알려라. url은 앱의 [열기]로만 열린다 — 공개 링크는 집주인만 앱에서 만든다."
+            out["note"] = ("집주인에게 'Moonlet 앱의 미리보기 화면에서 열 수 있어요'라고 알려라. 링크를 쓰려면 app_link를 그대로 써라"
+                           "(url은 앱을 거쳐야 열린다). 공개 링크는 집주인만 앱에서 만든다.")
         return out
 
     def _preview_note(self, sid: int, text: str, data: dict) -> None:
