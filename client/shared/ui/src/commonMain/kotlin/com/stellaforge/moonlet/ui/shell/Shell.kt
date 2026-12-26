@@ -75,6 +75,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.stellaforge.moonlet.core.MoonletCore
 import com.stellaforge.moonlet.core.auth.SessionState
+import com.stellaforge.moonlet.core.compute.ComputeStatus
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.model.Menu
 import com.stellaforge.moonlet.core.model.pinned
@@ -112,6 +113,7 @@ import com.stellaforge.moonlet.ui.components.NewMarkBadge
 import com.stellaforge.moonlet.ui.components.floatingEdge
 import com.stellaforge.moonlet.ui.components.overlaySurfaceColor
 import com.stellaforge.moonlet.ui.me.MeScreen
+import com.stellaforge.moonlet.ui.me.sidebarMeLine
 import com.stellaforge.moonlet.ui.messages.MessagesScreen
 import com.stellaforge.moonlet.ui.sdui.LocalFoldStore
 import com.stellaforge.moonlet.ui.sdui.LocalMenuStacks
@@ -127,6 +129,7 @@ import com.stellaforge.moonlet.ui.update.ReleaseNotesDialog
 import com.stellaforge.moonlet.ui.update.UpdateBanner
 import com.stellaforge.moonlet.ui.vpn.VpnScreen
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 private val WideLayoutBreakpoint = 840.dp
@@ -476,9 +479,11 @@ internal fun Shell(core: MoonletCore, me: Me) {
                 val badges by core.badges.collectAsState()
                 val quiet by core.quietBadges.collectAsState()
                 val marks by core.newMarks.collectAsState()
+                // 계산 나눠 주기 상태(LEADER-1480, UX 명세 DV-22200) — 실행기가 없는 플랫폼은 늘 꺼짐.
+                val compute by remember(core) { core.compute?.status ?: MutableStateFlow<ComputeStatus>(ComputeStatus.Off) }.collectAsState()
                 // 폰처럼 메뉴를 옮길 때마다 새로 받는다 — 브리핑을 열고 다른 메뉴로 가면 "N"이 꺼져 보인다(LEADER-1033).
                 LaunchedEffect(selectedKey) { core.refreshBadges() }
-                WideFrame(sidebar = { Sidebar(me, selectedKey, railed, toggle, badges, quiet, marks, onSelect = tap) }, snackbar = snackbar) {
+                WideFrame(sidebar = { Sidebar(me, selectedKey, railed, toggle, badges, quiet, marks, compute, onSelect = tap) }, snackbar = snackbar) {
                     UpdateBanner(core.updates)
                     Destination(core, me, selectedKey, selected, onOpenMenu = open, onSignOut = signOut)
                 }
@@ -661,6 +666,8 @@ internal fun Sidebar(
     badges: Map<String, Int> = emptyMap(),
     quiet: Map<String, Int> = emptyMap(),
     marks: Set<String> = emptySet(),
+    /** 계산 나눠 주기 상태 — 작업 중이면 맨 아래 '나' 줄 둘째 줄에 진행 %(LEADER-1480, UX 명세 DV-22200). 접힌 줄에는 없다. */
+    compute: ComputeStatus? = null,
     onSelect: (String) -> Unit,
 ) {
     if (collapsed) return SidebarRail(me, selectedKey, onToggle, badges, quiet, marks, onSelect)
@@ -708,7 +715,7 @@ internal fun Sidebar(
             Avatar(me.user.label, me.user.id, AvatarSize.M)
             Column(Modifier.padding(start = Space.MD).weight(1f)) {
                 Text(me.user.label, color = c.onAccent, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("나 · 설정", color = c.onNav, style = MaterialTheme.typography.labelSmall)
+                Text(sidebarMeLine(compute), color = c.onNav, style = MaterialTheme.typography.labelSmall)
             }
         }
     }
