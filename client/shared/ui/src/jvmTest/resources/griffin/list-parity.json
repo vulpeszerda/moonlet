@@ -46,6 +46,21 @@
        "resolved": "Opus 5.5 (1M)"
       },
       {
+       "id": "fable",
+       "name": "fable",
+       "efforts": [
+        "",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultracode"
+       ],
+       "effort_default": "medium",
+       "note": "가장 어렵고 긴 작업"
+      },
+      {
        "id": "opus",
        "name": "opus",
        "efforts": [
@@ -2645,6 +2660,21 @@
         "effort_default": "medium",
         "note": "지금 Opus 5.5 (1M) · 노력 중간",
         "resolved": "Opus 5.5 (1M)"
+       },
+       {
+        "id": "fable",
+        "name": "fable",
+        "efforts": [
+         "",
+         "low",
+         "medium",
+         "high",
+         "xhigh",
+         "max",
+         "ultracode"
+        ],
+        "effort_default": "medium",
+        "note": "가장 어렵고 긴 작업"
        },
        {
         "id": "opus",
