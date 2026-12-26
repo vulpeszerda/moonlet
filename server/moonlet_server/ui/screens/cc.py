@@ -1091,7 +1091,9 @@ def nova_new(ctx: UiContext) -> dict:
         nova_packs.TITLE,
         greeting("노바에게 물어봐요", nova_packs.greeting(p), "chat"),
         composer=composer("text", start_, placeholder=nova_packs.HINTS.get((p.menu, ctx.params.get("hint")), "메시지를 적어요"),
-                          style="card" if ctx.client_version >= SHEET_RENDERER else None, autofocus=True),
+                          style="card" if ctx.client_version >= SHEET_RENDERER else None, autofocus=True,
+                          # tf 노바만 사진·파일 붙이기(LEADER-1478, UX-484 — 옛 tf/send 첨부를 옮김). 맡기기는 이 화면의 upload 액션
+                          attach=attach_picker(ctx.client_version) if nova.attaches(p) else None),
         subtitle=p.label,  # 앱 화면 nova.new와 같다(롤플레이는 `롤플레이 · <세션 제목>`)
         # 앱 바 [⋮] — 보내기 전에도 지난 대화로(앱 화면 nova.new와 같다, LEADER-1056). 이미 새 대화라 '새 대화' 줄은 뺀다.
         actions=[icon_button("more_vert", nova_menu({"target": p.menu}, ctx.client_version, nova_packs.TITLE, new=False),
@@ -1186,7 +1188,7 @@ def start(ctx: UiContext):
     msg = ctx.text("text")
     if ctx.arg("scope") == "nova":  # SDUI 노바 새 대화(nova_new): 앱 화면과 같은 길로 연다(팩·권한·draft는 nova.start)
         from ... import nova
-        s = nova.start(ctx, {"target": ctx.arg("target"), "text": msg})["session"]
+        s = nova.start(ctx, {"target": ctx.arg("target"), "text": msg, "files": _file_ids(ctx)})["session"]
         return [back(), navigate("admin.cc/session", s=s["id"])]
     if ctx.arg("list") == "roleplay" or ctx.params.get("list") == "roleplay":  # SDUI 새 롤플레이(roleplay.new_screen)
         from ... import roleplay

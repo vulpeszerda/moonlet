@@ -2,15 +2,13 @@
 
 화면: tf(루트 목록) → tf/node(인스턴스: inbox·모듈·열린 흐름·하위 tf) → tf/module(모듈 티켓) → tf/ticket(내용·답하기·진행 스레드)
       tf/module/info·doc(모듈 설정·프롬프트) · tf/module/chat(모듈과 읽기 전용 대화) — 집주인 전용
-      tf/past(확인·답한 지난 보고·결정) · tf/flows(끝난 흐름) · tf/send(새 지시) · tf/log(실행 로그) · tf/access(누구에게 어떤 tf를 줄지, 집주인 전용)
+      tf/past(확인·답한 지난 보고·결정) · tf/flows(끝난 흐름) · tf/log(실행 로그) · tf/access(누구에게 어떤 tf를 줄지, 집주인 전용)
       tf/settings(모든 모듈의 에이전트·모델·노력 한꺼번에 — 집주인·루트 tf 전용, tf/node ⋮에서)
 데이터는 전부 그 인스턴스의 taskforce 명령줄(tf.py)에서 온다. 하위 노드는 보기만 한다.
+새 지시는 앱 바 [노바]의 tf 노바 대화로 보낸다(집주인 지시 LEADER-1478, UX-484 — 옛 tf/send 화면과 [새 지시 보내기]는 지웠다).
 """
 
-import base64
-import binascii
 import re
-import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,10 +18,10 @@ from sqlalchemy import select
 from ... import claude_quota, tf, tf_module
 from ...cc import EngineError, EngineOff
 from ...models import User, UserStatus
-from ..compat import (ANSWER_RENDERER, ATTACH_RENDERER as ANY_FILE_RENDERER, COMPOSER_RENDERER, LINK_RENDERER, SHEET_RENDERER,
-                      TF_CHAT_RENDERER)
+from ...nova_packs import NOVA, TF as NOVA_TF
+from ..compat import ANSWER_RENDERER, COMPOSER_RENDERER, GLYPH_RENDERER, LINK_RENDERER, SHEET_RENDERER, TF_CHAT_RENDERER
 from ..nodes import (
-    FORM_WIDTH, back, badge, box, button, call, card, checkbox, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_button,
+    back, badge, box, button, call, card, checkbox, chips, column, composer, copy, disclosure, divider, empty_state, icon, icon_button,
     icon_item, image, image_picker, keyed, list_item, navigate, open_menu, open_url, reload, row, screen, section, sheet, spacer, status, text,
     text_field, toast,
 )
@@ -59,7 +57,6 @@ BODY_LABELS = {
 }
 MODULE_FILTERS = (("open", "처리 중·대기"), ("blocked", STATUS_LABELS["blocked"]), ("closed", "끝남"))
 CLOSED_PAGE = 20  # 끝남 탭 [더 보기] 한 번에 더 받는 수
-PRIORITIES = (("P0", "P0"), ("P1", "P1"), ("P2", "P2"), ("P3", "P3"))
 LONG_TEXT = 8  # 접어 둘 때 보여 줄 줄 수(한 줄짜리 글)
 MD_BLOCKS = 8  # 접어 둘 때 보여 줄 마크다운 블록 수
 RUN_REF = re.compile(r"\bR-\d+\b")
@@ -68,10 +65,6 @@ SPECIAL_ADDRS = {"@up": "나", "@up:AU": "나(감사 직통)", "@outer": "나", 
                  "@await": "자동 대기"}
 NAME_TTL = 300
 _NAMES: dict[str, tuple[float, dict[str, str]]] = {}  # 노드 → (저장 시각, 주소 → 이름)
-# 새 지시에 붙이는 사진·파일(moonlet #45). 앱이 base64로 올린다. 종류는 가리지 않는다(LEADER-469 — tf가 이름으로 형식을 정한다).
-# 앱이 열 때는 서명 링크로 sandbox 헤더를 붙여 내보내므로(routers/tf.py) HTML 같은 파일도 그대로 받는다.
-MAX_FILES = 4  # 사진·파일 합쳐서
-MAX_FILE_BYTES = 10 * 1024 * 1024
 ATTACH_RENDERER = 2  # 상대 주소 이미지·링크를 여는 앱 렌더러 버전
 COPY_RENDERER = 5  # copy 명령을 아는 앱 렌더러 버전
 TITLE_CLICK_RENDERER = 6  # 화면 title_click(상단 바 제목 누르기)을 아는 앱 렌더러 버전
@@ -618,7 +611,7 @@ def tf_home(ctx: UiContext) -> dict:
         def k(name: str, pre: str = f"{node.id}/") -> str:
             return pre + name
         if node.paused:
-            # 멈춘 tf는 '꺼짐' 카드처럼 짧게 — [새 지시 보내기] 자리에 [다시 켜기](UX-243)
+            # 멈춘 tf는 '꺼짐' 카드처럼 짧게 — 숫자·진행 줄 대신 [다시 켜기](UX-243)
             body.append(keyed(text(_paused_line(ctx, node), style="body_small", color="on_surface_variant"), k("paused")))
             if fail := _resume_failed(node):
                 body.append(keyed(fail, k("resume-failed")))
@@ -638,7 +631,8 @@ def tf_home(ctx: UiContext) -> dict:
                 names = _remember(node, board)
                 doing = [t for m in board["modules"] for t in m["doing"]]
                 body.append(keyed(_stats(node, board), k("stats")))
-                # 결정 답하기·새 지시는 카드에서 바로 시작한다(issue #127). 줄은 2개까지, 전체 수는 위 숫자가 알려 준다
+                # 결정 답하기는 카드에서 바로 시작한다(issue #127). 줄은 2개까지, 전체 수는 위 숫자가 알려 준다.
+                # 새 지시는 앱 바 [노바]로 보낸다(LEADER-1478, UX-484 — 카드의 [새 지시 보내기]는 뺐다)
                 asks = [t for t in board["inbox"] if not _is_report(t)]
                 body.append(_group(*[keyed(_inbox_row(ctx, node, t, False, names), k(f"asks/{t['id']}")) for t in asks[:2]],
                                    key=k("asks")))
@@ -659,8 +653,6 @@ def tf_home(ctx: UiContext) -> dict:
                                  style="body_small", color="on_surface_variant", max_lines=1, weight=1),
                             spacing="sm", align="center", width="fill",
                         ), k("last")))
-                body.append(keyed(button("새 지시 보내기", navigate("tf/send", node=node.id), variant="tonal", icon="send", width="fill"),
-                                  k("send")))
         else:
             body.append(text(f"마지막 신호 {_ago(node.alive_at)}", style="body_small", color="on_surface_variant"))
         cards.append(keyed(card(
@@ -680,6 +672,7 @@ def tf_home(ctx: UiContext) -> dict:
         "TF",
         *cards,
         not cards and _empty("이 맥에서 도는 tf가 없어요" if ctx.user.is_owner else "받은 tf가 없어요"),
+        actions=_nova_button(ctx, NOVA_TF) or None,  # ⋮ 없는 화면이라 맨 오른쪽
         topics=["tf"],
         bg=GROUPED,
     )
@@ -808,16 +801,24 @@ def node_screen(ctx: UiContext) -> dict:
                             _chevron(), click=navigate("tf/node", node=c.id)), f"children/{c.id}")
             for c in children
         ], key="children"),
-        actions=_node_menu(ctx, node),
+        # [노바]는 [⋮] 왼쪽(LEADER-1478, UX-484) — 하위 tf 화면에도 같은 버튼(보내기는 그 인스턴스의 루트로 간다)
+        actions=[*_nova_button(ctx, f"{NOVA_TF}:{node.instance}"), *(_node_menu(ctx, node) or [])] or None,
         topics=[f"tf:{node.id}"],
-        # 가장 자주 하는 일이라 스크롤과 상관없이 늘 보이게 떠 있는 버튼으로(issue #43 → 집주인 지시 fab)
+        # 새 지시는 앱 바 [노바]로 보내 실행 중 tf에는 떠 있는 버튼이 없다(LEADER-1478, UX-484).
+        # 멈춘 tf만 [다시 켜기]가 떠 있다(UX-243) — 집주인만, 접근을 받은 가족은 버튼 없이 머리 줄 표시만.
         # 렌더러 2 이하 앱에는 compat이 본문 맨 위로 낮추니 key를 붙여 둔다
-        # 멈춘 tf는 [다시 켜기]가 그 자리에(UX-243) — 집주인만, 접근을 받은 가족은 버튼 없이 머리 줄 표시만
-        fab=None if readonly else (
-            (keyed(button("다시 켜기", call("resume"), icon="play_arrow"), "resume") if _can_toggle(ctx, node) else None)
-            if node.paused else keyed(button("새 지시 보내기", navigate("tf/send", node=node.id), icon="send"), "send")),
+        fab=(keyed(button("다시 켜기", call("resume"), icon="play_arrow"), "resume")
+             if not readonly and node.paused and _can_toggle(ctx, node) else None),
         bg=GROUPED,
     )
+
+
+def _nova_button(ctx: UiContext, target: str) -> list[dict]:
+    """앱 바 [노바](LEADER-1478, UX-484 — 요리 cooking._nova_button과 같은 꼴) — 늘 새 대화. 집주인만(tf 노바는 집주인 팩),
+    노바 문양을 그리는 렌더러만. 없으면 빈 목록."""
+    if not ctx.user.is_owner or ctx.client_version < GLYPH_RENDERER:
+        return []
+    return [icon_button("chat", navigate("chat/new", scope=NOVA, target=target), description="노바에게 묻기", glyph="nova")]
 
 
 def _node_menu(ctx: UiContext, node: tf.Node) -> list | None:
@@ -2340,91 +2341,6 @@ def log_screen(ctx: UiContext) -> dict:
 @ui_action("tf/log", "stream")
 def log_stream(ctx: UiContext) -> None:
     ctx.params["stream"] = "out" if ctx.text("stream") == "out" else "err"
-
-
-# ---- 새 지시 ----
-
-
-@ui_screen("tf/send")
-def send_screen(ctx: UiContext) -> dict:
-    node = _writable(ctx)
-    return screen(
-        "새 지시",
-        text(f"{node.instance}의 Leader에게 보내요", style="body_small", color="on_surface_variant"),
-        text_field("text", label="지시", multiline=True),
-        text("우선순위 · P0 가장 급함 → P3 여유", style="label_medium", color="on_surface_variant"),
-        chips("priority", list(PRIORITIES), "P2"),
-        text_field("refs", label="참고 티켓(선택)", placeholder="UP-3, DV-12"),
-        # 사진은 사진 선택기로 쉽게, 그 밖의 파일(PDF·문서·영상·zip 등)은 파일 선택기로(LEADER-469).
-        # 파일 선택기(accept="any")를 모르는 옛 앱에는 사진 선택기가 하나 더 생기므로 사진만 둔다.
-        row(
-            image_picker("images", max=MAX_FILES, fallback=text("이 기기에서는 아직 사진·파일을 붙일 수 없어요(Android·데스크톱 앱 최신 버전에서 돼요)",
-                                                                style="body_small", color="on_surface_variant")),
-            ctx.client_version >= ANY_FILE_RENDERER and image_picker("files", label="파일 붙이기", max=MAX_FILES, accept="any"),
-            spacing="sm", wrap=True,
-        ),
-        text(f"사진·파일 합쳐 {MAX_FILES}개, 하나에 {MAX_FILE_BYTES // 1024 // 1024}MB까지", style="label_small", color="on_surface_variant"),
-        # 보내기는 상단 바에 둔다 — 본문 끝에 두면 지시를 쓰는 동안 키보드에 가린다(issue #217).
-        actions=[icon_button("send", call("send"), description="보내기", color="accent")],
-        topics=[f"tf:{node.id}:send"],
-        max_width=FORM_WIDTH,
-    )
-
-
-@ui_action("tf/send", "send")
-def send(ctx: UiContext) -> list:
-    node = _writable(ctx)
-    value = ctx.text("text")
-    if not value:
-        raise UiError("지시 내용을 입력하세요")
-    priority = ctx.text("priority", "P2")
-    if priority not in dict(PRIORITIES):
-        priority = "P2"
-    refs = [r.strip().upper() for r in ctx.text("refs").replace(" ", ",").split(",") if r.strip()]
-    files = _files([*_picked(ctx.form.get("images")), *_picked(ctx.form.get("files"))])
-    # tf가 파일을 읽어 자기 저장소에 넣으므로 보내고 나면 지운다. 이름이 겹쳐도(사진 선택기는 고를 때마다 image-1부터) 칸을 나눠 그대로 둔다
-    with tempfile.TemporaryDirectory(prefix="moonlet-tf-") as tmp:
-        paths = []
-        for i, (name, data) in enumerate(files, 1):
-            path = Path(tmp) / str(i) / name
-            path.parent.mkdir()
-            path.write_bytes(data)
-            paths.append(path)
-        r = _tf(_cli(ctx).send, node, ctx.user, value[:8000], priority, refs, paths)
-    ctx.invalidate("tf", f"tf:{node.id}")
-    return [toast(f"{r.get('id', '')}로 보냈어요" + (f"(첨부 {len(paths)}개)" if paths else "")), back()]
-
-
-def _picked(value) -> list:
-    if not value:
-        return []
-    if not isinstance(value, list):
-        raise UiError("첨부를 읽지 못했어요")
-    return value
-
-
-def _file_name(value, i: int) -> str:
-    """앱이 준 파일 이름 → 경로 조각이 아닌 이름만(tf도 이름만 남긴다). 비거나 '.'뿐이면 file-<i>."""
-    name = re.sub(r"[\x00-\x1f/\\]", "_", str(value or "")).strip()[-120:]
-    return name if name.strip(".") else f"file-{i}"
-
-
-def _files(items: list) -> list[tuple[str, bytes]]:
-    """image_picker 값 [{"name","mime","data"}] → (이름, 내용). 종류는 가리지 않고 개수·크기만 본다."""
-    if len(items) > MAX_FILES:
-        raise UiError(f"사진·파일은 합쳐 {MAX_FILES}개까지 붙일 수 있어요")
-    out = []
-    for i, item in enumerate(items, 1):
-        if not isinstance(item, dict):
-            raise UiError("첨부를 읽지 못했어요")
-        try:
-            data = base64.b64decode(str(item.get("data") or ""), validate=True)
-        except (binascii.Error, ValueError):
-            raise UiError("첨부를 읽지 못했어요") from None
-        if not data or len(data) > MAX_FILE_BYTES:
-            raise UiError(f"첨부 하나는 {MAX_FILE_BYTES // 1024 // 1024}MB까지예요")
-        out.append((_file_name(item.get("name"), i), data))
-    return out
 
 
 # ---- 접근 관리(집주인) ----

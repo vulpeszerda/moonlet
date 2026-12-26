@@ -87,6 +87,14 @@ def resolve(ctx: UiContext, target: str | None) -> nova_packs.NovaPack:
             raise UiError("지워졌거나 아직 정리 중인 레시피예요")
         return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n## 이 대화의 레시피(서버가 넣는다)\n집주인은 레시피 화면에서 이 대화를 열었다. "
                                                    f"'이 레시피'는 id {rec.id} 「{rec.data['name']}」이다 — read_recipe(id={rec.id})로 읽는다.")
+    if p.menu == nova_packs.TF:
+        # tf(LEADER-1478, UX-484): 집주인만(접근을 받은 가족도 안 연다). 대상은 `tf` 또는 `tf:<인스턴스>`.
+        # 프롬프트에 이 대화에서 고를 수 있는 루트 인스턴스와 기본값을 붙인다(메시지마다 다시)
+        ui._owner_only(ctx)
+        name = nova_packs.parse_tf(target)
+        if name is False:
+            raise UiError("노바가 없는 메뉴예요")
+        return replace(p, menu=str(target), prompt=f"{p.prompt}\n\n{_tf_context(ctx, name)}")
     if p.menu == nova_packs.STOCK:
         # 주식(LEADER-1141, UX-334): 집주인만(도구가 집주인 계좌를 본다). 대상은 `stock` 또는 `stock:<종목 코드>`.
         # 맥락(장·보유 — 토스 조회)은 여기서 붙이지 않는다 — 새 대화·목록 화면도 resolve를 부른다. 보낼 때만 _prompted가 붙인다
@@ -138,6 +146,23 @@ def _people(ctx: UiContext, p: nova_packs.NovaPack, target: str | None) -> nova_
     if not ctx.user.is_owner:
         p = replace(p, tf_tools=nova_packs.GUEST_TF_TOOLS, share_tools=(), prompt=f"{p.prompt}\n\n{nova_packs.GUEST_PROMPT}")
     return p
+
+
+def attaches(p: nova_packs.NovaPack) -> bool:
+    """사진·파일을 붙일 수 있는 노바: tf 메뉴 노바만(LEADER-1478, UX-484 — 옛 tf/send 첨부를 옮김)."""
+    return nova_packs.pack(p.menu) is nova_packs.PACKS[nova_packs.TF]
+
+
+def _tf_context(ctx: UiContext, name: str | None) -> str:
+    """tf 노바 맥락(UX-484): 이 맥의 루트 tf 인스턴스 이름과 이 대화의 기본 보낼 곳. 목록에서 연 대화는 엔진 기본(instance 비움)."""
+    from . import tf
+    roots = sorted({n.instance for n in tf.load_nodes(ctx.app.state.settings) if n.is_root})
+    engine_default = ctx.app.state.settings.cc_tf_node.split(":", 1)[0]
+    head = "## 이 대화의 tf(서버가 넣는다)\n"
+    have = f"보낼 수 있는 인스턴스: {', '.join(roots) if roots else '(못 읽음)'}\n"
+    if name is None:
+        return head + have + f"기본 보낼 곳: {engine_default}(tf 목록 화면에서 연 대화 — send·inbox의 instance는 비운다)"
+    return head + have + f"기본 보낼 곳: {name}(집주인이 {name} tf 화면에서 연 대화 — send·inbox에 instance=\"{name}\")"
 
 
 def _device_name(ctx: UiContext, target: str | None) -> str | None:
@@ -400,6 +425,8 @@ def new(ctx: UiContext, target: str | None) -> dict:
         "greeting": {"title": "노바에게 물어봐요", "icon": "chat", "note": nova_packs.greeting(p)},
         # p: 입력창에 미리 채울 첫 질문(보내기는 집주인이 누른다) — 만화 뷰어 열기 실패의 [노바에게 묻기](LEADER-1360, UX-433 ①')
         "composer": {"placeholder": "메시지를 적어요", "tools": [t for t in (_model_tool(d, rows),) if t] or None,
+                     # tf 노바만 사진·파일 붙이기(UX-484 — 그리핀 새 대화 composer.attach와 같은 꼴)
+                     **({"attach": {"max": ui.MAX_FILES, "chunk": ui.CHUNK_BYTES}} if attaches(p) else {}),
                      **({"value": str(ctx.params["p"])[:PREFILL_MAX]} if ctx.params.get("p") else {})},
         "start": params(p),
         # 앱 바 [⋮] — 보내기 전에도 지난 대화로(LEADER-952 · UX-253). 이미 새 대화 화면이라 '새 대화' 줄은 뺀다.
@@ -414,7 +441,8 @@ def start(ctx: UiContext, body: dict) -> dict:
     text = str(body.get("text") or "").strip()
     if not text:
         raise UiError("물어볼 내용을 적어 주세요")
-    if body.get("files"):
+    files = body.get("files") or []
+    if files and (not attaches(p) or not isinstance(files, list)):  # 첨부는 tf 노바만(UX-484 — 엔진도 같은 대상만 받는다)
         raise UiError("이 대화는 파일을 받지 않아요")
     d = draft(ctx, p)  # 몸통에 에이전트·모델·노력이 있으면 그것(앱 상태), 없으면 새 대화 칩에서 고른 것
     backend = str(body.get("backend") or d["b"] or nova_packs.BACKEND)
@@ -432,7 +460,7 @@ def start(ctx: UiContext, body: dict) -> dict:
     if cid := str(body.get("cid") or ""):
         extra["cid"] = view._command_key(ctx, cid)
     try:
-        s = ui._engine(ctx).create_session(0, text, [], **extra)
+        s = ui._engine(ctx).create_session(0, text, [str(f) for f in files], **extra)
     except EngineOff:
         raise view.CommandError("세션 엔진이 꺼져 있어요", 503) from None
     except EngineError as e:

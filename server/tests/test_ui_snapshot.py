@@ -502,7 +502,6 @@ SNAPSHOTS = [
     ("tf-past", "tf/past", {"node": "tftf:/"}),
     ("tf-flows", "tf/flows", {"node": "tftf:/"}),
     ("tf-log", "tf/log", {"node": "tftf:/", "run": "R-12"}),
-    ("tf-send", "tf/send", {"node": "tftf:/"}),
     ("tf-access", "tf/access", {}),
     ("tf-access-instance", "tf/access", {"instance": "tftf"}),  # tf 화면 상단 바에서 들어온 그 tf 체크만(LEADER-662)
     ("admin-remote", "admin.remote", {}),
