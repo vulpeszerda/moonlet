@@ -16,7 +16,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.stellaforge.moonlet.core.MoonletCore
+import com.stellaforge.moonlet.core.compute.ComputeStatus
 import com.stellaforge.moonlet.core.model.Me
 import com.stellaforge.moonlet.core.realtime.ConnectionState
 import com.stellaforge.moonlet.core.settings.TextScale
@@ -28,7 +31,10 @@ import com.stellaforge.moonlet.ui.components.Avatar
 import com.stellaforge.moonlet.ui.components.AvatarSize
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.MoonletButton
+import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletCard
+import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
+import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.components.SectionHeader
 import com.stellaforge.moonlet.ui.components.Segmented
 import com.stellaforge.moonlet.ui.components.StatusIndicator
@@ -47,6 +53,8 @@ internal fun MeScreen(core: MoonletCore, me: Me, onSignOut: () -> Unit) {
     val mode by core.appearance.mode.collectAsState()
     val scale by core.appearance.textScale.collectAsState()
     val connection by core.realtime.state.collectAsState()
+    val worker = core.compute
+    val compute = worker?.status?.collectAsState()?.value
     MeContent(
         me = me,
         mode = mode,
@@ -56,8 +64,40 @@ internal fun MeScreen(core: MoonletCore, me: Me, onSignOut: () -> Unit) {
         onMode = core.appearance::setMode,
         onScale = core.appearance::setTextScale,
         onSignOut = onSignOut,
+        compute = compute,
+        onCompute = { worker?.setEnabled(it) },
     )
 }
+
+internal const val ComputeCardTag = "compute-card"
+internal const val ComputeRowTag = "compute-row"
+internal const val ComputeSwitchTag = "compute-switch"
+
+/** 실행기 kind → 사람이 읽는 이름(UX 명세 DV-22200). 표에 없는 kind는 원문 그대로. */
+private val COMPUTE_KINDS = mapOf("ffmpeg" to "영상·소리 변환")
+
+internal fun computeKindName(kind: String): String = COMPUTE_KINDS[kind] ?: kind
+
+/**
+ * '나' 화면 "계산 나눠 주기" 상태 줄의 글과 tone(UX 명세 DV-22200). 꺼짐이면 null(상태 줄 없음).
+ * "사람이 PC를 씀"은 이 화면을 보는 동안 거의 늘 그렇다 — 고장처럼 읽히지 않게 "쉬는 중 · …동안은"으로 쓴다.
+ */
+internal fun computeStatusLine(status: ComputeStatus): Pair<String, String>? = when (status) {
+    ComputeStatus.Off -> null
+    ComputeStatus.Waiting -> "켜짐 · 맡길 계산을 기다리는 중" to "live"
+    is ComputeStatus.Working -> "계산하는 중 · ${computeKindName(status.kind)} ${status.percent}%" to "live"
+    is ComputeStatus.Paused -> when (status.reason) {
+        "사람이 PC를 씀" -> "쉬는 중 · PC를 쓰는 동안은 계산하지 않아요" to "idle"
+        "확인 중" -> "켜짐 · 확인 중" to "idle"
+        "도구 없음" -> "쉬는 중 · 이 PC에 계산 도구(ffmpeg)가 없어요" to "human"
+        "사용 여부를 모름" -> "쉬는 중 · 이 PC에서는 사용 중인지 알 수 없어요" to "blocked"
+        else -> "쉬는 중 · ${status.reason}" to "idle"
+    }
+}
+
+/** 넓은 화면 사이드바 맨 아래 '나' 줄의 둘째 줄 — 작업 중이면 진행 %, 그 밖은 "나 · 설정"(UX 명세 DV-22200). */
+internal fun sidebarMeLine(status: ComputeStatus?): String =
+    if (status is ComputeStatus.Working) "계산하는 중 · ${status.percent}%" else "나 · 설정"
 
 @Composable
 internal fun MeContent(
@@ -69,6 +109,11 @@ internal fun MeContent(
     onMode: (ThemeMode) -> Unit,
     onScale: (TextScale) -> Unit,
     onSignOut: () -> Unit,
+    /** 계산 나눠 주기 상태. 실행기가 없는 플랫폼은 null — 집주인이 아니어도 단락을 그리지 않는다(LEADER-1480). */
+    compute: ComputeStatus? = null,
+    onCompute: (Boolean) -> Unit = {},
+    /** 시험용 — 계산 단락의 카드·스위치 줄·스위치 자리([ComputeCardTag] 등). */
+    onPlaced: ((String, LayoutCoordinates) -> Unit)? = null,
 ) {
     val c = MoonletTheme.colors
     Column(
@@ -103,6 +148,30 @@ internal fun MeContent(
             ConnectionState.Disconnected -> "연결 끊김 · 재시도 중" to "blocked"
         }
         StatusIndicator(label, tone, StatusStyle.DOT_TEXT, Modifier.padding(start = Space.XS))
+
+        // 계산 나눠 주기(LEADER-1480, UX 명세 DV-22200): Windows 데스크톱 집주인만. 기본 꺼짐이라 켜고 끌 때 확인 창이 없다.
+        if (compute != null && me.user.isOwner) {
+            SectionHeader("계산 나눠 주기")
+            fun placed(tag: String) = Modifier.onGloballyPositioned { onPlaced?.invoke(tag, it) }
+            MoonletCard(Modifier.fillMaxWidth().then(placed(ComputeCardTag))) {
+                val on = compute != ComputeStatus.Off
+                ListRow(
+                    "이 PC로 계산 돕기",
+                    placed(ComputeRowTag),
+                    supporting = "5분 넘게 안 쓰면 Moonlet 계산을 대신 해요. 키보드·마우스를 만지면 바로 멈춰요.",
+                    trailing = { MoonletSwitch(on, onCompute, placed(ComputeSwitchTag)) },
+                    onClick = { onCompute(!on) },
+                )
+                computeStatusLine(compute)?.let { (text, tone) ->
+                    Column(Modifier.padding(start = Space.LG, end = Space.LG, bottom = Space.LG)) {
+                        StatusIndicator(text, tone, StatusStyle.DOT_TEXT)
+                        if (compute is ComputeStatus.Working) {
+                            MoonletLinearProgress(compute.percent / 100f, Modifier.fillMaxWidth().padding(top = Space.SM))
+                        }
+                    }
+                }
+            }
+        }
 
         SectionHeader("앱")
         Text(versionCode?.let { "빌드 $it" } ?: "웹 · 늘 최신", style = MaterialTheme.typography.bodyMedium, color = c.textMuted, modifier = Modifier.padding(start = Space.XS))

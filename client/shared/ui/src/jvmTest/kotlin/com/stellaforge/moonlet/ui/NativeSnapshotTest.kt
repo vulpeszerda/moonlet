@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import com.stellaforge.moonlet.core.claude.ClaudeAuthStatus
 import com.stellaforge.moonlet.core.claude.ClaudePendingLogin
+import com.stellaforge.moonlet.core.compute.ComputeStatus
 import com.stellaforge.moonlet.core.claude.ClaudeQuota
 import com.stellaforge.moonlet.core.claude.ClaudeQuotaLine
 import com.stellaforge.moonlet.core.messaging.InboxMessage
@@ -55,6 +56,7 @@ class NativeSnapshotTest {
         permissions = emptyList(),
         menus = emptyList(),
     )
+    private val owner = me.copy(user = me.user.copy(displayName = "아빠", isOwner = true))
     private val roles = listOf(
         Role("captain", "선장", isSystem = true, editable = false, permissions = emptyList(), memberCount = 1),
         Role("crew", "선원", isSystem = true, editable = true, permissions = emptyList(), memberCount = 3),
@@ -96,6 +98,19 @@ class NativeSnapshotTest {
             "native-me" to {
                 MeContent(me, ThemeMode.SYSTEM, TextScale.NORMAL, ConnectionState.Connected, 58, {}, {}, {})
             },
+            // 계산 나눠 주기(LEADER-1480, UX 명세 DV-22200): Windows 데스크톱 집주인 — 상태 6가지
+            *listOf(
+                "off" to ComputeStatus.Off,
+                "waiting" to ComputeStatus.Waiting,
+                "in-use" to ComputeStatus.Paused("사람이 PC를 씀"),
+                "no-tool" to ComputeStatus.Paused("도구 없음"),
+                "unknown" to ComputeStatus.Paused("사용 여부를 모름"),
+                "working" to ComputeStatus.Working("j1", "ffmpeg", 42),
+            ).map { (name, status) ->
+                "native-me-compute-$name" to @Composable {
+                    MeContent(owner, ThemeMode.SYSTEM, TextScale.NORMAL, ConnectionState.Connected, 58, {}, {}, {}, compute = status)
+                }
+            }.toTypedArray(),
             // 구성원(#191): 집주인·나(편집 불가)·초대됨·비활성 줄.
             "native-members" to {
                 MembersContent(members, meId = me.user.id, loading = false, error = null, onInvite = {}, onEdit = {})
