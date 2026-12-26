@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Properties
@@ -144,6 +145,23 @@ class ComputeWorkerTest {
         assertEquals(1, host.cancelled)
         assertEquals("paused", of("job_result").single()["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
         assertIs<ComputeStatus.Paused>(w.status.value)
+    }
+
+    /** 사람이 PC를 쓰는 중에 도구를 깔아도 서버에 바로, 한 번만 알린다(#1172). */
+    @Test
+    fun newToolIsAnnouncedWhilePaused() = runTest {
+        host.tools = emptySet()
+        host.idle = 0
+        val w = worker()
+        w.setEnabled(true); w.onConnected(); advanceTimeBy(1_100); runCurrent()
+        assertEquals(0, of("job_hello").last()["kinds"]!!.jsonArray.size)
+        val before = of("job_hello").size
+        host.tools = setOf("ffmpeg"); advanceTimeBy(3_100); runCurrent()
+        assertEquals(before + 1, of("job_hello").size)
+        val hello = of("job_hello").last()
+        assertEquals(listOf("ffmpeg"), hello["kinds"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(hello["paused"]!!.jsonPrimitive.boolean)
+        assertEquals(ComputeStatus.Paused("사람이 PC를 씀"), w.status.value)
     }
 
     /** 스위치가 꺼져 있어도 앱이 켜지면 남은 임시 폴더를 지우고, 그런 앱임을 서버에 알린다(UP-449 A). */
