@@ -20,7 +20,8 @@ from moonlet_server.people.dates import KST
 from test_api import OWNER, client, login  # noqa: F401  (fixture 재사용)
 from test_home_re import BODIES, fake_api, items, save, screen, texts
 
-NOW = datetime.now(KST)
+# 오늘 낮 12시 — 실제 시각을 쓰면 밤 11시 50분 뒤에는 'NOW + 10분'이 다음 날이 된다(issue #1170)
+NOW = datetime.now(KST).replace(hour=12, minute=0, second=0, microsecond=0)
 
 
 @pytest.fixture(autouse=True)
