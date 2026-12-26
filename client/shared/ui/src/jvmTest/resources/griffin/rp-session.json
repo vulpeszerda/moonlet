@@ -44,6 +44,21 @@
       "resolved": "Opus 5.5 (1M)"
      },
      {
+      "id": "fable",
+      "name": "fable",
+      "efforts": [
+       "",
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max",
+       "ultracode"
+      ],
+      "effort_default": "medium",
+      "note": "가장 어렵고 긴 작업"
+     },
+     {
       "id": "opus",
       "name": "opus",
       "efforts": [

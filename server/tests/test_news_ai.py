@@ -524,7 +524,7 @@ def test_screen_default(env):  # noqa: F811
     assert [(n["headline"], n["supporting"]) for n in walk(sheet_["body"]) if n.get("type") == "list_item"] == [
         ("Claude Code", "구독"), ("Codex", "구독"), ("Kimi Code", "구독"), ("grok", "구독 · 노력 낮음·중간만"), ("OpenRouter", "쓴 만큼 요금이 따로 나가요")]
     assert [c.get("confirm") for c in _calls(sheet_)] == [None] * 4 + ["OpenRouter는 회차마다 쓴 만큼 요금이 따로 나가요. 기사 모음에 쓸까요?"]
-    assert [c["args"]["model"] for c in _calls(_sheet(page, "모델"))] == ["", "opus", "sonnet", "haiku"]
+    assert [c["args"]["model"] for c in _calls(_sheet(page, "모델"))] == ["", "fable", "opus", "sonnet", "haiku"]  # fable도(LEADER-1481)
     assert [c["args"]["effort"] for c in _calls(_sheet(page, "노력(생각 깊이)"))] == ["", "low", "medium", "high", "xhigh", "max"]  # ultracode 없음
     assert not path.exists()  # 화면을 열어도 파일을 만들지 않는다
 
@@ -624,7 +624,7 @@ def test_engine_off_still_shows_values(env):  # noqa: F811
                     headers=owner | {"X-Moonlet-UI": "32"})
     assert r.status_code == 400 and "목록을 받지 못했어요" in r.text
     _act(client, owner, "agent", "news/ai", agent="claude", st="")  # Claude는 목록이 화면에 있어 엔진 없이도 고른다
-    assert len(_calls(_sheet(_screen(client, owner, "news/ai"), "모델"))) == 4
+    assert len(_calls(_sheet(_screen(client, owner, "news/ai"), "모델"))) == 5
 
 
 def test_openrouter_models_screen(env):  # noqa: F811

@@ -23,6 +23,21 @@
      "resolved": "Opus 5.5 (1M)"
     },
     {
+     "id": "fable",
+     "name": "fable",
+     "efforts": [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultracode"
+     ],
+     "effort_default": "medium",
+     "note": "가장 어렵고 긴 작업"
+    },
+    {
      "id": "opus",
      "name": "opus",
      "efforts": [
@@ -136,6 +151,62 @@
     "",
     "ultracode",
     "Opus 5.5 (1M) · ultracode",
+    "ultracode",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "fable",
+    "",
+    "fable · 중간",
+    "기본 · 중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "fable",
+    "low",
+    "fable · 낮음",
+    "낮음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "fable",
+    "medium",
+    "fable · 중간",
+    "중간",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "fable",
+    "high",
+    "fable · 높음",
+    "높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "fable",
+    "xhigh",
+    "fable · 매우 높음",
+    "매우 높음",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "fable",
+    "max",
+    "fable · 최대",
+    "최대",
+    null,
+    "지금 medium · 모델마다 정해진 기본값"
+   ],
+   [
+    "fable",
+    "ultracode",
+    "fable · ultracode",
     "ultracode",
     null,
     "지금 medium · 모델마다 정해진 기본값"

@@ -283,7 +283,7 @@ def test_composer_tools_and_menus(client):
     data = view(client, owner, 3).json()
     model = next(t for t in data["composer"]["tools"] if t["type"] == "model")
     assert model["label"].startswith("Opus 5.5") and model["model"] == "opus" and model["effort"] == "medium"
-    assert {c["id"] for c in model["choices"]} == {"", "opus", "sonnet", "haiku"} and model["efforts"]["medium"] == "중간"
+    assert {c["id"] for c in model["choices"]} == {"", "fable", "opus", "sonnet", "haiku"} and model["efforts"]["medium"] == "중간"
     assert data["composer"]["stop"] is True and data["composer"]["placeholder"] == "메시지를 대기열에 추가…"
     # 보낸 글이 대기열로 가는지 — 알파가 보내자마자 띄운 말풍선을 대화가 아니라 대기열에 둔다(LEADER-730)
     assert data["composer"]["queues"] is True

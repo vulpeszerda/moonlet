@@ -310,7 +310,7 @@ class NovaTest {
                     "에이전트 칩 줄: 노바가 고를 수 있는 에이전트(#733)")
                 val chip = newState.data!!.composer.tools.orEmpty().single()
                 assertEquals("model" to "기본 · sonnet 5", chip.type to chip.label, "새 대화 아랫줄 모델 칩(그리핀 새 세션과 같은 부품)")
-                assertTrue(chip.choices.map { it.id } == listOf("claude-sonnet-5", "opus", "sonnet", "haiku"), "노바 기본 줄 + 그리핀 모델")
+                assertTrue(chip.choices.map { it.id } == listOf("claude-sonnet-5", "fable", "opus", "sonnet", "haiku"), "노바 기본 줄 + 그리핀 모델(fable 포함, LEADER-1481)")
                 assertTrue(newBar.actions != null, "새 대화 앱 바 오른쪽에 [⋮](LEADER-952)")
             }
             // 새 대화 [⋮] → '이전 대화' 한 줄 시트(LEADER-952 · UX-253): 앱 바 [⋮]를 실제로 누르고, 그 줄을 누르면 노바 이전 대화 목록으로

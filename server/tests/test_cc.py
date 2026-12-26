@@ -339,7 +339,7 @@ def test_p2_permission_choice_options_and_quota(client, monkeypatch):
     assert to_opts == {"type": "navigate", "route": "admin.cc/options", "params": {"s": "4"}}
     opts = _screen(client, owner, "admin.cc/options", {"s": "4"}).json()
     chips_ = {n["id"]: n for n in walk(opts) if n.get("type") == "chips"}
-    assert chips_["model"]["value"] == "" and [o["value"] for o in chips_["model"]["options"]] == ["", "opus", "sonnet", "haiku"]
+    assert chips_["model"]["value"] == "" and [o["value"] for o in chips_["model"]["options"]] == ["", "fable", "opus", "sonnet", "haiku"]
     assert [o["value"] for o in chips_["effort"]["options"]] == ["", "low", "medium", "high", "xhigh", "max", "ultracode"]
     assert chips_["effort"]["action"] == {"type": "call", "name": "options", "args": {}}
     r = action(client, owner, "admin.cc/options", "options", params={"s": "4"}, form={"model": "sonnet", "effort": "high"})
@@ -508,11 +508,12 @@ def test_chat12_follows_claude_app(client):
     assert _screen(client, owner, "admin.cc/session", {"s": "2"}).json()["composer"]["tools"][0]["label"] == "Opus 5.5 (1M) · 높음"  # 세션 2가 배운 단계
     assert chip["action"]["type"] == "sheet" and chip["action"]["title"] == "모델 선택"
     models = chip["action"]["body"][0]["children"] + chip["action"]["body"][1]["children"]
-    assert [m["headline"] for m in models] == ["기본", "opus", "sonnet", "haiku", "노력"]
+    assert [m["headline"] for m in models] == ["기본", "fable", "opus", "sonnet", "haiku", "노력"]
     assert models[0]["supporting"] == "지금 Opus 5.5 (1M) · 노력 중간"  # 엔진이 배운 기본 모델·노력(default_model·default_effort)
-    assert models[1]["trailing"]["name"] == "check" and not models[2].get("trailing")  # 지금 모델에 체크
-    assert models[2]["action"] == {"type": "call", "name": "options", "args": {"model": "sonnet"}}
-    assert models[4]["action"]["type"] == "sheet"  # 노력 행 → 고르기 시트
+    assert models[2]["trailing"]["name"] == "check" and not models[1].get("trailing") and not models[3].get("trailing")  # 지금 모델(opus)에 체크
+    assert models[1]["supporting"] == "가장 어렵고 긴 작업"  # fable은 기본 아래·opus 위(LEADER-1481)
+    assert models[3]["action"] == {"type": "call", "name": "options", "args": {"model": "sonnet"}}
+    assert models[5]["action"]["type"] == "sheet"  # 노력 행 → 고르기 시트
     plus = [n["headline"] for box in c["menu"] for n in box["children"]]
     assert plus == ["작업 위치"]  # 모델·노력은 칩, 대화 링크·보관은 ⋮(LEADER-506)
     assert c["menu"][0]["children"][0]["leading"]["bg"] == "surface_container_high"  # 원형 아이콘 면(icon_badge)
@@ -929,7 +930,8 @@ def test_new_chat_chips_before_first_message(client):
     tools = new()["composer"]["tools"]
     assert [t["label"] for t in tools] == ["Opus 5.5 (1M) · 중간", "main"]  # Claude Code: 모델·노력(엔진이 배운 기본, LEADER-702·708) · 브랜치
     models = _sheet_items(tools[0]["action"])
-    assert [m["headline"] for m in models][:4] == ["기본", "opus", "sonnet", "haiku"]
+    assert [m["headline"] for m in models][:5] == ["기본", "fable", "opus", "sonnet", "haiku"]  # fable은 기본 아래·opus 위(LEADER-1481)
+    assert next(m for m in models if m["headline"] == "fable").get("supporting") == "가장 어렵고 긴 작업"
     act = lambda **a: action(client, owner, "admin.cc/new", "draft", params={"r": "1"}, args=a, form={"backend": "claude"})  # noqa: E731
     assert act(model="opus").json()["effects"] == [{"type": "reload"}]  # 쓰던 글을 지키는 다시 그리기
     act(effort="high")
@@ -1747,6 +1749,13 @@ def test_default_model_resolved_names(client):
                                            "fake-model", None)] == ["Opus 5.5 (1M)", "Sonnet 5", "Fable 5.1", "Haiku 4.5", "fake-model", None]
     unknown = model_choices({"name": "claude"})  # 엔진이 기본 턴을 아직 못 봄(새 엔진 · 옛 엔진)
     assert model_chip_label({"model": "", "effort": ""}, unknown) == "기본 모델" and unknown[0]["note"] == "Claude Code 기본값"
+    fable = next(c for c in unknown if c["id"] == "fable")  # LEADER-1481: Fable도 고를 수 있고 노력은 다른 줄과 같다(low~max 실측 OK, DV-22186)
+    assert (fable["name"], fable["note"], fable["efforts"]) == ("fable", "가장 어렵고 긴 작업", unknown[2]["efforts"])
+    assert model_chip_label({"model": "fable", "effort": "", "model_used": "claude-fable-5-2"}, unknown).startswith("Fable 5.2")
+    from moonlet_server.ui.screens import cc_schedule, news_ai
+    sched = cc_schedule.agent_data({"backend": "claude", "model": "", "effort": ""}, [{"name": "claude", "label": "Claude Code", "options": ["model", "effort"]}])
+    assert ("fable", "fable") in sched["models"]  # 예약 실행 폼도 새 대화와 같은 목록(DV-804)
+    assert news_ai._short("claude", "claude-fable-5-2") == "fable"  # 뉴스 AI 지난 회차 줄
     assert options_label({"backend": "claude", "model": "", "effort": ""}) == "모델 기본 · effort 기본"
     assert options_label({"backend": "claude", "model": "", "effort": "", "model_used": "claude-opus-5-5[1m]"}) == "모델 기본(Opus 5.5 (1M)) · effort 기본"
     owner = login(client, OWNER)
