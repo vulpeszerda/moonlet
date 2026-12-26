@@ -713,6 +713,31 @@ def create_engine_app(cfg: EngineConfig, server_token: str, hook_token: str | No
         """노바 파일 보내기(share_mcp.py → Engine.share_file, LEADER-1304) — 집주인 노바 대화만, 그 대화 보낸 파일 폴더에만."""
         return await eng(request).share_file(body.session, body.turn, body.op, body.args)
 
+    @app.post("/v1/hook/preview")
+    async def hook_preview(request: Request, body: TfHookIn):
+        """그리핀 미리보기 등록(preview_mcp.py → Engine.preview_tool, LEADER-1472) — 그리핀 세션만, 포트 숫자만."""
+        return await eng(request).preview_tool(body.session, body.turn, body.op, body.args)
+
+    # ── 미리보기 (서버 토큰, 설계 AR-69 — 서버가 권한 `preview`를 확인한 뒤 부른다, UP-444 C) ──
+    @app.get("/v1/previews")
+    async def previews(request: Request):
+        pv = eng(request).previews
+        return [pv.view(p) for p in pv.items.values()]
+
+    @app.post("/v1/previews/{pid}/ticket")
+    async def preview_ticket(request: Request, pid: str):
+        """한 번 쓰는 60초 표 — 앱은 돌려준 url(`/__moonlet/open?t=…`)을 연다. 관문이 표를 쿠키로 바꾼다."""
+        t = eng(request).previews.ticket(pid)
+        if t is None:
+            raise EngineError("not_found", "그런 미리보기가 없어요. 닫혔을 수 있어요", 404)
+        return t
+
+    @app.delete("/v1/previews/{pid}")
+    async def preview_close(request: Request, pid: str):
+        if eng(request).previews.close(pid, "앱에서 닫았어요") is None:
+            raise EngineError("not_found", "그런 미리보기가 없어요. 이미 닫혔을 수 있어요", 404)
+        return Response(status_code=204)
+
     # ── 그리핀 스킬 (훅 토큰, DV-436) ──
     @app.post("/v1/hook/file")
     async def hook_file(request: Request, body: SkillIn):

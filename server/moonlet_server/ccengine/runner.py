@@ -40,7 +40,7 @@ from datetime import datetime
 from pathlib import Path, PurePath
 
 from .. import claude_token
-from . import bang, cron, menus, profile, regen, rpsave, share_mcp, worker, workspace
+from . import bang, cron, menus, preview, preview_mcp, profile, regen, rpsave, share_mcp, worker, workspace
 from . import files as filestore
 from . import screen as screenlink
 from .backends import BACKENDS, Backend
@@ -134,7 +134,8 @@ def mcp_servers(names: tuple[str, ...] = profile.PROFILES[profile.GRIFFIN].mcp) 
     grok·Codex·OpenCode는 각자 설정 꼴로 받는다(DV-618 — 모든 에이전트 세션이 같은 도구를 쓴다)."""
     mods = {"moonlet": "permission_mcp", "moonlet_tf": "tf_mcp", "moonlet_news": "news_mcp", "moonlet_calc": "calc_mcp",
             "moonlet_stock": "stock_mcp", "moonlet_rp": "rp_mcp", "moonlet_ui": "ui_mcp", "moonlet_share": "share_mcp",
-            "moonlet_people": "people_mcp", "moonlet_cooking": "cooking_mcp", "moonlet_files": "files_mcp"}
+            "moonlet_people": "people_mcp", "moonlet_cooking": "cooking_mcp", "moonlet_files": "files_mcp",
+            "moonlet_preview": "preview_mcp"}
     return {name: {"command": sys.executable, "args": ["-m", f"moonlet_server.ccengine.{mods[name]}"], "env": {"PYTHONPATH": str(SERVER_DIR)}}
             for name in names}
 
@@ -258,6 +259,10 @@ class Engine:
         self.people_mcp_file = cfg.data_dir / "people_mcp.json"  # moonlet_people 서버(생일·기념일 목록, LEADER-1344) — 노바 생일·기념일 대상에만
         self.cooking_mcp_file = cfg.data_dir / "cooking_mcp.json"  # moonlet_cooking 서버(레시피북·장보기, LEADER-1358) — 노바 요리 대상에만
         self.files_mcp_file = cfg.data_dir / "files_mcp.json"  # moonlet_files 서버(파일 노바 쓰기, LEADER-1361) — 노바 파일 대상에만
+        self.preview_mcp_file = cfg.data_dir / "preview_mcp.json"  # moonlet_preview 서버(미리보기 등록, LEADER-1472) — 그리핀 세션에만
+        # 미리보기 목록(메모리만, preview.py) — 관문(__main__이 preview_port에 띄움)과 서버 API가 함께 본다
+        self.previews = preview.Previews(cfg.preview_domain, {cfg.port, cfg.preview_port}, emit=self._preview_note)
+        self._preview_task: asyncio.Task | None = None
         self.tf = TfDesk(self)
         self.files = filestore.FileStore(cfg.data_dir)  # 올린·맡긴·보낸 파일 폴더(#574 4단계)
         self._spawned: collections.deque[float] = collections.deque()
@@ -283,13 +288,14 @@ class Engine:
                 ]}]},
         }
         servers = self.engine_servers(("moonlet", "moonlet_tf", NOVA_SERVER, "moonlet_news", "moonlet_calc", "moonlet_stock", "moonlet_rp", "moonlet_ui",
-                                       "moonlet_share", "moonlet_people", "moonlet_cooking", "moonlet_files"))
+                                       "moonlet_share", "moonlet_people", "moonlet_cooking", "moonlet_files", "moonlet_preview"))
         self.settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=1))
         for name in servers:
             self._mcp_file(name).write_text(json.dumps({"mcpServers": {name: servers[name]}}, ensure_ascii=False, indent=1))
         for sid in self.store.recover():
             self.emit(sid, None, "notice", {"text": "엔진이 다시 시작돼 이 턴이 끊겼어요. 다음 메시지를 보내면 이어서 해요."})
         self._scheduler = self.loop.create_task(self._schedule_loop())
+        self._preview_task = self.loop.create_task(self.previews.loop())
         for b in BACKENDS.values():
             if hasattr(b, "boot"):
                 self.loop.create_task(b.boot(self))
@@ -299,6 +305,8 @@ class Engine:
         self.closing = True  # 세션 상태를 그대로 둬서 다음에 켤 때 recover()가 interrupted로 바꾼다
         if self._scheduler is not None:
             self._scheduler.cancel()
+        if self._preview_task is not None:
+            self._preview_task.cancel()
         self.tf.shutdown()
         for sid in list(self.waiting):
             self._drop_waiting(sid, "엔진이 다시 시작돼")
@@ -1003,6 +1011,7 @@ class Engine:
         if task is not None and not task.done():
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await asyncio.wait_for(asyncio.shield(task), 10)
+        await self.previews.close_session(sid)  # 미리보기를 닫고 그 개발 서버도 끈다(LEADER-1472 — nohup 서버는 세션을 닫아도 남는다)
         removed = remove_worktree and await self._remove_worktree(sid)
         self._state(sid, "closed")
         await self.backend(sid).teardown(self, sid)
@@ -1412,7 +1421,8 @@ class Engine:
                 "moonlet_news": self.news_mcp_file, "moonlet_calc": self.calc_mcp_file,
                 "moonlet_stock": self.stock_mcp_file, "moonlet_rp": self.rp_mcp_file, "moonlet_ui": self.ui_mcp_file,
                 "moonlet_share": self.share_mcp_file, "moonlet_people": self.people_mcp_file,
-                "moonlet_cooking": self.cooking_mcp_file, "moonlet_files": self.files_mcp_file}[server]
+                "moonlet_cooking": self.cooking_mcp_file, "moonlet_files": self.files_mcp_file,
+                "moonlet_preview": self.preview_mcp_file}[server]
 
     async def _drive(self, turn: Turn, prompt: str, resume: bool, may_retry: bool) -> str:
         sid = turn.session_id
@@ -1864,6 +1874,36 @@ class Engine:
         self.emit(sid, turn_id, "file", {"name": shown, "path": str(dest)})
         return {"ok": True, "name": shown, "bytes": len(data),
                 "note": f"대화에 📎 {shown} 줄이 생겼다. 집주인에게 그 줄의 [받기]를 누르면 열린다고 알려라(링크 주소는 쓰지 마라)."}
+
+    async def preview_tool(self, sid: int, turn_id: int, op: str, args: dict) -> dict:
+        """그리핀 moonlet_preview(preview_mcp, LEADER-1472): 이 세션이 띄운 개발 서버 포트를 미리보기로 열기·닫기·목록.
+        그리핀 세션의 도는 턴만. 포트 주인의 작업 폴더는 이 세션의 레포 폴더 또는 worktree 안이어야 한다(preview.Previews.open)."""
+        self._live_turn(sid, turn_id)
+        s = self._session(sid)
+        if self.scoped(s) or op not in preview_mcp.OPS:
+            return {"ok": False, "error": "이 대화는 미리보기를 열 수 없다"}
+        if op == "list":
+            return {"ok": True, "previews": [self.previews.view(p) for p in self.previews.of_session(sid)]}
+        if op == "close":
+            p = self.previews.items.get(str(args.get("id") or ""))
+            if p is None or p.sid != sid:
+                return {"ok": False, "error": "이 세션에 그런 미리보기가 없다(list로 id를 확인하라)"}
+            self.previews.close(p.id, "그리핀이 닫았어요")
+            return {"ok": True, "closed": p.id}
+        repo = self.store.repo(s["repo_id"]) or {}
+        roots = [r for r in (repo.get("path"), s.get("worktree_path")) if r]
+        if not roots:
+            return {"ok": False, "error": "이 세션에는 작업 폴더가 없어 미리보기를 열 수 없다"}
+        out = await self.previews.open(sid, args.get("port"), str(args.get("title") or ""), roots)
+        if out.get("ok"):
+            out["note"] = "집주인에게 'Moonlet 앱의 미리보기 화면에서 열 수 있어요'라고 알려라. url은 앱의 [열기]로만 열린다 — 공개 링크는 집주인만 앱에서 만든다."
+        return out
+
+    def _preview_note(self, sid: int, text: str, data: dict) -> None:
+        """미리보기 열림·닫힘을 그 세션 대화의 알림 줄로(PR-2가 data.preview로 [열기]를 단다). 세션이 없어졌으면 조용히 넘긴다."""
+        if self.store.session(sid) is None:
+            return
+        self.emit(sid, None, "notice", {"text": text, **data})
 
     def hook_call(self, sid: int, turn_id: int | None, op: str, data: dict) -> None:
         """영향이 큰 훅 호출(새 세션·예약·알림·다른 세션 읽기)의 기록(#820): 엔진 로그 한 줄 + 그 세션의 `hook_call` 이벤트.

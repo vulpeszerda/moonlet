@@ -210,7 +210,7 @@ def test_profile_table():
     from moonlet_server.ccengine import profile
     g, t, n = (profile.PROFILES[k] for k in ("griffin", "tf_module", "nova"))
     assert (g.mcp, g.user_mcp, g.skills, g.permission, g.backends, g.isolated) == (
-        ("moonlet", "moonlet_tf", "moonlet_ui"), True, ("package", "user"), "acceptEdits", None, False)
+        ("moonlet", "moonlet_tf", "moonlet_ui", "moonlet_preview"), True, ("package", "user"), "acceptEdits", None, False)
     assert (t.mcp, t.tool_limit, t.permission, t.backends, t.isolated, t.env) == (
         ("moonlet_ui",), runner.READ_TOOLS, "dontAsk", ("claude",), True, ())  # 답 꾸미기 검사는 엔진이 더한다(LEADER-1014)
     # 노바(LEADER-934): tf 서버·창구 env는 칸에 있되 tf 도구를 실은 턴(그리핀 팩)에만 붙는다. 모델·노력은 대화에서 고른다

@@ -167,6 +167,9 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   `server/run-ccengine.sh`, 127.0.0.1:8793). 서버가 하루 여러 번 재시작돼도 실행 중인 턴이 끊기지 않게 하려는 것.
   엔진은 Moonlet 서버 모듈을 import하지 않고, 서버도 `ccengine`을 import하지 않는다(`test_cc.py`가 지킴) — 엔진 재시작이 필요한지는
   `ccengine/`·`run-ccengine.sh`·`pyproject.toml`·`uv.lock`이 바뀌었나로만 판단한다.
+- 미리보기(LEADER-1472, 설계 AR-69): 같은 엔진 프로세스가 관문 `127.0.0.1:8794`(`ccengine/preview.py`)도 띄운다. 그리핀 세션이 MCP
+  `moonlet_preview`로 개발 서버 포트를 등록하면 `pv-<id>.stella-forge.com`으로 연다. 관문은 서버가 `/v1/previews/{id}/ticket`으로 받아 간
+  60초 한 번 쓰는 표만 믿는다(권한 확인은 서버 몫). 목록은 엔진 메모리에만 — 엔진을 다시 켜면 미리보기는 모두 닫힌다.
 - 엔진: 한 턴 = `claude -p --output-format stream-json …` 자식 하나(`--name moonlet-<id>` → 다음부터 `--resume moonlet-<id>`).
   자식 env에서 `CLAUDE_*`·`ANTHROPIC_*`를 지운다. 세션당 한 턴, 도는 중 메시지는 모아 다음 턴 하나로. 동시 3턴. 자기 DB
   `~/srv/moonlet/data/cc/engine.db`(운영 DB와 따로). 토큰 두 개: 서버 토큰(`~/srv/moonlet/secrets/cc-engine.token`, 엔진이 만든다) ·

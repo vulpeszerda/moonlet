@@ -14,7 +14,7 @@
   "--permission-mode",
   "acceptEdits",
   "--allowedTools",
-  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui",
+  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list",
   "--settings",
   "<tmp>/data/cc/hooks.json",
   "--plugin-dir",
@@ -25,6 +25,8 @@
   "<tmp>/data/cc/tf_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/ui_mcp.json",
+  "--mcp-config",
+  "<tmp>/data/cc/preview_mcp.json",
   "--permission-prompt-tool",
   "mcp__moonlet__approve",
   "--append-system-prompt",
@@ -47,7 +49,7 @@
   "--permission-mode",
   "acceptEdits",
   "--allowedTools",
-  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui",
+  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list",
   "--settings",
   "<tmp>/data/cc/hooks.json",
   "--plugin-dir",
@@ -58,6 +60,8 @@
   "<tmp>/data/cc/tf_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/ui_mcp.json",
+  "--mcp-config",
+  "<tmp>/data/cc/preview_mcp.json",
   "--permission-prompt-tool",
   "mcp__moonlet__approve",
   "--append-system-prompt",
@@ -84,7 +88,7 @@
   "--effort",
   "high",
   "--allowedTools",
-  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui",
+  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list",
   "--settings",
   "<tmp>/data/cc/hooks.json",
   "--plugin-dir",
@@ -95,6 +99,8 @@
   "<tmp>/data/cc/tf_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/ui_mcp.json",
+  "--mcp-config",
+  "<tmp>/data/cc/preview_mcp.json",
   "--permission-prompt-tool",
   "mcp__moonlet__approve",
   "--append-system-prompt",
@@ -119,7 +125,7 @@
   "--effort",
   "ultracode",
   "--allowedTools",
-  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,Workflow",
+  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list,Workflow",
   "--settings",
   "<tmp>/data/cc/hooks.json",
   "--plugin-dir",
@@ -130,6 +136,8 @@
   "<tmp>/data/cc/tf_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/ui_mcp.json",
+  "--mcp-config",
+  "<tmp>/data/cc/preview_mcp.json",
   "--permission-prompt-tool",
   "mcp__moonlet__approve",
   "--append-system-prompt",
@@ -152,7 +160,7 @@
   "--permission-mode",
   "acceptEdits",
   "--allowedTools",
-  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui",
+  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list",
   "--settings",
   "<tmp>/data/cc/hooks.json",
   "--plugin-dir",
@@ -163,6 +171,8 @@
   "<tmp>/data/cc/tf_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/ui_mcp.json",
+  "--mcp-config",
+  "<tmp>/data/cc/preview_mcp.json",
   "--permission-prompt-tool",
   "mcp__moonlet__approve",
   "--append-system-prompt",
@@ -185,7 +195,7 @@
   "--permission-mode",
   "acceptEdits",
   "--allowedTools",
-  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui",
+  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list",
   "--settings",
   "<tmp>/data/cc/hooks.json",
   "--plugin-dir",
@@ -196,6 +206,8 @@
   "<tmp>/data/cc/tf_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/ui_mcp.json",
+  "--mcp-config",
+  "<tmp>/data/cc/preview_mcp.json",
   "--permission-prompt-tool",
   "mcp__moonlet__approve",
   "--append-system-prompt",
@@ -221,7 +233,7 @@
   "--permission-mode",
   "acceptEdits",
   "--allowedTools",
-  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui",
+  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list",
   "--settings",
   "<tmp>/data/cc/hooks.json",
   "--plugin-dir",
@@ -232,6 +244,8 @@
   "<tmp>/data/cc/tf_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/ui_mcp.json",
+  "--mcp-config",
+  "<tmp>/data/cc/preview_mcp.json",
   "--permission-prompt-tool",
   "mcp__moonlet__approve",
   "--append-system-prompt",
@@ -487,7 +501,7 @@
   "--permission-mode",
   "acceptEdits",
   "--allowedTools",
-  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui",
+  "mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list",
   "--settings",
   "<tmp>/data/cc/hooks.json",
   "--plugin-dir",
@@ -502,6 +516,8 @@
   "<tmp>/data/cc/tf_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/ui_mcp.json",
+  "--mcp-config",
+  "<tmp>/data/cc/preview_mcp.json",
   "--mcp-config",
   "<tmp>/data/cc/worker/mcp/a.json",
   "--mcp-config",
@@ -591,6 +607,16 @@
   "-c",
   "mcp_servers.moonlet_ui.tool_timeout_sec=700",
   "-c",
+  "mcp_servers.moonlet_preview.command=\"<server>/.venv/bin/python\"",
+  "-c",
+  "mcp_servers.moonlet_preview.args=[\"-m\", \"moonlet_server.ccengine.preview_mcp\"]",
+  "-c",
+  "mcp_servers.moonlet_preview.env={PYTHONPATH = \"<server>\"}",
+  "-c",
+  "mcp_servers.moonlet_preview.env_vars=[\"MOONLET_CC_URL\", \"MOONLET_CC_HOOK_TOKEN\", \"MOONLET_CC_SESSION\", \"MOONLET_CC_TURN\"]",
+  "-c",
+  "mcp_servers.moonlet_preview.tool_timeout_sec=700",
+  "-c",
   "model=\"gpt-5\"",
   "-c",
   "model_reasoning_effort=\"high\"",
@@ -600,10 +626,10 @@
   "p"
  ],
  "grok_files": {
-  ".grok/config.toml": "# Moonlet 세션 엔진이 매 턴 다시 쓴다(DV-618). 고치지 말고 커밋하지 마라.\n\n[mcp_servers.moonlet]\ncommand = \"<server>/.venv/bin/python\"\nargs = [\"-m\", \"moonlet_server.ccengine.permission_mcp\"]\ntool_timeout_sec = 700\nenv = { PYTHONPATH = \"<server>\", MOONLET_CC_URL = \"${MOONLET_CC_URL}\", MOONLET_CC_HOOK_TOKEN = \"${MOONLET_CC_HOOK_TOKEN}\", MOONLET_CC_SESSION = \"${MOONLET_CC_SESSION}\", MOONLET_CC_TURN = \"${MOONLET_CC_TURN}\" }\n\n[mcp_servers.moonlet_tf]\ncommand = \"<server>/.venv/bin/python\"\nargs = [\"-m\", \"moonlet_server.ccengine.tf_mcp\"]\ntool_timeout_sec = 700\nenv = { PYTHONPATH = \"<server>\", MOONLET_CC_URL = \"${MOONLET_CC_URL}\", MOONLET_CC_HOOK_TOKEN = \"${MOONLET_CC_HOOK_TOKEN}\", MOONLET_CC_SESSION = \"${MOONLET_CC_SESSION}\", MOONLET_CC_TURN = \"${MOONLET_CC_TURN}\" }\n\n[mcp_servers.moonlet_ui]\ncommand = \"<server>/.venv/bin/python\"\nargs = [\"-m\", \"moonlet_server.ccengine.ui_mcp\"]\ntool_timeout_sec = 700\nenv = { PYTHONPATH = \"<server>\", MOONLET_CC_URL = \"${MOONLET_CC_URL}\", MOONLET_CC_HOOK_TOKEN = \"${MOONLET_CC_HOOK_TOKEN}\", MOONLET_CC_SESSION = \"${MOONLET_CC_SESSION}\", MOONLET_CC_TURN = \"${MOONLET_CC_TURN}\" }\n"
+  ".grok/config.toml": "# Moonlet 세션 엔진이 매 턴 다시 쓴다(DV-618). 고치지 말고 커밋하지 마라.\n\n[mcp_servers.moonlet]\ncommand = \"<server>/.venv/bin/python\"\nargs = [\"-m\", \"moonlet_server.ccengine.permission_mcp\"]\ntool_timeout_sec = 700\nenv = { PYTHONPATH = \"<server>\", MOONLET_CC_URL = \"${MOONLET_CC_URL}\", MOONLET_CC_HOOK_TOKEN = \"${MOONLET_CC_HOOK_TOKEN}\", MOONLET_CC_SESSION = \"${MOONLET_CC_SESSION}\", MOONLET_CC_TURN = \"${MOONLET_CC_TURN}\" }\n\n[mcp_servers.moonlet_tf]\ncommand = \"<server>/.venv/bin/python\"\nargs = [\"-m\", \"moonlet_server.ccengine.tf_mcp\"]\ntool_timeout_sec = 700\nenv = { PYTHONPATH = \"<server>\", MOONLET_CC_URL = \"${MOONLET_CC_URL}\", MOONLET_CC_HOOK_TOKEN = \"${MOONLET_CC_HOOK_TOKEN}\", MOONLET_CC_SESSION = \"${MOONLET_CC_SESSION}\", MOONLET_CC_TURN = \"${MOONLET_CC_TURN}\" }\n\n[mcp_servers.moonlet_ui]\ncommand = \"<server>/.venv/bin/python\"\nargs = [\"-m\", \"moonlet_server.ccengine.ui_mcp\"]\ntool_timeout_sec = 700\nenv = { PYTHONPATH = \"<server>\", MOONLET_CC_URL = \"${MOONLET_CC_URL}\", MOONLET_CC_HOOK_TOKEN = \"${MOONLET_CC_HOOK_TOKEN}\", MOONLET_CC_SESSION = \"${MOONLET_CC_SESSION}\", MOONLET_CC_TURN = \"${MOONLET_CC_TURN}\" }\n\n[mcp_servers.moonlet_preview]\ncommand = \"<server>/.venv/bin/python\"\nargs = [\"-m\", \"moonlet_server.ccengine.preview_mcp\"]\ntool_timeout_sec = 700\nenv = { PYTHONPATH = \"<server>\", MOONLET_CC_URL = \"${MOONLET_CC_URL}\", MOONLET_CC_HOOK_TOKEN = \"${MOONLET_CC_HOOK_TOKEN}\", MOONLET_CC_SESSION = \"${MOONLET_CC_SESSION}\", MOONLET_CC_TURN = \"${MOONLET_CC_TURN}\" }\n"
  },
  "kimi_files": {
-  ".kimi-code/mcp.json": "{\n  \"//\": \"Moonlet 세션 엔진이 매 턴 다시 쓴다(DV-654). 고치지 말고 커밋하지 마라.\",\n  \"mcpServers\": {\n    \"moonlet\": {\n      \"command\": \"<server>/.venv/bin/python\",\n      \"args\": [\n        \"-m\",\n        \"moonlet_server.ccengine.permission_mcp\"\n      ],\n      \"env\": {\n        \"PYTHONPATH\": \"<server>\"\n      },\n      \"toolTimeoutMs\": 700000\n    },\n    \"moonlet_tf\": {\n      \"command\": \"<server>/.venv/bin/python\",\n      \"args\": [\n        \"-m\",\n        \"moonlet_server.ccengine.tf_mcp\"\n      ],\n      \"env\": {\n        \"PYTHONPATH\": \"<server>\"\n      },\n      \"toolTimeoutMs\": 700000\n    },\n    \"moonlet_ui\": {\n      \"command\": \"<server>/.venv/bin/python\",\n      \"args\": [\n        \"-m\",\n        \"moonlet_server.ccengine.ui_mcp\"\n      ],\n      \"env\": {\n        \"PYTHONPATH\": \"<server>\"\n      },\n      \"toolTimeoutMs\": 700000\n    }\n  }\n}\n"
+  ".kimi-code/mcp.json": "{\n  \"//\": \"Moonlet 세션 엔진이 매 턴 다시 쓴다(DV-654). 고치지 말고 커밋하지 마라.\",\n  \"mcpServers\": {\n    \"moonlet\": {\n      \"command\": \"<server>/.venv/bin/python\",\n      \"args\": [\n        \"-m\",\n        \"moonlet_server.ccengine.permission_mcp\"\n      ],\n      \"env\": {\n        \"PYTHONPATH\": \"<server>\"\n      },\n      \"toolTimeoutMs\": 700000\n    },\n    \"moonlet_tf\": {\n      \"command\": \"<server>/.venv/bin/python\",\n      \"args\": [\n        \"-m\",\n        \"moonlet_server.ccengine.tf_mcp\"\n      ],\n      \"env\": {\n        \"PYTHONPATH\": \"<server>\"\n      },\n      \"toolTimeoutMs\": 700000\n    },\n    \"moonlet_ui\": {\n      \"command\": \"<server>/.venv/bin/python\",\n      \"args\": [\n        \"-m\",\n        \"moonlet_server.ccengine.ui_mcp\"\n      ],\n      \"env\": {\n        \"PYTHONPATH\": \"<server>\"\n      },\n      \"toolTimeoutMs\": 700000\n    },\n    \"moonlet_preview\": {\n      \"command\": \"<server>/.venv/bin/python\",\n      \"args\": [\n        \"-m\",\n        \"moonlet_server.ccengine.preview_mcp\"\n      ],\n      \"env\": {\n        \"PYTHONPATH\": \"<server>\"\n      },\n      \"toolTimeoutMs\": 700000\n    }\n  }\n}\n"
  },
  "mcp_servers": {
   "moonlet": {
@@ -631,6 +657,16 @@
    "args": [
     "-m",
     "moonlet_server.ccengine.ui_mcp"
+   ],
+   "env": {
+    "PYTHONPATH": "<server>"
+   }
+  },
+  "moonlet_preview": {
+   "command": "<server>/.venv/bin/python",
+   "args": [
+    "-m",
+    "moonlet_server.ccengine.preview_mcp"
    ],
    "env": {
     "PYTHONPATH": "<server>"

@@ -1377,7 +1377,7 @@ def _sess(**kw):
 
 
 TOOLS = ("mcp__moonlet__ask_choice,mcp__moonlet_tf__send,mcp__moonlet_tf__show,mcp__moonlet_tf__inbox,mcp__moonlet_tf__answer,mcp__moonlet_tf__cancel,"
-         "mcp__moonlet_ui__check_ui")
+         "mcp__moonlet_ui__check_ui,mcp__moonlet_preview__open,mcp__moonlet_preview__close,mcp__moonlet_preview__list")
 
 
 def _all(argv, flag):
@@ -1392,7 +1392,7 @@ def test_argv_default_order_and_context(cfg, monkeypatch):
     argv = e._argv(_sess(), resume=False)
     assert _all(argv, "--plugin-dir") == [str(worker.PACKAGE_DIR)]
     # 승인 서버와 tf 창구는 따로(LEADER-484), 답 꾸미기 검사도 따로(LEADER-1014)
-    assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(e.tf_mcp_file), str(e.ui_mcp_file)]
+    assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(e.tf_mcp_file), str(e.ui_mcp_file), str(e.preview_mcp_file)]
     assert "--strict-mcp-config" not in argv  # 레포 .mcp.json도 함께 붙는다
     assert _all(argv, "--allowedTools") == [TOOLS] and "--effort" not in argv
     pos = [argv.index(f) for f in ("--settings", "--plugin-dir", "--mcp-config", "--permission-prompt-tool",
@@ -1430,7 +1430,7 @@ def test_argv_user_overlay_merges_and_hot_reloads(cfg, monkeypatch):
     argv = e._argv(_sess(), resume=False)
     assert _all(argv, "--plugin-dir") == [str(worker.PACKAGE_DIR), str(w), str(w / "plugins/b-plugin")]
     assert (w / ".claude-plugin/plugin.json").is_file()
-    assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(e.tf_mcp_file), str(e.ui_mcp_file), str(w / "mcp/a.json"), str(w / "mcp/b.json"), "/x/one.json", "/x/two.json"]
+    assert _all(argv, "--mcp-config") == [str(e.mcp_file), str(e.tf_mcp_file), str(e.ui_mcp_file), str(e.preview_mcp_file), str(w / "mcp/a.json"), str(w / "mcp/b.json"), "/x/one.json", "/x/two.json"]
     ctx = _all(argv, "--append-system-prompt")[0]
     # 공통 층(에이전트 프로필, LEADER-935) → 패키지 → 사용자
     assert (worker.PACKAGE_DIR / "context.md").read_text().strip() + "\n\n사용자 규칙 하나" in ctx and ctx.endswith("\n\n사용자 규칙 하나")

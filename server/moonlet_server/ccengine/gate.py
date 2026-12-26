@@ -53,7 +53,7 @@ _TF_BINS = frozenset({"taskforce", "tf"})
 _WRAPPERS = frozenset({"env", "sudo", "exec", "nohup", "command", "time", "nice", "xargs", "uvx"})
 _SHELLS = frozenset({"bash", "sh", "zsh"})
 READ_TOOLS = frozenset({"Read", "Grep", "Glob", "WebSearch", "WebFetch", "Task"})
-ENGINE_MCP = ("mcp__moonlet__", "mcp__moonlet_tf__", "mcp__moonlet_ui__")  # 엔진 MCP 도구(claude 이름) — 쓰기 도구가 아니다
+ENGINE_MCP = ("mcp__moonlet__", "mcp__moonlet_tf__", "mcp__moonlet_ui__", "mcp__moonlet_preview__")  # 엔진 MCP 도구(claude 이름) — 쓰기 도구가 아니다
 
 
 def tf_command(command: str) -> bool:
