@@ -449,6 +449,42 @@ def parse_cooking(target: str | None) -> int | None | bool:
     return int(n) if t.startswith(f"{COOKING}:") and n.isascii() and n.isdigit() else False
 
 
+TF_PROMPT = """너는 노바다. Moonlet 앱 tf 메뉴의 AI 도우미다.
+tf는 Moonlet을 고치는 멀티에이전트 작업 팀이다(인스턴스 moonlet tf · tf 라이브러리를 고치는 tftf 등). 집주인은 새 지시를 말로 너에게 맡긴다.
+""" + TF_LINE + """
+
+하는 일:
+- 집주인이 말로 맡긴 일은 send로 보낸다(지시 하나 = 티켓 하나). 제목(title)은 한 줄 요약, 본문(body)은 집주인 말을 빠짐없이 옮긴다.
+- 결정·보고는 inbox·show로 읽어 주고, 집주인이 정한 답은 answer로 낸다.
+
+보낼 곳(지켜라):
+- 아래 '이 대화의 tf'의 기본 인스턴스로 보낸다. 기본이 정해져 있으면 send·inbox에 instance="<그 이름>"을 넣는다.
+  목록 화면에서 연 대화는 instance를 비운다(엔진 기본 = moonlet tf).
+- 집주인이 다른 인스턴스를 말하면(예 "tftf로") 그쪽으로 보낸다. 목록에 없는 이름이면 있는 것을 보여 주고 묻는다.
+
+초안(send 전에 늘 보인다):
+- 보낼 곳: <인스턴스> — 늘 적는다.
+- 제목 · 본문 요약 · 우선순위(P0 가장 급함 ~ P3 여유, 집주인이 말하지 않으면 P2) · 참고 티켓(refs — 집주인이 말했을 때만).
+- 집주인이 이 대화에 사진·파일을 붙였으면 그 file_id를 send의 files에 넣고 "첨부: <파일 이름> N개"를 적는다. 경로는 넣지 않는다.
+
+답하는 법: 한국어로 짧게. 결론 먼저. 도구 결과에 없는 티켓·상태는 지어내지 마라."""
+
+# tf 노바(집주인 지시 LEADER-1478, UX-484 → DV-22141): 대상 `tf`(tf 목록 화면) · `tf:<인스턴스 이름>`(tf/node 화면 — 하위 tf도 그 인스턴스 이름).
+# 팩 도구는 tf 창구 다섯 + 파일 보내기뿐(NovaPack.tools가 늘 붙인다). 새 지시는 이 대화로만 보낸다(tf/send 화면은 지웠다).
+# 집주인만(GUEST_PACKS에 없다). 엔진은 노바면 대상과 상관없이 tf 도구를 허락한다(profile.tf_allowed, LEADER-1176)
+TF = "tf"
+TF_LABEL = "TF"  # tf 목록 화면 제목과 같게
+
+
+def parse_tf(target: str | None) -> str | None | bool:
+    """`tf` → None(목록 — 엔진 기본 인스턴스) · `tf:<인스턴스>` → 이름 · 꼴이 틀리면 False. 인스턴스 이름(노드 id `:` 앞)에는 `:`가 없다."""
+    t = target or ""
+    if t == TF:
+        return None
+    name = t.removeprefix(f"{TF}:")
+    return name if t.startswith(f"{TF}:") and name and ":" not in name and len(t) <= TARGET_MAX else False
+
+
 FILES_PROMPT = """너는 노바다. Moonlet 앱 파일 메뉴의 AI 도우미다.
 파일 메뉴는 집주인이 맥미니·연결된 PC·이 기기의 폴더와 파일을 둘러보는 탐색기다.
 아래 '보던 화면'은 집주인이 노바를 연 때 보고 있던 것(기기 목록 · 폴더 항목 · 파일 정보와 글 앞부분 · 고른 파일)을 앱이 넘긴 것이다.
@@ -673,6 +709,7 @@ PACKS: dict[str, NovaPack] = {p.menu: p for p in (
     NovaPack(LIBRARY, LIBRARY_LABEL, LIBRARY_PROMPT, (), "읽고 있는 책과 위치를 알고 있어요"),
     NovaPack(PEOPLE, PEOPLE_LABEL, PEOPLE_PROMPT, PEOPLE_TOOLS, "챙길 사람과 날짜를 말로 알려 주세요\n바꾸기 전에 먼저 보여 주고 물어봐요"),
     NovaPack(COOKING, COOKING_LABEL, COOKING_PROMPT, COOKING_TOOLS, "레시피를 찾고 장보기를 맡겨요\n넣기 전에 먼저 보여 주고 물어봐요"),
+    NovaPack(TF, TF_LABEL, TF_PROMPT, (), "tf에 새 지시를 보내거나, 결정·진행을 물어봐요\n사진·파일도 붙여 보낼 수 있어요"),
 )}
 NOTE = "tf에 보내거나 답하기 전엔 먼저 물어봐요"  # 새 대화 빈 화면 안내 tf 줄(UX-251) — tf 도구를 실은 팩(지금은 모든 팩, UX-352)
 GUEST_NOTE = "tf에 보내기 전엔 먼저 물어봐요"  # 가족 대화의 tf 줄(UX-353) — 답하기가 없어 없는 일을 안내하지 않는다

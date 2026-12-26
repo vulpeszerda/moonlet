@@ -280,7 +280,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   엔진 DB를 SQLite 읽기 전용(`mode=ro`)으로 열고, 대상은 늘 griffin 소속(노바·tf 모듈 대화는 안 나온다).
   + tf 창구 `moonlet_tf` 다섯(send·show·inbox·answer·cancel — 그리핀 세션과 같은 `tf_mcp.py`). 기본은 moonlet tf, tftf는 `instance="tftf"`.
   send·answer는 초안을 대화에 보이고 집주인 확인 말(`owner_said`, 원문)이 있어야 나간다(LEADER-753·769, 확인 카드 없음). 경유는 `--via="노바 대화 N"`,
-  파일은 못 붙인다(엔진이 거절). 보고·결정은 그 노바 대화로 돌아온다(그리핀과 같은 깨우기 — 엔진을 다시 켠 뒤 메시지가 없어 하네스가 없으면 알림만 남긴다).
+  파일은 tf 팩 대화에서 올린 업로드 file_id만 붙는다(그 밖 노바·경로·가족 대화는 엔진이 거절, `tflink._nova_files_error`). 보고·결정은 그 노바 대화로 돌아온다(그리핀과 같은 깨우기 — 엔진을 다시 켠 뒤 메시지가 없어 하네스가 없으면 알림만 남긴다).
   tf 규칙 맥락은 `ccengine/tf_rules.md`(tf 도구를 실은 턴에만 프로필 맥락 층에 붙는다).
 - **주식 팩**(LEADER-1141, UX-334 — 주식 메뉴의 옛 경계 "노바 팩을 만들지 않는다"(AR-56)를 집주인이 바꿈): 대상 `stock`(홈 앱 바) · `stock:<종목 코드>`(종목 앱 바), 집주인만.
   엔진 MCP `moonlet_stock`(`ccengine/stock_mcp.py` → 훅 `/v1/hook/stock` `stockdesk.py` → 서버 로컬 창구 `rc_local.py` `/stock/*` → `ui/screens/stock_nova.py`):
@@ -305,6 +305,10 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   list_people · check_dates(서버 계산 양력 날짜 — 노바는 짓지 않는다) · save_person · delete_person · save_tone · delete_tone. 쓰기는 owner_said가 그 대화 사람 말에 있어야 돈다.
   선물·초안은 노바가 아니라 서버 예약(`people/scheduler.py`, 8:55 D-14 AI 한 번 · 9:00 집주인 Android 알림)과 카드 [지금 만들기]·[다시 쓰기]가 만든다(`people/gifts.py`).
   음력 → 양력은 `people/dates.py`(`korean-lunar-calendar`, 인터넷 없음): 윤달 → 평달, 작은달 30 → 29, 2/29 → 평년 2/28.
+- **tf 팩**(집주인 지시 LEADER-1478, UX-484): 대상 `tf`(tf 목록 앱 바) · `tf:<인스턴스>`(`tf/node` 앱 바 — 하위 tf 화면도 그 인스턴스 이름), 집주인만.
+  새 지시는 이 대화로만 보낸다(옛 `tf/send` 화면·[새 지시 보내기]는 지웠다). 팩 도구는 tf 창구 다섯 + 파일 보내기뿐. 맥락은 루트 인스턴스 목록과 기본 보낼 곳(`nova._tf_context`).
+  노바 중 이 팩만 사진·파일을 올린다: 화면 칸 `input.attach`(`cc_view._extra_slots`)·새 대화 `composer.attach` → 엔진 `profile.nova_attach_allowed`가 이 대상만 받고,
+  모델에는 경로 대신 file_id를 알린다(`runner._send_scoped`). 노바는 그 file_id를 tf send·answer의 files로만 넘긴다.
 - **파일 보내기**(LEADER-1304): 집주인 노바 팩 모두(`NovaPack.share_tools`, 가족 대화는 뺌)에 엔진 MCP `moonlet_share`의 save_file(name, content).
   `ccengine/share_mcp.py` → 훅 `/v1/hook/share` `Engine.share_file`이 글 내용(HTML·SVG·MD·CSV·JSON·TXT, 2MB까지)을 그 대화 outbox에 쓰고 `file` 줄(📎 [받기])을 낸다 —
   그리핀 moonlet-files와 같은 줄. [받기]는 그릴 때마다 집주인 앞으로 새로 서명한 `/api/cc/file` 링크라 대화를 나중에 열어도 되고, HTML은 inline·sandbox로 열린다.
@@ -335,7 +339,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 - 이 맥에서 도는 tf(taskforce, `vulpeszerda/taskforce-engine`) 인스턴스의 모듈 상태·티켓을 보고, 루트 tf의 사람 inbox(`@up`)를
   처리한다. 전부 SDUI 화면(`ui/screens/tf.py`): `tf`(루트 목록) → `tf/node`(요약·inbox·모듈·하위 tf·내 지시) → `tf/module` →
-  `tf/ticket`(본문·답하기·취소·진행 스레드·로그) · `tf/send` · `tf/log` · `tf/access`(집주인).
+  `tf/ticket`(본문·답하기·취소·진행 스레드·로그) · `tf/log` · `tf/access`(집주인). 새 지시는 `tf`·`tf/node` 앱 바 [노바](tf 노바 팩, 집주인만)로 보낸다.
 - **tf를 import하지 않는다**(인스턴스마다 버전이 다를 수 있음). `tf.py`가 노드 목록(`~/.config/taskforce/nodes.toml`, 엔진이
   스스로 등록 — tf #78)에 적힌 그 인스턴스의 `cli`를 subprocess로 불러 JSON을 받는다(tf #79): `ticket board|show -- <path> …`,
   답하기·일괄 확인은 `ticket apply`(보류는 코멘트만, 보고 코멘트는 Leader 피드백으로 가는 tf 규칙을 그대로 탐), 처리 명령엔

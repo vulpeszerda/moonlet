@@ -203,6 +203,17 @@ def tf_allowed(scope: str | None, target: str | None) -> bool:
     return (scope or GRIFFIN) == GRIFFIN or scope == NOVA
 
 
+NOVA_TF = "tf"  # tf 메뉴 노바 대상(서버 nova_packs.TF와 같다): `tf` · `tf:<인스턴스>`
+
+
+def nova_attach_allowed(scope: str | None, target: str | None) -> bool:
+    """사진·파일을 올릴 수 있는 griffin 밖 대화: tf 메뉴 노바(`tf`·`tf:<인스턴스>`)만(LEADER-1478, UX-484 — 옛 tf/send 화면의 첨부를
+    이 대화로 옮겼다). 올린 파일은 tf send·answer의 files(업로드 file_id)로만 쓴다. 다른 노바·tf 모듈 대화는 지금처럼 거절."""
+    t = target or ""
+    name = t.removeprefix(f"{NOVA_TF}:")
+    return scope == NOVA and (t == NOVA_TF or (t.startswith(f"{NOVA_TF}:") and bool(name) and ":" not in name))
+
+
 def news_allowed(scope: str | None, target: str | None) -> bool:
     """브리핑 구성 쓰기(`/v1/hook/news`)를 쓸 수 있는 세션: 노바 브리핑 홈 대상(정확히 `news`)만. 그리핀 세션도 안 된다."""
     return scope == NOVA and (target or "") in NOVA_NEWS_TARGETS

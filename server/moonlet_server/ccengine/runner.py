@@ -578,7 +578,7 @@ class Engine:
         allowed = p.backends or tuple(BACKENDS)
         if backend not in allowed or backend not in BACKENDS:
             raise EngineError("bad_backend", f"이 대화는 {'·'.join(BACKENDS[b].label for b in allowed if b in BACKENDS)}로만 돌아요", 400)
-        if files or worktree or tf_root:
+        if (files and not profile.nova_attach_allowed(scope, target)) or worktree or tf_root:  # 파일은 tf 노바만(UX-484)
             raise EngineError("bad_option", "이 대화는 파일·worktree·tf 잇기를 받지 않아요", 400)
         if not text.strip():
             raise EngineError("empty", "메시지를 적어 주세요", 400)
@@ -600,7 +600,7 @@ class Engine:
             return self.command_result(*command)
         self._scopes[s["id"]] = scope
         self.harnesses[s["id"]] = h
-        self.send_message(s["id"], text, context=context, origin=origin)
+        self.send_message(s["id"], text, files=files, context=context, origin=origin)
         return self.summary(self.store.session(s["id"]))
 
     def _check_harness(self, h: dict | None, scope: str, target: str = "") -> dict:
@@ -743,7 +743,7 @@ class Engine:
         """griffin 밖 소속 세션의 메시지: 하네스를 바꾸고(모델이 바뀌었으면 세션 모델도), 맥락을 붙인 글로 줄 선다.
         답하는 중이면 그리핀처럼 대기 말풍선으로(LEADER-656) — 맥락은 그 말풍선의 글과 함께 기다린다."""
         sid = s["id"]
-        if files:
+        if files and not profile.nova_attach_allowed(s["scope"], s["scope_target"]):
             raise EngineError("bad_option", "이 대화는 파일을 받지 않아요", 400)
         if not text.strip():
             raise EngineError("empty", "메시지를 적어 주세요", 400)
@@ -752,16 +752,26 @@ class Engine:
                 return True
             if any(e["data"].get("cid") == cid for e in self.store.events_of(sid, ("user",))):
                 return False
+        # tf 노바(UX-484): 올린 파일을 이 대화 폴더로 옮기고, 모델에는 경로 대신 file_id(= 업로드 폴더의 이름)만 알린다 —
+        # 노바는 파일을 읽지 않고 tf send·answer의 files로 넘긴다(tflink._nova_files_error가 이 대화 업로드만 받는다)
+        paths = [self._upload_path(sid, f) for f in files or []]
+        if paths:
+            text_for_model = text + "\n\n## 집주인이 이 메시지에 붙인 파일(tf에 보낼 때 files에 이 file_id를 넣는다)\n" + "\n".join(
+                f"- file_id `{p.name}` — {p.name.split('-', 1)[-1]}" for p in paths)
+        else:
+            text_for_model = text
         if harness is not None:
             h = self._check_harness(harness, s["scope"], s["scope_target"])
             self.harnesses[sid] = h
             # 대화에서 모델을 고르는 프로필(노바)은 세션에 고른 값이 앞선다 — 하네스 기본 모델로 덮지 않는다(LEADER-934)
             if not profile.of(s["scope"]).switchable and h["model"] != s["model"]:
                 self.store.update_session(sid, model=h["model"])
-        prompt = f"{context}\n\n# 이번 질문\n{text}" if context.strip() else text
+        prompt = f"{context}\n\n# 이번 질문\n{text_for_model}" if context.strip() else text_for_model
         running = sid in self.tasks and not self.tasks[sid].done()
         busy = running and self._answered_turn(sid, prompt) is None
         data = {"text": text, "queued": busy, **({"cid": cid} if cid else {}), **({"origin": origin} if origin else {})}
+        if paths:  # 대화 줄 첨부 칩(그리핀 send_message와 같은 꼴)
+            data["files"] = [{"name": p.name.split("-", 1)[-1], "path": str(p)} for p in paths]
         # 파일 노바: 붙인 맥락('보던 화면')을 남긴다 — 읽기의 why=pointed 근거(filesdesk, UX-435). 대화 줄에는 안 보인다
         if context.strip() and profile.files_allowed(s["scope"], s["scope_target"]):
             data["seen"] = context[:SEEN_MAX]

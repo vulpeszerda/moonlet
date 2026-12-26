@@ -495,7 +495,15 @@ def slots(s: dict) -> frozenset[str]:
         drop.add("input.plus")
     if is_roleplay(s):  # 롤플레이 메뉴 세션(UX 명세 DV-5532 4절) — 상황극에 쓸 일 없는 칸
         drop |= ROLEPLAY_DROP
-    return p.capabilities - drop
+    return (p.capabilities | _extra_slots(s)) - drop
+
+
+def _extra_slots(s: dict) -> frozenset[str]:
+    """소속 선언 밖에서 대상 하나에만 더하는 칸: tf 메뉴 노바(`tf`·`tf:<인스턴스>`)의 사진·파일 붙이기(LEADER-1478, UX-484 —
+    옛 tf/send 화면의 첨부를 이 대화로 옮겼다). 엔진도 같은 대상만 받는다(ccengine profile.nova_attach_allowed)."""
+    if chat_plugins.scope_of(s) == chat_plugins.NOVA and nova_packs.pack(s.get("scope_target") or s.get("target")) is nova_packs.PACKS[nova_packs.TF]:
+        return frozenset({"input.attach"})
+    return frozenset()
 
 
 # 롤플레이 대화에서 빼는 칸(UX 명세 DV-5532 4절): 브랜치(롤플레이 레포가 흐트러짐)·[+] 작업 위치·`!` 셸·tf 띠·예약·

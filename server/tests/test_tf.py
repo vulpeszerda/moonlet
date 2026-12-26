@@ -56,7 +56,7 @@ def test_owner_sees_all_screens(env):
         ("tf", {}), ("tf/node", {"node": "tftf:/"}), ("tf/node", {"node": "tftf:/DV"}),
         ("tf/module", {"node": "tftf:/", "addr": "/DV"}), ("tf/module", {"node": "tftf:/", "addr": "/AU"}),
         ("tf/ticket", {"node": "tftf:/", "t": "UP-10"}), ("tf/log", {"node": "tftf:/", "run": "R-12"}),
-        ("tf/send", {"node": "tftf:/"}), ("tf/access", {}), ("tf/past", {"node": "tftf:/"}), ("tf/flows", {"node": "tftf:/"}),
+        ("tf/access", {}), ("tf/past", {"node": "tftf:/"}), ("tf/flows", {"node": "tftf:/"}),
     ]
     for route, params in routes:
         r = screen(client, owner, route, **params)
@@ -90,20 +90,31 @@ def card_rows(data):
     return asks, len(live), send, card
 
 
-def test_root_card_opens_decisions_and_send(env):
-    # 목록 카드에서 결정 답하기·새 지시를 바로 시작한다(issue #127): 결정 줄 최대 2, 결정이 있으면 처리 중 1줄
+NOVA_CHAT = {"type": "navigate", "route": "chat/new", "params": {"scope": "nova", "target": "tf"}}
+
+
+def nova_buttons(page: dict) -> list[dict]:
+    return [a for a in page.get("actions") or [] if a.get("glyph") == "nova"]
+
+
+def test_root_card_opens_decisions(env):
+    # 목록 카드에서 결정 답하기를 바로 시작한다(issue #127): 결정 줄 최대 2, 결정이 있으면 처리 중 1줄.
+    # 새 지시는 앱 바 [노바](대상 tf)로 — 카드의 [새 지시 보내기]는 뺐다(LEADER-1478, UX-484)
     from test_ui_snapshot import BOARD_FULL, _inbox, _post
 
     client, bin_dir = env
     owner = login(client, OWNER)
-    asks, live, send, card = card_rows(_post(client, owner, "tf", {}).json())
+    page = _post(client, owner, "tf", {}).json()
+    asks, live, send, card = card_rows(page)
     assert asks == ["UP-10"] and live == 1  # 결정 1(보고 2건은 빠짐), 처리 중 1
-    assert send and send[0]["variant"] == "tonal" and send[0]["action"] == {"type": "navigate", "route": "tf/send", "params": {"node": "tftf:/"}}
+    assert send == [] and not any(n.get("key", "").endswith("/send") for n in walk(card["children"]))
     assert card["click"]["route"] == "tf/node"
+    assert [a["action"] for a in page["actions"]] == [NOVA_CHAT]  # ⋮ 없는 화면이라 노바 하나(맨 오른쪽)
+    assert nova_buttons(page)[0]["description"] == "노바에게 묻기"
 
     (bin_dir / "data.json").write_text(json.dumps({"board": BOARD_FULL, "show": SHOW}, ensure_ascii=False))
     asks, live, send, _ = card_rows(_post(client, owner, "tf", {}).json())
-    assert asks == ["UP-10", "UP-12"] and live == 1 and send  # 처리 중 4건이어도 결정이 있으니 1줄
+    assert asks == ["UP-10", "UP-12"] and live == 1 and not send  # 처리 중 4건이어도 결정이 있으니 1줄
 
     board = {**BOARD_FULL, "inbox": BOARD_FULL["inbox"] + [_inbox("UP-14", "decision", "셋째 결정", ["채택", "기각"])]}
     (bin_dir / "data.json").write_text(json.dumps({"board": board, "show": SHOW}, ensure_ascii=False))
@@ -113,7 +124,7 @@ def test_root_card_opens_decisions_and_send(env):
     board = {**BOARD_FULL, "inbox": [t for t in BOARD_FULL["inbox"] if t["kind"] == "report"]}
     (bin_dir / "data.json").write_text(json.dumps({"board": board, "show": SHOW}, ensure_ascii=False))
     asks, live, send, _ = card_rows(_post(client, owner, "tf", {}).json())
-    assert asks == [] and live == 2 and send  # 결정이 없으면 처리 중 2줄
+    assert asks == [] and live == 2 and not send  # 결정이 없으면 처리 중 2줄
 
 
 def test_module_row_wraps_long_pill(env):
@@ -485,9 +496,6 @@ def test_positional_text_cannot_become_option(env):
     assert r.status_code == 200, r.text
     [args] = [c["args"] for c in calls(bin_dir) if "note" in c["args"]]
     assert args[args.index("--") + 2:] == ["UP-10", "--drop 장난"]
-    action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "-x 지시", "priority": "P1", "refs": "up-3 DV-1"})
-    args = calls(bin_dir)[-1]["args"]
-    assert "--priority=P1" in args and "--refs=UP-3,DV-1" in args and args[args.index("--") + 2:] == ["-x 지시"]
 
 
 def test_prefixed_ticket_ids_are_accepted():
@@ -513,15 +521,23 @@ def test_invalid_ids_and_readonly_nodes_are_rejected(env):
     assert "새 지시" not in sub and "ack" not in sub
 
 
-def test_send_button_is_node_screen_fab(env):
+def test_node_screen_nova_instead_of_send_fab(env):
+    # 새 지시는 앱 바 [노바](대상 tf:<인스턴스>)로 — 실행 중 tf에는 떠 있는 버튼이 없다(LEADER-1478, UX-484). [노바]는 [⋮] 왼쪽
+    from test_ui_snapshot import UI
     client, _ = env
     owner = login(client, OWNER)
-    page = client.post("/api/ui/screen", json={"route": "tf/node", "params": {"node": "tftf:/"}}, headers=owner | CHAT_UI).json()
-    assert page["fab"]["label"] == "새 지시 보내기"
-    assert page["fab"]["action"] == {"type": "navigate", "route": "tf/send", "params": {"node": "tftf:/"}}
-    assert not any(n.get("label") == "새 지시 보내기" for n in walk(page["body"]))  # 본문에는 다시 두지 않는다
-    sub = client.post("/api/ui/screen", json={"route": "tf/node", "params": {"node": "tftf:/DV"}}, headers=owner | CHAT_UI).json()
-    assert "fab" not in sub and not any(n.get("label") == "새 지시 보내기" for n in walk(sub["body"]))
+    page = client.post("/api/ui/screen", json={"route": "tf/node", "params": {"node": "tftf:/"}}, headers=owner | UI).json()
+    assert "fab" not in page and not any(n.get("label") == "새 지시 보내기" for n in walk(page["body"]))
+    acts = page["actions"]
+    assert acts[0]["glyph"] == "nova" and acts[0]["action"] == {"type": "navigate", "route": "chat/new",
+                                                                   "params": {"scope": "nova", "target": "tf:tftf"}}
+    assert len(acts) == 2 and acts[1]["description"] == "tf 메뉴"  # ⋮ 이 오른쪽
+    # 하위 tf 화면에도 같은 버튼 — 대상은 그 인스턴스 이름(보내기는 루트로 간다)
+    sub = client.post("/api/ui/screen", json={"route": "tf/node", "params": {"node": "tftf:/DV"}}, headers=owner | UI).json()
+    assert "fab" not in sub and nova_buttons(sub)[0]["action"]["params"]["target"] == "tf:tftf"
+    # 노바 문양을 못 그리는 옛 앱(렌더러 33)에는 노바 없이 ⋮만
+    old = client.post("/api/ui/screen", json={"route": "tf/node", "params": {"node": "tftf:/"}}, headers=owner | {"X-Moonlet-UI": "33"}).json()
+    assert not nova_buttons(old) and [a["description"] for a in old["actions"]] == ["tf 메뉴"]
 
 
 def _section_titles(body):
@@ -633,7 +649,8 @@ def test_tf_lists_have_grouped_row_keys(env, caplog):
     home = {n["key"]: n for n in got[("tf", None, None)]["body"]}
     assert {"node:tftf:/", "node:other:/"} <= set(home)
     home = home["node:tftf:/"]
-    assert {"tftf://stats", "tftf://asks", "tftf://send"} <= {c.get("key") for c in home["children"]}
+    keys = {c.get("key") for c in home["children"]}
+    assert {"tftf://stats", "tftf://asks"} <= keys and "tftf://send" not in keys  # [새 지시 보내기]는 뺐다(UX-484)
 
 
 def test_stalled_only_when_engine_cannot_move_it(env):
@@ -1809,131 +1826,6 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
 UI2 = {"X-Moonlet-UI": "2"}
 REF_IMG = "sha256:" + "a" * 64
 REF_HTML = "sha256:" + "b" * 64
-
-
-def test_send_with_images_passes_attach_and_cleans_up(env):
-    client, bin_dir = env
-    owner = login(client, OWNER)
-    images = [{"name": "cap.png", "mime": "image/png", "data": base64.b64encode(PNG).decode()},
-              {"name": "b.jpg", "mime": "image/jpeg", "data": base64.b64encode(b"jpeg").decode()}]
-    r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "버튼 위치가 이상해", "images": images})
-    assert r.status_code == 200, r.text
-    assert "첨부 2개" in json.dumps(r.json(), ensure_ascii=False)
-    args = calls(bin_dir)[-1]["args"]
-    attach = [a.split("=", 1)[1] for a in args if a.startswith("--attach=")]
-    assert [os.path.basename(p) for p in attach] == ["cap.png", "b.jpg"]
-    assert args[args.index("--") + 2:] == ["버튼 위치가 이상해"]
-    assert (bin_dir / "sent-cap.png").read_bytes() == PNG
-    assert not any(os.path.exists(p) for p in attach)  # 보낸 뒤 지운다
-
-
-def test_send_takes_any_file_kind(env):
-    # 이미지만 받던 허용 목록을 없앴다(LEADER-469): 사진 선택기(images)와 파일 선택기(files)를 합쳐 tf에 이름 그대로 붙인다.
-    # 사진 선택기는 고를 때마다 image-1부터 이름을 붙여 겹칠 수 있다 — 겹쳐도 둘 다 간다.
-    client, bin_dir = env
-    owner = login(client, OWNER)
-    pdf = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj<<>>endobj\n"
-    photos = [{"name": "image-1.jpeg", "mime": "image/jpeg", "data": base64.b64encode(b"jpeg").decode()}]
-    files = [{"name": "견적서 11월.pdf", "mime": "application/pdf", "data": base64.b64encode(pdf).decode()},
-             {"name": "../../etc/x.zip", "mime": "application/zip", "data": base64.b64encode(b"PK\x03\x04").decode()},
-             {"name": "image-1.jpeg", "mime": "image/jpeg", "data": base64.b64encode(b"other").decode()}]
-    r = action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "견적서 봐 줘", "images": photos, "files": files})
-    assert r.status_code == 200, r.text
-    attach = [a.split("=", 1)[1] for a in calls(bin_dir)[-1]["args"] if a.startswith("--attach=")]
-    assert [os.path.basename(p) for p in attach] == ["image-1.jpeg", "견적서 11월.pdf", ".._.._etc_x.zip", "image-1.jpeg"]
-    assert len(set(attach)) == 4
-    assert (bin_dir / "sent-견적서 11월.pdf").read_bytes() == pdf
-
-
-def test_send_limits_count_and_size_not_kind(env):
-    client, bin_dir = env
-    owner = login(client, OWNER)
-    send = lambda **form: action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "지시", **form})  # noqa: E731
-    one = {"name": "a.bin", "mime": "application/octet-stream", "data": base64.b64encode(b"x").decode()}
-    r = send(images=[one] * 2, files=[one] * 3)
-    assert r.status_code == 400 and "4개" in r.json()["detail"]
-    big = {**one, "data": base64.b64encode(b"x" * (10 * 1024 * 1024 + 1)).decode()}
-    r = send(files=[big])
-    assert r.status_code == 400 and "10MB" in r.json()["detail"]
-    assert send(files=[{"mime": "image/png", "data": "!!!"}]).status_code == 400
-    assert not [c for c in calls(bin_dir) if "send" in c["args"]]
-    # 이름이 없거나 '.'뿐이면 file-<n>
-    assert send(files=[{**one, "name": ".."}]).status_code == 200
-    attach = [a.split("=", 1)[1] for a in calls(bin_dir)[-1]["args"] if a.startswith("--attach=")]
-    assert [os.path.basename(p) for p in attach] == ["file-1"]
-
-
-def test_same_send_twice_makes_one_ticket(env, monkeypatch):
-    # 보내기를 두 번 눌러 같은 지시가 겹쳐 오면 Leader 티켓이 둘 생겼다(moonlet tf DV-151 — LEADER-181/182 등)
-    client, bin_dir = env
-    owner = login(client, OWNER)
-    form = {"text": "중복 티켓이 자꾸 생기는데 근본적으로 고쳐", "priority": "P1", "refs": "LEADER-181"}
-    sends = lambda: [c for c in calls(bin_dir) if "send" in c["args"]]  # noqa: E731
-
-    # 동시에 두 번(앱에서 빠르게 두 번 누름)
-    with ThreadPoolExecutor(2) as pool:
-        rs = list(pool.map(lambda _: action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form=form), range(2)))
-    assert [r.status_code for r in rs] == [200, 200]
-    assert all("LEADER-9로 보냈어요" in json.dumps(r.json(), ensure_ascii=False) for r in rs)  # 둘 다 같은 티켓을 본다
-    assert len(sends()) == 1
-    # 조금 뒤에 다시 와도(앞 요청이 끝난 뒤 다시 누름) 보내지 않는다
-    assert action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form=form).status_code == 200
-    assert len(sends()) == 1
-
-    # 내용·우선순위·참고·사진 중 하나라도 다르면 다른 지시다
-    for other in ({**form, "text": "버튼 위치가 이상해"}, {**form, "priority": "P2"}, {**form, "refs": ""},
-                  {**form, "images": [{"mime": "image/png", "data": base64.b64encode(PNG).decode()}]}):
-        assert action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form=other).status_code == 200
-    assert len(sends()) == 5
-
-    # 시간이 지나면 같은 글도 새 지시로 보낸다
-    real = time.monotonic
-    monkeypatch.setattr(tf.time, "monotonic", lambda: real() + tf.SEND_DEDUPE_SECONDS + 1)
-    action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form=form)
-    assert len(sends()) == 6
-
-
-def test_failed_send_is_not_remembered(env):
-    # tf가 실패하면 기억하지 않아 다시 누르면 다시 보낸다
-    client, bin_dir = env
-    owner = login(client, OWNER)
-    (bin_dir / "fail").write_text("x")
-    assert action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "다시 보내기"}).status_code == 400
-    (bin_dir / "fail").unlink()
-    assert action(client, owner, "tf/send", "send", params={"node": "tftf:/"}, form={"text": "다시 보내기"}).status_code == 200
-    assert len([c for c in calls(bin_dir) if "send" in c["args"]]) == 2
-
-
-def test_send_screen_has_image_picker_with_fallback(env):
-    client, _ = env
-    owner = login(client, OWNER)
-    page = screen(client, owner, "tf/send", node="tftf:/").json()
-    [picker] = [n for n in walk(page["body"]) if n.get("type") == "image_picker"]
-    assert picker["id"] == "images" and picker["value"] == [] and picker["fallback"]["type"] == "text"
-    # 파일 선택기를 아는 앱(렌더러 9)에는 사진 옆에 [파일 붙이기](accept="any")
-    page = client.post("/api/ui/screen", json={"route": "tf/send", "params": {"node": "tftf:/"}}, headers=owner | {"X-Moonlet-UI": "11"}).json()
-    pickers = [(n["id"], n["label"], n.get("accept")) for n in walk(page["body"]) if n.get("type") == "image_picker"]
-    assert pickers == [("images", "사진 붙이기", None), ("files", "파일 붙이기", "any")]
-
-
-def test_send_screen_explains_priority_direction(env):
-    # P0~P3만으로는 어느 쪽이 급한지 모르니 머리 글에 방향을 적는다(#85).
-    client, _ = env
-    owner = login(client, OWNER)
-    page = screen(client, owner, "tf/send", node="tftf:/").json()
-    texts = [n.get("text") for n in walk(page["body"]) if n.get("type") == "text"]
-    assert "우선순위 · P0 가장 급함 → P3 여유" in texts
-
-
-def test_send_button_is_in_top_bar(env):
-    # 본문 끝의 보내기는 지시를 쓰는 동안 키보드에 가려서, 늘 보이는 상단 바로 옮겼다(#217).
-    client, _ = env
-    owner = login(client, OWNER)
-    page = screen(client, owner, "tf/send", node="tftf:/").json()
-    [send] = page["actions"]
-    assert send["type"] == "icon_button" and send["description"] == "보내기" and send["color"] in ("accent", "primary")  # 옛 렌더러는 primary로 옮겨 받는다(compat)
-    assert send["action"]["type"] == "call" and send["action"]["name"] == "send"
-    assert not [n for n in walk(page["body"]) if n.get("type") == "button"]
 
 
 def _with_attachments(bin_dir, tmp):
@@ -3219,6 +3111,11 @@ def test_paused_node_shows_resume_instead_of_send(env, clean_instance_state):
     assert "멈춤" in [n["text"] for n in walk(kcard["children"]) if n.get("type") == "text"]
     assert new_screen(client, kid, "tf/node", node="tftf:/").get("fab") is None
     assert action(client, kid, "tf", "resume", args={"node": "tftf:/"}).status_code == 400
+    # tf 노바는 집주인만 — 접근을 받은 가족의 tf 화면에는 [노바]가 없다(UX-484)
+    from test_ui_snapshot import UI
+    for route, params in (("tf", {}), ("tf/node", {"node": "tftf:/"})):
+        page = client.post("/api/ui/screen", json={"route": route, "params": params}, headers=kid | UI).json()
+        assert not [a for a in page.get("actions") or [] if a.get("glyph") == "nova"], route
 
 
 def test_resume_shows_updating_then_normal(env, clean_instance_state):
@@ -3245,7 +3142,7 @@ def test_resume_shows_updating_then_normal(env, clean_instance_state):
     card = home_card(client, owner)
     t = [n["text"] for n in walk(card["children"]) if n.get("type") == "text"]
     assert "실행 중" in t and "다시 켤 때 tf 업데이트가 안 돼 이전 버전으로 되돌렸어요" in t
-    assert "새 지시 보내기" in [n["label"] for n in walk(card["children"]) if n.get("type") == "button"]
+    assert not [n for n in walk(card["children"]) if n.get("type") == "button"]  # 평소 카드(새 지시는 앱 바 [노바], UX-484)
     # 다시 멈추면 되돌림 줄은 지운다
     assert tf.instance_event(node.id, {"type": "instance.paused"}) and not tf.rolled_back(node.id)
 
@@ -3293,3 +3190,79 @@ def test_iso_ts_reads_engine_time():
     from datetime import datetime, timezone
     assert tf.iso_ts("2026-11-18T19:45:00+0900") == datetime(2026, 11, 18, 10, 45, tzinfo=timezone.utc).timestamp()
     assert tf.iso_ts(None) is None and tf.iso_ts("x") is None
+
+
+# ---- tf 노바(집주인 지시 LEADER-1478, 명세 UX-484): 새 지시는 tf 메뉴 [노바]로 ----
+
+
+def test_tf_nova_pack_and_targets():
+    from moonlet_server import nova_packs
+    from moonlet_server.ccengine import profile
+    for target in ("tf", "tf:moonlet", "tf:tftf"):
+        assert nova_packs.pack(target) is nova_packs.PACKS["tf"], target
+    p = nova_packs.PACKS["tf"]
+    assert p.label == "TF" and p.own_tools == () and p.tools == nova_packs.TF_TOOLS + nova_packs.SHARE_TOOLS
+    assert nova_packs.greeting(p) == "tf에 새 지시를 보내거나, 결정·진행을 물어봐요\n사진·파일도 붙여 보낼 수 있어요\n" + nova_packs.NOTE
+    assert "tf" not in nova_packs.GUEST_PACKS  # 집주인만
+    for words in ("보낼 곳:", "instance", "P2", "file_id", "첨부:", "owner_said"):
+        assert words in p.prompt, words
+    assert nova_packs.parse_tf("tf") is None and nova_packs.parse_tf("tf:tftf") == "tftf"
+    for bad in ("tf:", "tf:a:b", "tfx", "tftf", "admin.cc"):
+        assert nova_packs.parse_tf(bad) is False, bad
+    assert profile.NOVA_TF == nova_packs.TF
+
+
+def test_tf_nova_new_chat_context_and_attach(env):
+    from moonlet_server import nova
+    from moonlet_server.models import User
+    from moonlet_server.ui.registry import UiContext
+    client, bin_dir, owner, _ = _griffin(env)
+    client.app.state.settings.cc_tf_node = "moonlet:/"
+    r = client.get("/api/cc/new", params={"scope": "nova", "target": "tf"}, headers=owner)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["subtitle"] == "TF" and d["greeting"]["note"].startswith("tf에 새 지시를 보내거나")
+    assert d["composer"]["attach"]["max"] > 0  # 사진·파일 붙이기(옛 tf/send 첨부를 옮김)
+    assert "attach" not in client.get("/api/cc/new", params={"scope": "nova", "target": "admin.cc"}, headers=owner).json()["composer"]
+    assert client.get("/api/cc/new", params={"scope": "nova", "target": "tf:a:b"}, headers=owner).status_code in (400, 403)
+    # 맥락: 루트 인스턴스 목록과 기본 보낼 곳
+    with client.app.state.db.open() as s:
+        user = s.scalar(select(User).where(User.is_owner.is_(True)))
+        ctx = UiContext(user=user, session=s, route="admin.cc/new", params={}, app=client.app)
+        home, node = nova.resolve(ctx, "tf"), nova.resolve(ctx, "tf:tftf")
+    assert "보낼 수 있는 인스턴스: other, tftf" in home.prompt and "기본 보낼 곳: moonlet" in home.prompt and "비운다" in home.prompt
+    assert "기본 보낼 곳: tftf" in node.prompt and 'instance="tftf"' in node.prompt and node.menu == "tf:tftf"
+    # 첫 메시지에 붙인 파일은 엔진으로 — 다른 노바는 지금처럼 거절
+    r = client.post("/api/cc/sessions", json={"scope": "nova", "target": "tf", "text": "이 화면 고쳐 줘", "files": ["st_ab-cap.png"]}, headers=owner)
+    assert r.status_code == 200, r.text
+    made = [c for c in client.app.state.cc.calls if c[0] == "create_session"][-1]
+    assert made[3] == ["st_ab-cap.png"] and made[4]["target"] == "tf"
+    r = client.post("/api/cc/sessions", json={"scope": "nova", "target": "admin.cc", "text": "x", "files": ["st_ab-cap.png"]}, headers=owner)
+    assert r.status_code == 400 and "파일" in r.text
+    # 대화 화면 칸: tf 노바만 input.attach
+    from moonlet_server import cc_view
+    assert "input.attach" in cc_view.slots({"scope": "nova", "target": "tf:tftf", "backend": "claude"})
+    assert "input.attach" not in cc_view.slots({"scope": "nova", "target": "admin.cc", "backend": "claude"})
+    # 접근을 받은 가족은 tf 노바를 못 연다
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
+    kid = login(client, "kid@example.com")
+    kid_id = next(m["id"] for m in client.get("/api/admin/members", headers=owner).json() if m["email"] == "kid@example.com")
+    action(client, owner, "tf/access", "grant", args={"user": kid_id, "instance": "tftf"}, form={f"{kid_id}:tftf": True})
+    assert client.get("/api/cc/new", params={"scope": "nova", "target": "tf:tftf"}, headers=kid).status_code == 403
+
+
+def test_tf_nova_sdui_new_chat_attaches(env):
+    """앱에 tf 노바 화면을 등록하지 않아(앱 배포 없음) [노바] `chat/new`는 SDUI 노바 새 대화로 열린다 — 거기서도 사진·파일을 붙여 첫 메시지와 함께 보낸다."""
+    from test_ui_snapshot import UI
+    client, bin_dir, owner, ui = _griffin(env)
+    for target in ("tf", "tf:tftf"):
+        page = client.post("/api/ui/screen", json={"route": "chat/new", "params": {"scope": "nova", "target": target}}, headers=owner | UI).json()
+        assert page["title"] == "노바" and page["subtitle"] == "TF"
+        assert page["composer"]["attach"]["id"] == ui.FILES and page["composer"]["send"]["args"] == {"scope": "nova", "target": target}
+    other = client.post("/api/ui/screen", json={"route": "chat/new", "params": {"scope": "nova", "target": "admin.cc"}}, headers=owner | UI).json()
+    assert not other["composer"].get("attach")
+    r = _act(client, owner, "admin.cc/new", "start", version=44, args={"scope": "nova", "target": "tf"},
+             form={"text": "이 화면 고쳐 줘", ui.FILES: [{"file_id": "st_ab-cap.png", "name": "cap.png"}]})
+    assert r.status_code == 200, r.text
+    made = [c for c in client.app.state.cc.calls if c[0] == "create_session"][-1]
+    assert made[3] == ["st_ab-cap.png"] and made[4]["target"] == "tf"

@@ -268,8 +268,8 @@ class TfDesk:
         s = self.e.store.session(sid)
         if not s or not profile.tf_allowed(s["scope"], s["scope_target"]):  # 그리핀 세션·노바 대화만(LEADER-934 3절·1176)
             return {"ok": False, "error": "이 대화는 tf 창구를 쓸 수 없다"}
-        if s["scope"] == profile.NOVA and args.get("files"):
-            return {"ok": False, "error": "노바 대화는 tf에 파일을 붙일 수 없다 — files 없이 보내라"}
+        if s["scope"] == profile.NOVA and args.get("files") and (bad := self._nova_files_error(sid, args["files"])):
+            return {"ok": False, "error": bad}
         # 노바는 이번 턴 하네스에 실은 tf 도구만(가족 대화 = send·show, LEADER-1177) — 도구 목록만 믿지 않고 여기서도 거른다
         if (tools := self._turn_tools(sid)) is not None and f"mcp__moonlet_tf__{op}" not in tools:
             return {"ok": False, "error": f"이 대화에서는 tf {op}를 쓸 수 없다" + (
@@ -293,6 +293,20 @@ class TfDesk:
         except TfCallError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": False, "error": "op는 send·show·inbox·answer·cancel 중 하나다"}
+
+    def _nova_files_error(self, sid: int, files) -> str | None:
+        """노바 대화의 files 검사(LEADER-1478, UX-484 5절). 집주인 대화는 이 대화에 올린 업로드 file_id만 받는다 — 경로(`/`가 든 값,
+        레포 안 경로)는 거절(노바는 레포가 없다). 가족 대화(sender)는 files를 받지 않는다. send·answer 모두 같은 규칙. 통과면 None."""
+        if self.sender(sid):
+            return "가족 대화는 tf에 파일을 붙일 수 없다 — files 없이 보내라"
+        if not isinstance(files, list):
+            return None  # 꼴 검사는 _files가 한다
+        up = self.e.uploads_dir(sid)
+        bad = [str(f) for f in files if "/" in str(f) or "\\" in str(f) or str(f) in ("", ".", "..") or not (up / str(f)).is_file()]
+        if bad:
+            return (f"노바 대화는 이 대화에 올린 파일(file_id)만 붙일 수 있다 — 경로는 안 된다: {', '.join(bad)[:200]}. "
+                    "집주인이 대화에 붙인 파일의 file_id를 넣어라")
+        return None
 
     def _files(self, sid: int, files) -> list[Path]:
         """업로드 file_id 또는 세션 레포·worktree 안 경로 → 절대 경로(엔진의 기존 검사 그대로)."""
