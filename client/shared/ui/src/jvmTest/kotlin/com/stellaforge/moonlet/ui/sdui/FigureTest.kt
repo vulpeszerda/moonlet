@@ -44,8 +44,8 @@ import kotlin.test.assertTrue
 
 /**
  * 차트·그림 노드(렌더러 39, LEADER-1092·UX-317). 노드는 서버 검사가 실제로 낸 것(resources/griffin/figures-doc.json — server tests/test_figure.py가 씀):
- * 차트 일곱 종류 + 계열 여섯 선 + 빈 값 + 거실 그림. 폭 240·304·360·560에 두 테마·글자 130%로 그려 build/figures/에 남기고
- * (MOONLET_UI_SNAPSHOT_DIR가 있으면 png/native-figures*.png도), 실제로 눌러 값 줄·명령을 본다.
+ * 차트 일곱 종류 + 계열 여섯 선 + 빈 값 + 거실 그림. 그려서 build/figures/에 남기고(MOONLET_UI_SNAPSHOT_DIR가 있으면
+ * 폭 240·304·360·560에 두 테마·글자 130%를 다 그려 png/native-figures*.png도), 실제로 눌러 값 줄·명령을 본다.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class FigureTest {
@@ -67,7 +67,14 @@ class FigureTest {
         val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let { File(it, "png").apply { mkdirs() } }
         // tall: 모든 노드 · dense: 집주인 폰에서 문제가 보인 모양만(LEADER-1161 — 전/후 비교용)
         val sets = listOf(Triple("tall", charts + room, 5600), Triple("dense", charts.drop(DENSE_FROM), 3400))
-        for ((set, nodes, h) in sets) for ((w, scale) in listOf(240 to 1f, 304 to 1f, 360 to 1f, 560 to 1f, 304 to 1.3f, 240 to 1.3f)) for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+        // 스냅샷(scripts/ui-snapshot.sh)일 때만 폭 6 × 테마 2를 다 그린다. 평소 묶음은 가장 좁은(글자 130%)·넓은 폭과 두 테마만(LEADER-1479).
+        val looks = if (dir != null) {
+            listOf(240 to 1f, 304 to 1f, 360 to 1f, 560 to 1f, 304 to 1.3f, 240 to 1.3f).flatMap { l -> listOf(ThemeMode.LIGHT, ThemeMode.DARK).map { l to it } }
+        } else {
+            listOf((240 to 1.3f) to ThemeMode.LIGHT, (560 to 1f) to ThemeMode.DARK)
+        }
+        for ((set, nodes, h) in sets) for ((look, mode) in looks) {
+            val (w, scale) = look
             val s = scope()
             val scene = ImageComposeScene((w + 32) * 2, h * 2, Density(2f)) {
                 MoonletTheme(mode, scale) {

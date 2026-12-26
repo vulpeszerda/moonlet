@@ -16,9 +16,16 @@ import kotlin.test.Test
 /**
  * 답 흘려 보이기(streamed + DocView)의 프레임 시간·할당을 짧은/긴 답으로 잰다(#602). 시간은 기기마다 달라 판정하지 않고
  * build/griffin-live/stream-measure.txt에 남긴다(PR 전후 비교용).
+ *
+ * 평소 묶음에서는 짧게(라운드 1·2장) 그려 긴 답을 흘려 그려도 안 깨지는지만 본다 — 제대로 재면 혼자 30초가 넘는다(LEADER-1479).
+ * 잴 때: `MOONLET_MEASURE=1 ./gradlew :shared:ui:jvmTest --tests '*ChatStreamMeasureTest'`.
  */
 class ChatStreamMeasureTest {
     private val out = File("build/griffin-live").apply { mkdirs() }
+    private val full = System.getenv("MOONLET_MEASURE") != null
+    private val warmup = if (full) 3 else 0
+    private val rounds = if (full) 5 else 1
+    private val framesPerRound = if (full) 57 else 2 // 57 = 900ms ÷ 16ms
 
     @Test
     fun measureShortAndLongAnswers() {
@@ -40,14 +47,14 @@ class ChatStreamMeasureTest {
         try {
             var t = 0L
             scene.render(t)
-            repeat(WARMUP + ROUNDS) { round ->
+            repeat(warmup + rounds) { round ->
                 live = live + DocBlock(gap = "md", runs = listOf(TextRun("이어 쓴 문단 $round. ".repeat(12))))
-                repeat(FRAMES) {
+                repeat(framesPerRound) {
                     t += FRAME
                     val a = threads.currentThreadAllocatedBytes
                     val s = System.nanoTime()
                     scene.render(t)
-                    if (round >= WARMUP) {
+                    if (round >= warmup) {
                         frames += System.nanoTime() - s
                         bytes += threads.currentThreadAllocatedBytes - a
                     }
@@ -79,8 +86,5 @@ class ChatStreamMeasureTest {
 
     private companion object {
         const val FRAME = 16_000_000L
-        const val FRAMES = 57 // 900ms ÷ 16ms
-        const val WARMUP = 3
-        const val ROUNDS = 5
     }
 }
