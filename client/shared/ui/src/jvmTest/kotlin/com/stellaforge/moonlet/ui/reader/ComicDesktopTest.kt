@@ -393,7 +393,7 @@ class ComicDesktopTest {
             assertEquals(0, closed)
             // 한 번 누르기는 두 번 누르기 대기(300ms)가 지난 뒤에 불린다 — 실제 시간과 프레임을 함께 넉넉히 흘린다
             tap(scene, Offset(330f, 400f))
-            repeat(3) { Thread.sleep(200); frames(scene, 20) }
+            repeat(3) { Thread.sleep(200); frames(scene, 5, 64) }
             settle(scene)
             assertEquals(1, saved?.pos, "한 장씩 넘어간다")
         } finally {
@@ -423,8 +423,8 @@ class ComicDesktopTest {
         frames(scene, 10)
     }
 
-    /** 1.5초 넘게(프레임 시계) + 페이드 150ms. */
-    private fun waitHide(scene: ImageComposeScene) = frames(scene, 110)
+    /** 1.5초 넘게(프레임 시계) + 페이드 150ms — 숨김은 프레임 시간 차로 세니(ComicReader `BAR_HIDE_MS`) 96ms 걸음으로 1.76초. */
+    private fun waitHide(scene: ImageComposeScene) { frames(scene, 2); frames(scene, 18, 96) }
 
     @Test
     fun barsShowOnMoveAndHideAfterIdle() {
@@ -445,7 +445,7 @@ class ComicDesktopTest {
             assertFalse(barShown(scene))
             // 같은 자리에서 가운데 클릭: 막대를 띄우지 않는다(F)
             tap(scene, Offset(800f, 440f))
-            repeat(3) { Thread.sleep(200); frames(scene, 20) }
+            repeat(3) { Thread.sleep(200); frames(scene, 5, 64) }
             assertFalse(barShown(scene), "가운데 클릭은 아무것도 안 함")
             // 막대 위에 있는 동안은 숨지 않는다
             move(scene, Offset(800f, 20f)); frames(scene, 15)
@@ -531,12 +531,14 @@ class ComicDesktopTest {
             val kk = viaKey(two, k)
             assertEquals(kk.p.twoPage to kk.p.vertical, m.p.twoPage to m.p.vertical, "보기 줄 $row = $k")
         }
-        // 방향 = 2
-        assertEquals(viaKey(true, Key.Two).saved?.rtl, viaMenu(true, 3).saved?.rtl, "방향 줄 = 2")
-        assertEquals(false, viaMenu(true, 3).saved?.rtl)
+        // 방향 = 2 (같은 줄을 두 번 열지 않는다 — 한 번 연 결과로 둘 다 본다)
+        val dir = viaMenu(true, 3)
+        assertEquals(viaKey(true, Key.Two).saved?.rtl, dir.saved?.rtl, "방향 줄 = 2")
+        assertEquals(false, dir.saved?.rtl)
         // 표지 = Shift+S
-        assertEquals(viaKey(true, Key.S, shift = true).p.cover, viaMenu(true, 8).p.cover, "표지 줄 = Shift+S")
-        assertFalse(viaMenu(true, 8).p.cover)
+        val cover = viaMenu(true, 8)
+        assertEquals(viaKey(true, Key.S, shift = true).p.cover, cover.p.cover, "표지 줄 = Shift+S")
+        assertFalse(cover.p.cover)
         // 전체화면 = F11
         assertTrue(viaMenu(true, 12).full, "전체화면 줄 = F11")
         assertTrue(viaKey(true, Key.F11).full)
@@ -593,7 +595,7 @@ class ComicDesktopTest {
             scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t)
             frames(scene, 1)
             scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = t + 40)
-            repeat(3) { Thread.sleep(200); frames(scene, 20) }
+            repeat(3) { Thread.sleep(200); frames(scene, 5, 64) }
             settle(scene)
             assertEquals(0, closed, "숨은 닫기 버튼이 누름을 받지 않는다")
             assertEquals(1, saved?.pos, "만화가 누름을 받아 넘어감")
@@ -664,9 +666,11 @@ class ComicDesktopTest {
 
     private var clock = 0L
 
-    private fun frames(scene: ImageComposeScene, n: Int = 4) = repeat(n) { clock += 16_000_000L; scene.render(clock) }
+    /** [n]장을 [stepMs]씩 시계를 밀며 그린다. 1600×881 한 장이 약 40ms라, 시간만 흘리면 되는 곳은 큰 걸음으로 장 수를 줄인다(LEADER-1479 시험 다이어트). */
+    private fun frames(scene: ImageComposeScene, n: Int = 4, stepMs: Long = 16) = repeat(n) { clock += stepMs * 1_000_000L; scene.render(clock) }
 
-    private fun settle(scene: ImageComposeScene) { frames(scene, 40); Thread.sleep(100); frames(scene, 10) }
+    /** 애니메이션이 끝날 때까지: 프레임 시계로 약 0.7초(예전 16ms × 40장과 같은 시간을 64ms 걸음으로) + 실제 시간 0.1초. */
+    private fun settle(scene: ImageComposeScene) { frames(scene, 4); frames(scene, 9, 64); Thread.sleep(100); frames(scene, 4) }
 
     private fun key(scene: ImageComposeScene, key: Key, shift: Boolean = false, ctrl: Boolean = false) {
         for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) scene.sendKeyEvent(KeyEvent(key, type, isShiftPressed = shift, isCtrlPressed = ctrl))
