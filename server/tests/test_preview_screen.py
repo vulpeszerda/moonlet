@@ -246,7 +246,9 @@ def test_share_screen_owner_only_default_one_hour(client):  # noqa: F811
     assert page["title"] == "공개 링크 만들기" and page["bg"] == "bg_grouped"
     [seg] = [n for n in walk(page["body"]) if n.get("type") == "chips"]
     assert seg["style"] == "segmented" and seg["value"] == "1" and [o["label"] for o in seg["options"]] == ["1시간", "6시간", "24시간"]
-    warn = next(n for n in page["body"] if n.get("bg") == "warning_bg")
+    # 카드 바탕은 color(카드 모양 안) — bg는 카드 뒤 네모에 칠해져 흰 카드의 모서리에만 비친다
+    warn = next(n for n in page["body"] if n.get("type") == "card" and n.get("color") == "warning_bg")
+    assert "bg" not in warn
     assert any(r.get("bold") and r["text"] == "로그인 없이" for t in walk(warn) for r in t.get("runs") or [])
     [btn] = [n for n in walk(page["body"]) if n.get("type") == "button"]
     assert btn["label"] == "링크 만들고 공유" and btn["width"] == "fill"
