@@ -50,6 +50,7 @@ def scope_topic(scope: str) -> str:
 # 그 세션의 이벤트는 그리핀 목록 주제(admin.cc)·그리핀 알림 대신 이 목록 주제·롤플레이 알림으로 간다.
 ROLEPLAY_MENU = "roleplay"
 ROLEPLAY_TOPIC = f"{CHAT_TOPIC}:list:{ROLEPLAY_MENU}"
+PREVIEW_TOPIC = "preview"  # 미리보기 목록(메뉴 키 그대로, ui/screens/preview.py)
 
 
 # 앱 그리핀 저장소(GriffinData)가 드는 열린 세션 요약(DV-922 2단계). 목록 줄 글은 앱이 이 값으로 만든다(Kotlin GriffinRows —
@@ -327,6 +328,27 @@ class EngineClient:
         """{cron, when, next:[epoch], min_gap(분), frequent} — 틀린 cron은 EngineError bad_cron."""
         return self._req("GET", "/v1/cron/preview", params={"expr": expr, "n": n})
 
+    # 미리보기(AR-69 PR-1 — 엔진 api.py, 서버 토큰만 받는다)
+    def previews(self) -> list[dict]:
+        """열린 미리보기, 최근에 연 것 먼저 — [{id, session, session_title, repo, title, port, url, app_link, created, last_seen,
+        expires_at, websockets, down, public_expires_at}](시각은 유닉스 초, 없으면 null)."""
+        return self._req("GET", "/v1/previews")
+
+    def preview_ticket(self, pid: str) -> dict:
+        """60초 한 번 쓰는 열기 표 → {ticket, expires_in, url(…/__moonlet/open?t=…)}."""
+        return self._req("POST", f"/v1/previews/{pid}/ticket")
+
+    def preview_public(self, pid: str, hours: int) -> dict:
+        """공개 링크(1~24시간, 있으면 새 링크로 바꾸고 옛 것은 끊음) → {url, expires_at}."""
+        return self._req("POST", f"/v1/previews/{pid}/public", {"hours": hours})
+
+    def preview_unshare(self, pid: str) -> None:
+        self._req("DELETE", f"/v1/previews/{pid}/public")
+
+    def preview_close(self, pid: str) -> None:
+        """등록만 지운다(개발 서버 프로세스는 그대로) — 공개 링크도 함께."""
+        self._req("DELETE", f"/v1/previews/{pid}")
+
     # tf 창구(AR-32)
     def tf_links(self, sid: int | None = None) -> list[dict]:
         """세션 ↔ tf 뿌리 티켓 연결. 행마다 session_status·session_updated_at가 붙는다."""
@@ -510,6 +532,8 @@ class CcWatcher:
             # 롤플레이 세션(AR-64): 롤플레이 목록만 갱신 — 그리핀 목록·홈 뱃지 주제(admin.cc)에는 넣지 않는다. 알림은 롤플레이 글로
             list_topic = ROLEPLAY_TOPIC if msg.get("menu") == ROLEPLAY_MENU else TOPIC
             self.pending.update({list_topic, session_topic(msg.get("session"))})
+            if msg.get("kind") == "notice" and (msg.get("data") or {}).get("preview"):  # 미리보기 열림·닫힘(AR-69) — 목록 화면도
+                self.pending.add(PREVIEW_TOPIC)
             if self.push is not None and (payload := notice_payload(msg)):
                 turn = msg.get("turn")
                 if msg.get("kind") == "notice":
@@ -631,11 +655,28 @@ def shown_events(events: list[dict]) -> list[dict]:
     """[다시 받기](LEADER-641)로 바뀐 옛 답과 `regen` 표지를 뺀 이벤트 — 표지의 after < seq < 표지 seq가 옛 답이다.
     엔진의 `ccengine/regen.shown`과 같은 규칙(서버는 엔진 코드를 불러오지 않는다, 설계 4.1). 받은 이벤트는 최근 것이 이어진
     끝 묶음이라 옛 답이 있으면 그 뒤 표지도 함께 있다."""
+    events = closed_previews(events)
     cuts = [(e["data"].get("after"), e.get("seq")) for e in events if e.get("kind") == "regen" and e.get("data")]
     if not cuts:
         return events
     return [e for e in events if e.get("kind") != "regen"
             and not any(a is not None and m is not None and a < (e.get("seq") or 0) < m for a, m in cuts)]
+
+
+def preview_notice(ev: dict) -> dict | None:
+    """미리보기 열림·닫힘 알림(엔진 preview.emit, AR-69)이면 그 data — 대화 카드(UX 명세 DV-22131 7절)를 그린다."""
+    d = ev.get("data") or {}
+    return d if ev.get("kind") == "notice" and d.get("preview") and d.get("preview_state") in ("open", "closed") else None
+
+
+def closed_previews(events: list[dict]) -> list[dict]:
+    """뒤에 닫힘 알림이 온 미리보기의 열림 알림에 closed를 붙인다(카드가 "미리보기 닫힘" · [열기] 꺼짐으로). 닫힘은 열림보다 늘 뒤라
+    받은 끝 묶음에 열림이 있으면 닫힘도 함께 있다. 엔진 재시작으로 목록만 사라진 것은 알림이 없어 모른다 — [열기]가 "닫혔어요"로 답한다."""
+    closed = {d["preview"] for e in events if (d := preview_notice(e)) and d["preview_state"] == "closed"}
+    if not closed:
+        return events
+    return [{**e, "data": {**e["data"], "closed": True}} if (d := preview_notice(e)) and d["preview_state"] == "open"
+            and d["preview"] in closed else e for e in events]
 
 
 def elapsed_label(at: float | None, now: float | None = None) -> str:

@@ -20,7 +20,8 @@ from typing import Any
 
 from . import chat_plugins, nova_packs
 from . import tf as tfcore
-from .cc import ROLEPLAY_MENU, ROLEPLAY_TOPIC, EngineError, EngineOff, file_link, session_summary, session_topic, shown_events
+from .cc import (ROLEPLAY_MENU, ROLEPLAY_TOPIC, EngineError, EngineOff, file_link, preview_notice, session_summary, session_topic,
+                 shown_events)
 from .ui import delta as fingerprint
 from .ui import links as app_links
 from .ui.compat import QUEUE_RENDERER
@@ -191,6 +192,11 @@ def line_item(ev: dict, url, tf_info: dict | None) -> dict | None:
         return {"type": "line", "text": " · ".join(bits),
                 "tone": "warning" if left is not None and left <= ui.LOW_CONTEXT else "muted"}
     if kind == "notice":
+        if d.get("preview_state") == "open" and preview_notice(ev):  # 미리보기 열림 → 카드(UX 명세 DV-22131 7절) — 답 안 UI 블록으로 실어
+            # 지금 앱(렌더러 35 대화 UI 블록)이 그대로 그린다. [열기]는 navigate → 앱 안 링크 moonlet://preview?id=…
+            from .ui.screens.preview import chat_card
+            alt = f"미리보기 {'닫힘' if d.get('closed') else '열림'} — {d.get('title') or ''}"
+            return {"type": "answer", "doc": [{"t": "ui", "node": chat_card(d), "runs": [{"text": alt}], "gap": "none"}]}
         return {"type": "line", "text": ui.inline(d.get("text", "")), "tone": "muted"}
     if kind == "answer":
         return {"type": "line", "text": NO_ANSWER if d.get("dismissed") else f"답: {d.get('choice', '')}", "tone": "muted"}

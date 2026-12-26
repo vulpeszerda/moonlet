@@ -178,7 +178,8 @@ class Previews:
         p = Preview(pid, sid, port, name, tuple(pids), host)
         self.items[pid] = p
         log.info("미리보기 열림 %s 세션 %s 포트 %s", pid, sid, port)
-        self.emit(sid, f"🌐 미리보기 열림 — {name}(포트 {port}). 앱의 미리보기 화면에서 열어요", {"preview": pid, "preview_state": "open"})
+        self.emit(sid, f"🌐 미리보기 열림 — {name}(포트 {port}). 앱의 미리보기 화면에서 열어요",
+                  {"preview": pid, "preview_state": "open", "title": name, "port": port})  # title·port: 대화 카드(PR-2)
         return {"ok": True, **self.view(p)}
 
     def close(self, pid: str, why: str) -> Preview | None:
@@ -187,7 +188,8 @@ class Previews:
             return None
         self.tickets = {t: v for t, v in self.tickets.items() if v[0] != pid}
         log.info("미리보기 닫힘 %s 세션 %s: %s", pid, p.sid, why)
-        self.emit(p.sid, f"🌐 미리보기를 닫았어요 — {p.title}: {why}", {"preview": pid, "preview_state": "closed"})
+        self.emit(p.sid, f"🌐 미리보기를 닫았어요 — {p.title}: {why}",
+                  {"preview": pid, "preview_state": "closed", "title": p.title, "port": p.port})
         return p
 
     def of_session(self, sid: int) -> list[Preview]:
@@ -249,6 +251,12 @@ class Previews:
         p.public = (secrets.token_urlsafe(32), time.time() + hours * 3600)
         log.info("미리보기 %s 공개 링크 만듦(%s시간)", pid, hours)
         return {"url": f"{self.url_of(p)}{SHARE_PATH}?k={p.public[0]}", "expires_at": p.public[1]}
+
+    def public_url(self, p: Preview) -> str | None:
+        """살아 있는 공개 링크 주소 — 서버 토큰 목록 API(앱의 [공개 링크 다시 공유])에만 싣는다. view()에 넣지 않는다:
+        view()는 그리핀 도구(open·list) 답에도 실려, 넣으면 AI가 공개 링크를 받게 된다(UP-445 A)."""
+        self._expire_public(p)
+        return f"{self.url_of(p)}{SHARE_PATH}?k={p.public[0]}" if p.public else None
 
     def revoke_public(self, pid: str) -> bool:
         """공개 링크를 끊는다(그 링크로 받은 쿠키도). 없는 미리보기 False."""
