@@ -1,6 +1,7 @@
 """범용 작업 프로토콜(compute.py, LEADER-1480) — 가짜 데스크톱 기기가 웹소켓·파일 길로 작업을 처음부터 끝까지 돈다."""
 
 import hashlib
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -197,6 +198,57 @@ def test_whisper_round_trip(client, media):
         assert q(client).output_path(job_id).read_bytes() == text
     finally:
         dev.close()
+
+
+@pytest.fixture
+def prompt(tmp_path):
+    path = tmp_path / "prompt.json"
+    path.write_text(json.dumps({"prompt": "비밀 고양이, watercolor", "negative": "text"}, ensure_ascii=False))
+    return path
+
+
+def test_comfy_round_trip_keeps_prompt_out_of_records(client, prompt):
+    dev = Device(client, login(client, OWNER))
+    try:
+        dev.hello(kinds=("ffmpeg", "whisper"), wipes=True)  # ComfyUI를 안 깐 PC
+        job_id = submit(client, prompt, kind="comfy_sdxl", params={"width": 832, "height": 1216, "count": 2}, sfw=False)
+        assert offers(dev.sync()) == []
+        [offer] = offers(dev.hello(kinds=("comfy_sdxl",), wipes=True))
+        assert offer["kind"] == "comfy_sdxl"
+        seed = offer["params"].pop("seed")
+        assert offer["params"] == {"width": 832, "height": 1216, "count": 2} and 0 <= seed < 2 ** 31
+        assert "비밀" not in str(offer) and "비밀" not in str(q(client).recent())  # 프롬프트는 입력 파일로만
+        run_job(client, dev, offer, output=b"PK....zip")
+        assert q(client).output_path(job_id).name == "output.zip"
+        assert q(client).get(job_id)["params"]["seed"] == seed  # 같은 그림을 다시 만들 수 있게
+    finally:
+        dev.close()
+
+
+def test_comfy_without_pc_expires_so_caller_can_use_runpod(client, prompt):
+    job_id = submit(client, prompt, kind="comfy_sdxl", params={}, wait_s=30)
+    client.clock.now += 31
+    on_loop(client, q(client).tick)
+    job = client.portal.call(q(client).wait, job_id, 1)
+    assert (job["state"], job["error_code"]) == ("expired", "no_worker")
+
+
+def test_comfy_checks_params_and_prompt_file(client, prompt, media, tmp_path):
+    for bad in ({"width": 1000}, {"width": 1001}, {"width": 256}, {"width": 1536, "height": 1536}, {"count": 5}, {"count": True},
+                {"seed": -1}, {"seed": "1"}, {"workflow": {}}, {"model": "x.safetensors"}):
+        if bad == {"width": 1000}:
+            assert submit(client, prompt, kind="comfy_sdxl", params=bad)  # 8의 배수면 된다
+            continue
+        with pytest.raises(JobError) as e:
+            submit(client, prompt, kind="comfy_sdxl", params=bad)
+        assert e.value.code == "bad_params", bad
+    files = [b"[]", b"{}", b'{"prompt": " "}', b'{"prompt": 1}', b'{"prompt": "a", "workflow": {}}', json.dumps({"prompt": "x" * 4001}).encode()]
+    for i, body in enumerate([*files, media.read_bytes()]):
+        path = tmp_path / f"bad{i}.json"
+        path.write_bytes(body)
+        with pytest.raises(JobError) as e:
+            submit(client, path, kind="comfy_sdxl", params={})
+        assert e.value.code == "bad_input", body[:40]
 
 
 def test_submit_checks_kind_and_params(client, media, tmp_path):
