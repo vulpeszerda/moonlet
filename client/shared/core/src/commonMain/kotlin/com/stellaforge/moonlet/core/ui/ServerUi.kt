@@ -102,8 +102,11 @@ import kotlinx.serialization.json.JsonObject
  *     서버는 42 이하 앱에 카드를 지금처럼 평평하게 보낸다(compat.GRID_RENDERER — fallback 대신 버전 분기).
  * 44: 노드 month_calendar(한 달 달력 — 요일 줄·날짜 7열·점·범례, LEADER-1354 10번 · UX-430 · 결정 UP-403 모양 B).
  *     서버는 43 이하 앱에 달력 없이 그달 일정을 날짜별 목록으로 보낸다(compat.CALENDAR_RENDERER, ui/screens/stock_schedule.py).
+ * 45: open_url web(앱 안에서 열 화면 — 미리보기 웹뷰 preview?id=…, LEADER-1472 · UX 명세 DV-22131 4절). 웹뷰가 있는 기기(Android·iOS·
+ *     데스크톱)는 그 앱 화면을 지금 탭 스택에 쌓고, 웹·웹뷰가 없는 기기와 44 이하 앱은 url을 브라우저로 연다 — 서버가 낮출 것은 없다
+ *     (compat.PREVIEW_WEB_RENDERER — 목록 안내 첫 문장만 가른다).
  */
-const val UI_RENDERER_VERSION = 44
+const val UI_RENDERER_VERSION = 45
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다

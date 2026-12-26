@@ -102,7 +102,7 @@ private class Client(private val page: ArticlePage, private val handle: AndroidH
     }
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-        if (request.isForMainFrame && errorResponse.statusCode >= 400) page.fail()
+        if (request.isForMainFrame) page.httpStatus(errorResponse.statusCode)
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

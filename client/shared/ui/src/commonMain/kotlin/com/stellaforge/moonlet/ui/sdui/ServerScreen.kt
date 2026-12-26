@@ -146,6 +146,8 @@ import com.stellaforge.moonlet.ui.files.LIBRARY_MENU
 import com.stellaforge.moonlet.ui.files.LibraryScreens
 import com.stellaforge.moonlet.ui.files.FilesScreens
 import com.stellaforge.moonlet.ui.news.NewsScreens
+import com.stellaforge.moonlet.ui.preview.PreviewScreens
+import com.stellaforge.moonlet.ui.preview.inAppTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -251,7 +253,8 @@ internal class UiEntry(
     val seenSent = mutableSetOf<String>()
 
     /** 앱이 직접 그리는 화면이면 그 종류(그리핀 메뉴 스택의 그리핀 화면 등, DV-804·LEADER-743). 앱이 모르는 route는 null — SDUI로 그린다. */
-    val kind: NativeKind? = screens?.kind(route, params)
+    // 메뉴에 등록한 앱 화면, 없으면 어느 메뉴 스택에서든 쌓는 앱 화면(미리보기 웹뷰 — 그리핀 탭 [⋮] → 미리보기 → 줄, UX 명세 DV-22131)
+    val kind: NativeKind? = screens?.kind(route, params) ?: PreviewScreens.kind(route, params)
 
     /** 앱 화면의 상태(쓰던 글·붙인 파일). 처음 그릴 때 [kind]가 만들고, 화면 스택에 붙여 두어 다른 탭에 갔다 와도 남는다. */
     var native: NativeScreen? = null
@@ -724,9 +727,10 @@ internal class ServerScreenViewModel(
                 "toast" -> command.str("message")?.let { _events.send(UiEvent.Toast(it, command.obj("action"))) }
                 // 화면 안 링크는 다른 메뉴의 화면이어도 지금 탭 스택에 쌓는다 — 뒤로 가면 이 화면으로 돌아온다(집주인 지시 LEADER-594).
                 // route 없는 open_menu(메뉴 첫 화면 — 홈·'전체'의 메뉴 줄)만 탭을 옮긴다. 알림은 화면 틀이 그 메뉴 탭에서 연다(openRequests).
+                // web(렌더러 45 — 미리보기): 웹뷰가 있는 기기는 그 앱 화면을 쌓고, 없으면 url을 지금처럼 브라우저로
                 "open_url" -> command.str("url")?.let { url ->
-                    val link = ScreenLink.parse(url)
-                    if (link == null) _events.send(UiEvent.OpenUrl(url)) else if (!open(link.route, link.params)) return
+                    val link = command.inAppTarget() ?: ScreenLink.parse(url)?.let { it.route to it.params }
+                    if (link == null) _events.send(UiEvent.OpenUrl(url)) else if (!open(link.first, link.second)) return
                 }
                 "open_menu" -> openMenuEvent(command)?.let { event ->
                     val link = event.link

@@ -90,6 +90,20 @@ def test_watcher_sends_only_changed_sessions():
     assert w.changes(True) is None  # 엔진 꺼짐 — 보내지 않는다
 
 
+def test_preview_notice_makes_the_app_refetch_state():
+    """미리보기 열림·닫힘 알림 → 다음 묶음이 full로 보고, 열린 수가 바뀌었으면 repos — 앱이 /api/cc/state(preview 수)를 다시 받아
+    그리핀 [⋮] 관리 카드 '미리보기' 줄 부제(열린 개발 서버 N개)가 맞는다(UX 명세 DV-22131 6절)."""
+    eng = Engine()
+    w = CcWatcher(Settings(_env_file=None), db=None, hub=None, engine=eng)
+    w.changes(True)
+    eng.previews_ = fx.previews_fixture()[:1]
+    w.handle({"type": "event", "seq": 5, "session": 1, "kind": "notice",
+              "data": {"preview": "k3f9a1b2", "preview_state": "open", "text": "미리보기 열림"}})
+    assert w.dirty is True and cc.PREVIEW_TOPIC in w.pending
+    assert w.changes(True)["repos"] is True
+    assert w.changes(True) is None  # 그대로면 보내지 않는다
+
+
 def test_flush_sends_cc_event_before_the_ui_topics(client):
     """엔진 이벤트 묶음: cc 이벤트(바뀐 줄) → ui 알림(옛 앱·대화 화면). 서버 동작만 있었으면(touch) cc 이벤트만."""
     eng, hub = Engine(), Hub()
@@ -149,6 +163,7 @@ def test_list_parity_fixture_for_the_app(client, monkeypatch):
     monkeypatch.setattr(cc, "time", clock)
     monkeypatch.setattr(cc_view, "time", clock)
     client.app.state.cc = Engine(_parity_rows())
+    client.app.state.cc.previews_ = fx.previews_fixture()  # 관리 카드 '미리보기' 줄 부제 "열린 개발 서버 2개"(빈 경우는 아래 empty)
     v = cc_view.HOME_MORE_VERSION
 
     def lists():

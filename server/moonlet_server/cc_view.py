@@ -991,6 +991,21 @@ def recent_rows(engine, first: list[dict], first_limit: int, since: float, extra
         rows = engine.sessions("open", want)
 # 홈 [⋮] 시트 '관리' 카드 끝의 통합 보관함 입구(LEADER-885) — r·b 없이 열면 모든 레포의 보관 세션이 최근 대화 줄 모양으로 온다
 ARCHIVE_ALL_ITEM = {"icon": "archive", "title": "보관함", "note": "모든 레포에서 보관한 대화를 봐요", "do": go("admin.cc/archive")}
+# 홈 [⋮] 시트 '관리' 카드의 미리보기 입구(UX 명세 DV-22131 6절, 결정 UP-447 B) — 예약 작업·(레포 관리) 다음, 보관함 앞.
+# 그리핀 탭 안에 목록을 쌓는다(go — 메뉴를 옮기는 open_menu가 아니다). 앱(GriffinRows.griffinHome)은 상태의 preview 수로 같은 줄을 만든다
+PREVIEW_IDLE_NOTE = "그리핀이 띄운 개발 서버를 열어 봐요"
+
+
+def preview_count(engine) -> int:
+    """열린 미리보기 수(관리 카드 '미리보기' 줄 부제). 미리보기 API가 없거나 실패하면 0 — 줄은 그대로 두고 부제만 '없음' 글."""
+    try:
+        return len(engine.previews())
+    except EngineError:
+        return 0
+
+
+def preview_item(n: int) -> dict:
+    return {"icon": "language", "title": "미리보기", "note": f"열린 개발 서버 {n}개" if n else PREVIEW_IDLE_NOTE, "do": go("preview")}
 
 
 def recent_item(s: dict, where: str) -> dict:
@@ -1037,11 +1052,12 @@ def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_shee
         backends = ui._backends(ctx)
         chats = [b for b in backends if b["pick"] != "repo"]
         scheduled = ui._schedules(ctx) if repos else None
+        previews = preview_count(engine) if menu and repo_sheet else 0
     except EngineOff:
         return {"v": VIEW_VERSION, "off": True, "topics": topics, "refresh": ui.RECONNECT_REFRESH}
     except EngineError as e:
         raise UiError(e.detail) from None
-    by_repo = {r["id"]: [s for s in open_ if s["repo_id"] == r["id"]] for r in repos}
+    by_repo ={r["id"]: [s for s in open_ if s["repo_id"] == r["id"]] for r in repos}
     closed_by = {r["id"]: sum(1 for s in closed if s["repo_id"] == r["id"]) for r in repos}
     repos = by_recent(repos, open_)
     recent = sorted(open_, key=lambda s: -(s.get("updated_at") or 0))
@@ -1095,6 +1111,8 @@ def home(ctx: UiContext, menu: bool = False, recent_tab: bool = False, repo_shee
             if scheduled is not None else []
         if not repo_sheet:  # 새 앱은 레포 빼기가 레포 줄 [⋮], 추가가 [+ 레포 추가] 시트라 입구를 걷는다(LEADER-791)
             manage.append({"icon": "folder", "title": "레포 관리", "note": "등록한 레포를 보고 빼요", "do": go("admin.cc/repos")})
+        else:  # 지구본 아이콘·미리보기 줄은 v4 앱(레포 줄 [⋮])부터 — 그 앱은 보통 상태(state_data preview)로 같은 줄을 만든다
+            manage.append(preview_item(previews))
         manage.append(ARCHIVE_ALL_ITEM)  # 통합 보관함 — 레포·예약 작업과 상관없이 늘(LEADER-885, UX-228)
         # 레포 추가 칸에 바로 쓰게 한다(add=1). 빈 목록 버튼은 같은 일이라 두지 않는다(DV-570과 같다)
         extra = {"menu": [card for card in (talk, manage) if card], "fab": {"icon": "add", "label": "레포 추가", "do": repo_add()}}
@@ -1371,6 +1389,7 @@ def backend_data(b: dict) -> dict:
 def state_data(ctx: UiContext, open_limit: int = 0) -> dict:
     """GET /api/cc/state: 레포(최근에 일한 것이 위 — 홈 레포 탭·새 세션 레포 시트와 같은 순서, 레포별 보관 수 closed) · 에이전트(backends) ·
     열린 세션 요약(sessions, 엔진 순서 — DV-922 2단계: 홈·세션 목록 줄은 앱이 이것으로 만든다) · 예약 API가 있나(schedules) ·
+    열린 미리보기 수(preview — [⋮] 관리 카드 '미리보기' 줄 부제, UX 명세 DV-22131 6절) ·
     이 데이터를 만들기 시작할 때의 cc 이벤트 번호(seq — 앱이 이보다 새 이벤트로 고친 세션은 이 데이터로 덮지 않는다). 엔진이 꺼져 있으면 off.
     열린 세션은 open_limit개까지(0이면 ARCHIVE_LIMIT). 더 남았으면 open_more — 앱 최근 대화 [더 보기]가 open_limit을 키워 다시 받는다(LEADER-1474)."""
     ui._owner_only(ctx)
@@ -1388,6 +1407,8 @@ def state_data(ctx: UiContext, open_limit: int = 0) -> dict:
         clock.lap("sessions")
         schedules = ui._schedules(ctx) is not None
         clock.lap("schedules")
+        previews = preview_count(ui._engine(ctx))
+        clock.lap("previews")
     except EngineOff:
         return {"v": STATE_VERSION, "off": True, "repos": [], "backends": [], "sessions": []}
     except EngineError as e:
@@ -1399,7 +1420,8 @@ def state_data(ctx: UiContext, open_limit: int = 0) -> dict:
     return {"v": STATE_VERSION, "seq": seq, **({"open_more": True} if more else {}),
             "repos": [{"id": str(r["id"]), "name": r["name"], "path": r["path"], "closed": sum(1 for s in closed if s["repo_id"] == r["id"])}
                       for r in repos],
-            "backends": [backend_data(b) for b in backends], "sessions": [session_summary(s) for s in open_], "schedules": schedules}
+            "backends": [backend_data(b) for b in backends], "sessions": [session_summary(s) for s in open_], "schedules": schedules,
+            "preview": previews}
 
 
 def repo_git_data(ctx: UiContext, rid: int) -> dict:

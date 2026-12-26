@@ -534,6 +534,7 @@ class CcWatcher:
             self.pending.update({list_topic, session_topic(msg.get("session"))})
             if msg.get("kind") == "notice" and (msg.get("data") or {}).get("preview"):  # 미리보기 열림·닫힘(AR-69) — 목록 화면도
                 self.pending.add(PREVIEW_TOPIC)
+                self.dirty = True  # 열린 수가 바뀌었다 → changes(full)가 repos로 알려 앱이 상태(preview 수)를 다시 받는다
             if self.push is not None and (payload := notice_payload(msg)):
                 turn = msg.get("turn")
                 if msg.get("kind") == "notice":
@@ -558,7 +559,8 @@ class CcWatcher:
 
     def changes(self, full: bool) -> dict | None:
         """지난번과 달라진 열린 세션 요약(sessions)·빠진 세션(gone)·레포가 바뀌었나(repos) → cc 이벤트. 바뀐 것이 없으면 None.
-        엔진 이벤트만이면 열린 세션만 본다. [full](서버 동작·엔진 reset)이면 레포 목록과 레포별 보관 수도 — 바뀌면 앱이 /api/cc/state를 다시 받는다.
+        엔진 이벤트만이면 열린 세션만 본다. [full](서버 동작·엔진 reset·미리보기 열림/닫힘)이면 레포 목록과 레포별 보관 수·열린 미리보기 수도
+        — 바뀌면 앱이 /api/cc/state를 다시 받는다.
         처음 한 번은 기준만 잡는다(앱은 웹소켓이 붙을 때 /api/cc/state를 받는다)."""
         engine = self._engine()
         try:
@@ -569,6 +571,9 @@ class CcWatcher:
                 for s in engine.sessions("closed", ENGINE_MAX):
                     closed[s["repo_id"]] = closed.get(s["repo_id"], 0) + 1
                 repos = [(r["id"], r["name"], r["path"], closed.get(r["id"], 0)) for r in engine.repos()]
+                # 열린 미리보기 수도 상태(/api/cc/state preview)에 든다 — 바뀌면 같은 repos 알림으로 다시 받게(그리핀 관리 카드 부제)
+                with contextlib.suppress(EngineError):
+                    repos.append(("preview", len(engine.previews())))
         except (EngineOff, EngineError):
             return None
         before, self.seen = self.seen, now
