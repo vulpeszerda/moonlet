@@ -173,6 +173,39 @@ class FileDeviceWake(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class ComputeJob(Base):
+    """데스크톱 PC에 빌려 맡기는 계산 작업 하나(범용 작업 프로토콜, 집주인 지시 LEADER-1480 — compute.py, docs/compute-jobs.md).
+
+    시각은 epoch 초(float). 상태: queued → offered → running → done|failed · queued → expired · 끝나지 않은 것 → cancelled.
+    새 빈 표라 기존 표는 바꾸지 않는다(UP-76).
+    """
+
+    __tablename__ = "compute_jobs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    sfw: Mapped[bool] = mapped_column(default=True)
+    origin: Mapped[str] = mapped_column(String(64), default="")
+    state: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    created_at: Mapped[float]
+    updated_at: Mapped[float]
+    wait_until: Mapped[float]  # 이때까지 맡을 기기가 없으면 expired — 부른 쪽이 대비책(맥미니·RunPod)으로
+    attempts: Mapped[int] = mapped_column(default=0)
+    max_attempts: Mapped[int] = mapped_column(default=3)
+    device_id: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[float | None]
+    started_at: Mapped[float | None]  # 이번 시도를 기기가 받은(claim) 때 — kind마다 정한 최대 시간을 여기서 잰다
+    progress: Mapped[int] = mapped_column(default=0)
+    input_name: Mapped[str] = mapped_column(String(255), default="")
+    input_size: Mapped[int] = mapped_column(default=0)
+    input_sha256: Mapped[str] = mapped_column(String(64), default="")
+    output_size: Mapped[int | None]
+    output_sha256: Mapped[str | None] = mapped_column(String(64))
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    error_message: Mapped[str | None] = mapped_column(String(300))
+
+
 class FilesTidy(Base):
     """파일 노바 주간 정리안 하나(LEADER-1362 3번, 명세 UX-435 — files_tidy.py).
 

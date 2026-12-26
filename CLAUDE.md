@@ -148,6 +148,14 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 - 파일 명령 `fs_roots` `fs_list` `fs_stat` `fs_preview` `fs_mkdir` `fs_rename` `fs_trash` `fs_send` `fs_recv`(rc_version 4, 집주인 지시 LEADER-965 — AR-16의 보류를 뒤집음)는
   파일 탐색기(`files`)만 쓴다(`rc.call`). AI 로컬 창구(8792)에는 열지 않는다. 파일 내용은 웹소켓에 싣지 않는다(`/api/files/xfer`). macOS 데스크톱은 파일 명령만.
 
+## 범용 작업 — 데스크톱 PC를 계산 작업자로 (집주인 지시 LEADER-1480, 설계 `docs/compute-jobs.md`)
+
+- 서버 `compute.py`(`app.state.compute`): 작업 줄(표 `compute_jobs`) → 맡을 수 있는 집주인 Windows PC에 `job_offer` → 임대(60초, `job_progress`로 연장) → 결과. 끊기거나 임대가 끝나면 회수해 다른 PC로.
+  프레임은 rc와 따로(`job_*`, 형식은 `compute.py` 머리말). 파일은 `routers/compute.py`의 GET 입력·PUT 결과(헤더 `X-Job-Token`, 그 임대에만 맞음).
+- kind는 화이트리스트(1차 `ffmpeg` preset 넷). 명령줄은 앱의 `FfmpegPresets`가 만든다 — 서버는 이름·숫자만. `sfw=False` 작업은 PC에 주지 않는다(집주인 결정 전).
+- 앱(별도 PR, PC 설치 범위 집주인 결정 전까지 머지 보류) `core/compute/ComputeWorker`(스위치 기본 꺼짐, 5분 입력 없을 때만 맡고 입력이 오면 바로 돌려줌) + 데스크톱 `DesktopComputeHost`(ffmpeg는 설치하지 않고 PATH·앱 옆 `tools/`에서 찾음).
+- 시험: `tests/test_compute.py`(가짜 기기) · `ComputeWorkerTest` · `DesktopComputeHostTest`(진짜 ffmpeg가 있으면 실제 preset).
+
 ## 파일 탐색기 (`files`, 설계 AR-51)
 
 - 맥미니(`target=server`, `files_local.py`)와 데스크톱 기기(`target=<기기 id>`, `files_remote.py` → rc `fs_*`)를
