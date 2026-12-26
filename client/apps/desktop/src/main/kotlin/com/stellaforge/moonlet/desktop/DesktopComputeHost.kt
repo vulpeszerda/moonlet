@@ -26,8 +26,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 범용 작업 실행기의 Windows 쪽(LEADER-1480, docs/compute-jobs.md). 아는 kind는 ffmpeg·whisper.
- * 명령줄은 서버가 아니라 이 파일의 표([FfmpegPresets]·[WhisperArgs])가 만든다 — 서버는 이름과 숫자만 보낸다.
+ * 범용 작업 실행기의 Windows 쪽(LEADER-1480, docs/compute-jobs.md). 아는 kind는 ffmpeg·whisper·comfy_sdxl.
+ * 명령줄은 서버가 아니라 이 파일의 표([FfmpegPresets]·[WhisperArgs]·[ComfyArgs])가 만든다 — 서버는 이름과 숫자만 보낸다.
  * 도구는 설치하지 않는다: 정한 자리([toolsDir])나 PATH에 있을 때만 그 kind를 알린다.
  *
  * 작업 파일은 [workRoot] 아래 임시 폴더에만 있고 PC에 남기지 않는다(nsfw도 맡으므로 — 집주인 결정 UP-449 A, 설계 7절):
@@ -37,6 +37,7 @@ class DesktopComputeHost(
     private val workRoot: File,
     private val ffmpeg: () -> File? = { findTool("ffmpeg") },
     private val whisper: () -> WhisperTool? = { findWhisper() },
+    private val comfy: () -> ComfyTool? = { findComfy() },
     private val idle: () -> Long? = { if (WindowsNative.available) WindowsNative.idleMs() else null },
     /** 전체 화면 앱이 떠 있거나 영상이 화면을 켜 두게 했는가. 못 알아내면 true — 모르면 맡지 않는다. */
     private val screenBusy: () -> Boolean = { runCatching { WindowsNative.fullScreen() || WindowsNative.displayRequired() }.getOrDefault(true) },
@@ -56,7 +57,8 @@ class DesktopComputeHost(
 
     override val wipes: Boolean = true
 
-    override fun kinds(): Set<String> = setOfNotNull("ffmpeg".takeIf { ffmpeg() != null }, "whisper".takeIf { whisper() != null })
+    override fun kinds(): Set<String> = setOfNotNull("ffmpeg".takeIf { ffmpeg() != null }, "whisper".takeIf { whisper() != null },
+        "comfy_sdxl".takeIf { comfy() != null })
 
     override fun idleMs(): Long? = idle()
 
@@ -97,7 +99,13 @@ class DesktopComputeHost(
     }
 
     /** 도구 하나를 부르는 법. 입력·결과는 작업 폴더 안의 이름(상대 경로)이라 도구가 찍는 글에도 사용자 폴더 이름이 없다. */
-    private class Step(val command: List<String>, val output: String, val progress: ProgressReader)
+    private class Step(
+        val command: List<String>, val output: String, val progress: ProgressReader,
+        /** 있으면 도구가 스스로 끝나지 않는 서버다(ComfyUI): 이 일을 마치면 도구를 끝낸다. */
+        val session: (suspend (dir: File, alive: () -> Boolean) -> Unit)? = null,
+        /** 도구를 켜기 전에 작업 폴더 안에 만들 폴더. */
+        val folders: List<String> = emptyList(),
+    )
 
     private fun plan(offer: JobOffer): Pair<Step?, JobOutcome.Failed?> = when (offer.kind) {
         "ffmpeg" -> {
@@ -123,6 +131,20 @@ class DesktopComputeHost(
                     "output.${WhisperArgs.ext(offer.params)}", WhisperProgress) to null
             }
         }
+        "comfy_sdxl" -> {
+            val tool = comfy()
+            val spec = ComfyArgs.spec(offer.params)
+            when {
+                tool == null -> null to JobOutcome.Failed("tool_missing", "ComfyUI를 찾지 못했어요")
+                spec == null -> null to JobOutcome.Failed("bad_params", "모르는 그림 값")
+                else -> {
+                    val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
+                    val session = ComfySession(spec, port, http)
+                    Step(listOf(tool.python.absolutePath, "-s", tool.main.absolutePath) + ComfyArgs.args(port), "output.zip", session,
+                        { dir, alive -> session.draw(dir, File(dir, INPUT), File(dir, "output.zip"), alive) }, ComfyArgs.folders) to null
+                }
+            }
+        }
         else -> null to JobOutcome.Failed("unknown_kind", "모르는 작업 종류")
     }
 
@@ -140,6 +162,7 @@ class DesktopComputeHost(
             val got = download(baseUrl + offer.inputUrl, offer.token, File(dir, INPUT))
             if (got != offer.inputSha256) return JobOutcome.Failed("bad_input", "받은 입력이 서버가 알린 것과 달라요")
             val output = File(dir, step.output)
+            step.folders.forEach { File(dir, it).mkdirs() }
             val code = runTool(step, dir, onProgress)
             if (code != 0 || !output.isFile) return JobOutcome.Failed("tool_failed", "${offer.kind} 종료 코드 $code")
             val sha = upload(baseUrl + offer.outputUrl, offer.token, output)
@@ -185,6 +208,12 @@ class DesktopComputeHost(
                 val report = { line: String -> step.progress.percent(line)?.let { onProgress(it.coerceIn(0, 99)) } }
                 val err = Thread { runCatching { process.errorStream.bufferedReader().forEachLine { report(it) } } }
                     .apply { isDaemon = true; start() }
+                step.session?.let { session ->
+                    Thread { runCatching { process.inputStream.bufferedReader().forEachLine { report(it) } } }.apply { isDaemon = true; start() }
+                    session(dir) { process.isAlive }
+                    killer.cancel()  // 서버를 끝낸다 — GPU 메모리도 비워진다
+                    return@coroutineScope 0
+                }
                 process.inputStream.bufferedReader().forEachLine { report(it) }
                 process.waitFor(10, TimeUnit.MINUTES)
                 err.join(1000)
@@ -230,6 +259,18 @@ class DesktopComputeHost(
             return WhisperTool(exe, model)
         }
 
+        /**
+         * ComfyUI 포터블(파이썬 포함)과 SDXL 모델이 `comfy/`에 같이 있을 때만. 커서 다른 드라이브에 두고 `comfy`를 그 폴더로 잇는
+         * 정션으로 만들어도 된다(docs/compute-jobs.md 8절).
+         */
+        fun findComfy(folder: File? = toolsDir()): ComfyTool? {
+            val dir = folder?.resolve("comfy") ?: return null
+            val python = dir.resolve(if (windows) "python_embeded/python.exe" else "python_embeded/python").takeIf { it.isFile && it.canExecute() } ?: return null
+            val main = dir.resolve("ComfyUI/main.py").takeIf { it.isFile } ?: return null
+            if (!dir.resolve("ComfyUI/models/checkpoints/${ComfyArgs.MODEL}").isFile) return null
+            return ComfyTool(python, main)
+        }
+
         /** NVIDIA 드라이버에 딸린 nvidia-smi로 GPU 사용률을 본다. 없거나 3초 안에 답이 없으면 null. */
         internal fun nvidiaGpuPercent(): Int? = runCatching {
             val exe = File(System.getenv("SystemRoot") ?: return null, "System32/nvidia-smi.exe").takeIf { it.isFile } ?: return null
@@ -258,8 +299,10 @@ class DesktopComputeHost(
 
 class WhisperTool(val exe: File, val model: File)
 
+class ComfyTool(val python: File, val main: File)
+
 /** 도구가 찍는 줄에서 진행 %를 읽는다(아니면 null). */
-private fun interface ProgressReader {
+internal fun interface ProgressReader {
     fun percent(line: String): Int?
 }
 

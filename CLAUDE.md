@@ -152,7 +152,7 @@ dist/                   (git 제외) 수동 배포용 APK 사본
 
 - 서버 `compute.py`(`app.state.compute`): 작업 줄(표 `compute_jobs`) → 맡을 수 있는 집주인 Windows PC에 `job_offer` → 임대(60초, `job_progress`로 연장) → 결과. 끊기거나 임대가 끝나면 회수해 다른 PC로.
   프레임은 rc와 따로(`job_*`, 형식은 `compute.py` 머리말). 파일은 `routers/compute.py`의 GET 입력·PUT 결과(헤더 `X-Job-Token`, 그 임대에만 맞음).
-- kind는 화이트리스트(`ffmpeg` preset 넷 · `whisper` 음성→글). 명령줄은 앱의 `FfmpegPresets`·`WhisperArgs`가 만든다 — 서버는 이름·숫자만.
+- kind는 화이트리스트(`ffmpeg` preset 넷 · `whisper` 음성→글 · `comfy_sdxl` 그림). 명령줄·ComfyUI 작업 흐름은 앱의 `FfmpegPresets`·`WhisperArgs`·`ComfyArgs`가 만든다 — 서버는 이름·숫자만. 그림 프롬프트는 params(표에 남음)가 아니라 입력 파일로.
 - nsfw(`sfw=False`)도 맡긴다 — 임시 폴더에서 돌리고 바로 지움(집주인 결정 UP-449 A). `job_hello`의 `wipes`가 true인 앱에만 주고, 새 kind도 파일·이름을 작업 폴더 밖에 남기지 않아야 한다(설계 7절).
 - 앱 `core/compute/ComputeWorker`(스위치 기본 꺼짐, 5분 입력 없고 게임·영상도 아닐 때만 맡고 사람이 돌아오면 바로 돌려줌) + 데스크톱 `DesktopComputeHost`(도구는 설치하지 않고 `%LOCALAPPDATA%\MoonletTools`·PATH에서 찾음 — 앱 폴더는 업데이트가 비운다).
 - 시험: `tests/test_compute.py`(가짜 기기) · `ComputeWorkerTest` · `DesktopComputeHostTest`(진짜 ffmpeg가 있으면 실제 preset).

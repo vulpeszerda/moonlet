@@ -200,6 +200,153 @@ class DesktopComputeHostTest {
         }
     }
 
+    @Test
+    fun comfySpecOnlyInRange() {
+        fun spec(s: String) = ComfyArgs.spec(params(s))
+        val ok = spec("""{"width":832,"height":1216,"count":2,"seed":4294967295}""")!!
+        assertEquals(listOf(832, 1216, 2), listOf(ok.width, ok.height, ok.count))
+        assertEquals(4294967295L, ok.seed)
+        for (bad in listOf("""{}""", """{"width":1001,"height":1024,"count":1,"seed":1}""", """{"width":1536,"height":1536,"count":1,"seed":1}""",
+            """{"width":1024,"height":1024,"count":9,"seed":1}""", """{"width":1024,"height":1024,"count":1,"seed":-1}""",
+            """{"width":"1024","height":1024,"count":1,"seed":1}""", """{"width":[1],"height":1024,"count":1,"seed":1}""")) assertNull(spec(bad), bad)
+        assertNull(ComfyArgs.prompt("""{"prompt":" "}"""))
+        assertNull(ComfyArgs.prompt("not json"))
+        assertEquals("", ComfyArgs.prompt("""{"prompt":"a cat"}""")!!.negative)
+        // ComfyUI를 바깥에 열거나 폴더를 작업 폴더 밖에 두지 않는다
+        val args = ComfyArgs.args(5000)
+        assertEquals("127.0.0.1", args[args.indexOf("--listen") + 1])
+        assertTrue(args.containsAll(listOf("--disable-metadata", "--disable-assets", "--disable-all-custom-nodes", "--offline")))
+    }
+
+    /** 파이썬·main.py·모델이 모두 있을 때만 comfy_sdxl을 알린다. */
+    @Test
+    fun announcesComfyOnlyWithModel() {
+        val tools = Files.createTempDirectory("tools").toFile()
+        try {
+            fakeComfy(tools, "")
+            File(tools, "comfy/ComfyUI/models/checkpoints/${ComfyArgs.MODEL}").delete()
+            assertNull(DesktopComputeHost.findComfy(tools), "모델 없음")
+            fakeComfy(tools, "")
+            val found = DesktopComputeHost.findComfy(tools)!!
+            assertEquals(setOf("comfy_sdxl"), DesktopComputeHost(tools, ffmpeg = { null }, whisper = { null }, comfy = { found }).kinds())
+        } finally {
+            tools.deleteRecursively()
+        }
+    }
+
+    /** 가짜 ComfyUI(파이썬 HTTP 서버)로 처음부터 끝까지: 작업 흐름, 장마다 다른 seed, 진행, zip, 서버가 꺼지고 남는 파일 없음. */
+    @Test
+    fun drawsWithFakeComfyAndLeavesNothing() = runBlocking {
+        if (!canFakeComfy) return@runBlocking
+        val root = Files.createTempDirectory("comfy").toFile()
+        val work = File(root, "work")
+        try {
+            val tool = fakeComfy(root, "ok")
+            withServer("p1", """{"prompt":"비밀 고양이","negative":"글자"}""".toByteArray()) { base, input, uploaded ->
+                val host = DesktopComputeHost(work, ffmpeg = { null }, whisper = { null }, comfy = { tool }, idle = { 0 })
+                val progress = java.util.concurrent.CopyOnWriteArrayList<Int>()
+                val outcome = host.run(offer("p1", input, "comfy_sdxl", """{"width":832,"height":1216,"count":2,"seed":7}"""), base) { progress += it }
+                assertIs<JobOutcome.Done>(outcome, (outcome as? JobOutcome.Failed)?.message)
+                val images = mutableMapOf<String, String>()
+                java.util.zip.ZipInputStream(uploaded()!!.inputStream()).use { zip ->
+                    generateSequence { zip.nextEntry }.forEach { images[it.name] = zip.readBytes().decodeToString() }
+                }
+                assertEquals(mapOf("01.png" to "PNG seed=7 832x1216 비밀 고양이/글자", "02.png" to "PNG seed=8 832x1216 비밀 고양이/글자"), images)
+                assertTrue(25 in progress && 75 in progress, "$progress")
+                val log = File(root, "seen").readLines()
+                assertEquals(File(work, "p1").canonicalPath, File(log[0]).canonicalPath)
+                assertTrue("비밀" !in log[1] && "--listen 127.0.0.1" in log[1], log[1])
+                assertFalse(ProcessHandle.of(log[2].toLong()).map { it.isAlive }.orElse(false), "ComfyUI가 꺼졌다 — GPU 메모리도 비워진다")
+                assertTrue(work.listFiles().isNullOrEmpty())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    /** 그리다 실패하면 프롬프트 없는 오류로 끝난다. 그리는 중에 취소하면(사람이 돌아옴) ComfyUI를 바로 끝내고 폴더를 지운다. */
+    @Test
+    fun comfyFailureAndCancelStopServer() = runBlocking {
+        if (!canFakeComfy) return@runBlocking
+        val root = Files.createTempDirectory("comfy").toFile()
+        val work = File(root, "work")
+        try {
+            withServer("p2", """{"prompt":"비밀 고양이"}""".toByteArray()) { base, input, _ ->
+                val job = offer("p2", input, "comfy_sdxl", """{"width":1024,"height":1024,"count":1,"seed":1}""")
+                for (mode in listOf("error", "refuse", "die")) {
+                    val tool = fakeComfy(root, mode)
+                    val host = DesktopComputeHost(work, ffmpeg = { null }, whisper = { null }, comfy = { tool }, idle = { 0 })
+                    val failure = runCatching { host.run(job, base) {} }.exceptionOrNull()
+                    assertIs<IllegalStateException>(failure, mode)
+                    assertTrue("비밀" !in failure.message.orEmpty(), failure.message)
+                    assertTrue(work.listFiles().isNullOrEmpty(), mode)
+                }
+                val tool = fakeComfy(root, "slow")
+                val host = DesktopComputeHost(work, ffmpeg = { null }, whisper = { null }, comfy = { tool }, idle = { 0 })
+                File(root, "got").delete()
+                val running = launch(Dispatchers.IO) { host.run(job, base) {} }
+                waitFor { File(root, "got").exists() }
+                val pid = File(root, "seen").readLines()[2].toLong()
+                assertTrue(ProcessHandle.of(pid).get().isAlive)
+                running.cancelAndJoin()
+                assertFalse(ProcessHandle.of(pid).map { it.isAlive }.orElse(false), "취소하면 ComfyUI도 꺼진다")
+                assertTrue(work.listFiles().isNullOrEmpty())
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private val canFakeComfy = File("/usr/bin/python3").canExecute()
+
+    /** [tools]/comfy에 포터블 ComfyUI와 같은 모양을 만든다. main.py는 우리가 쓰는 길 셋만 아는 가짜 서버. */
+    private fun fakeComfy(tools: File, mode: String): ComfyTool {
+        val win = System.getProperty("os.name").lowercase().contains("win")
+        val python = File(tools, if (win) "comfy/python_embeded/python.exe" else "comfy/python_embeded/python").apply {
+            parentFile.mkdirs(); writeText("#!/bin/sh\nexec /usr/bin/python3 \"\$@\"\n"); setExecutable(true)
+        }
+        File(tools, "comfy/ComfyUI/models/checkpoints/${ComfyArgs.MODEL}").apply { parentFile.mkdirs(); writeText("m") }
+        val main = File(tools, "comfy/ComfyUI/main.py").apply {
+            writeText("""
+import json, os, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+MODE, ROOT, A = "$mode", "${tools.path}", sys.argv[1:]
+opt = lambda name: A[A.index(name) + 1]
+assert os.path.isdir(opt("--user-directory"))
+open(ROOT + "/seen", "w").write(os.getcwd() + "\n" + " ".join(A) + "\n" + str(os.getpid()) + "\n")
+if MODE == "die":
+    sys.exit(1)
+done = {}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def answer(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+    def do_GET(self):
+        self.answer(200, {} if self.path == "/system_stats" else {k: v for k, v in done.items() if self.path == "/history/" + k})
+    def do_POST(self):
+        assert "Upgrade" not in self.headers
+        p = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["prompt"]
+        if MODE == "refuse":
+            return self.answer(400, {"error": p})
+        open(ROOT + "/got", "w").close()
+        pid = "id%d" % len(done)
+        s, size = p["draw"]["inputs"], p["size"]["inputs"]
+        assert p["model"]["inputs"]["ckpt_name"] == "${ComfyArgs.MODEL}"
+        if MODE == "ok":
+            sys.stderr.write("\r 50%|#####     | 15/30 [00:01<00:01]"); sys.stderr.write("\n"); sys.stderr.flush(); time.sleep(0.3)
+            name = "%s_%05d_.png" % (p["save"]["inputs"]["filename_prefix"], len(done) + 1)
+            text = "PNG seed=%d %dx%d %s/%s" % (s["seed"], size["width"], size["height"], p["yes"]["inputs"]["text"], p["no"]["inputs"]["text"])
+            open(os.path.join(opt("--output-directory"), name), "wb").write(text.encode())
+        if MODE != "slow":
+            done[pid] = {"status": {"status_str": "success" if MODE == "ok" else "error", "completed": MODE == "ok", "messages": [str(p)]}}
+        self.answer(200, {"prompt_id": pid})
+HTTPServer((opt("--listen"), int(opt("--port"))), H).serve_forever()
+""".trimStart())
+        }
+        return ComfyTool(python, main)
+    }
+
     /** 앱이 죽었거나 PC가 꺼져 남은 폴더는 다시 켤 때(tidy) 지운다. 도는 작업의 폴더는 건드리지 않고, 취소·앱 종료 때도 비운다. */
     @Test
     fun wipesLeftoversAfterCrashCancelAndExit() = runBlocking {

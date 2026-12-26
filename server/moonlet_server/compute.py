@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import secrets
 import shutil
@@ -76,6 +77,7 @@ class Kind:
     check: Callable[[dict[str, Any]], dict[str, Any]]  # params → 기기에 보낼 params(틀리면 JobError)
     timeout_s: float                                   # 한 번 맡겨 끝날 때까지 최대
     output_ext: Callable[[dict[str, Any]], str]
+    check_input: Callable[[Path], None] | None = None  # 줄에 넣기 전 입력 파일 검사(틀리면 JobError)
 
 
 # 기기(데스크톱 FfmpegRunner)가 같은 이름으로 명령줄을 만든다. 서버는 이름과 숫자만 보낸다.
@@ -119,9 +121,51 @@ def _whisper_check(params: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# 그림 생성(집주인 결정 UP-450 B3). 기기의 ComfyArgs와 같은 값. ComfyUI에 넣을 작업 흐름·모델·스텝은 앱 안의 것만 쓴다.
+# 프롬프트는 params가 아니라 입력 파일(JSON)로 받는다 — params는 표에 기록으로 남고, 입력 파일은 지워진다(nsfw, UP-449 A).
+COMFY_SIDE = (512, 1536)
+COMFY_PIXELS_MAX = 1_500_000   # VRAM 8GB 기준. SDXL이 잘 그리는 크기는 약 100만 픽셀
+COMFY_COUNT_MAX = 4
+COMFY_SEED_MAX = 2 ** 32 - 1
+COMFY_PROMPT_MAX = 4000
+
+
+def _comfy_check(params: dict[str, Any]) -> dict[str, Any]:
+    """seed를 안 주면 여기서 골라 기록한다 — 같은 seed로 다시 만들 수 있게. 장마다 seed+0, +1, …"""
+    out = {"width": params.get("width", 1024), "height": params.get("height", 1024), "count": params.get("count", 1),
+           "seed": params.get("seed", secrets.randbelow(2 ** 31))}
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in out.values()):
+        raise JobError("bad_params", "width·height·count·seed는 정수입니다")
+    low, high = COMFY_SIDE
+    if any(not low <= out[k] <= high or out[k] % 8 for k in ("width", "height")) or out["width"] * out["height"] > COMFY_PIXELS_MAX:
+        raise JobError("bad_params", f"width·height는 {low}~{high}의 8의 배수이고 곱이 {COMFY_PIXELS_MAX} 이하입니다")
+    if not 1 <= out["count"] <= COMFY_COUNT_MAX:
+        raise JobError("bad_params", f"count는 1~{COMFY_COUNT_MAX}입니다")
+    if not 0 <= out["seed"] <= COMFY_SEED_MAX:
+        raise JobError("bad_params", f"seed는 0~{COMFY_SEED_MAX}입니다")
+    if extra := set(params) - set(out):
+        raise JobError("bad_params", f"모르는 params: {', '.join(sorted(extra))}")
+    return out
+
+
+def _comfy_input(path: Path) -> None:
+    """입력 파일: {"prompt": "…", "negative": "…"(없어도 됨)}. 오류 글에 프롬프트를 싣지 않는다."""
+    try:
+        data = json.loads(path.read_bytes()) if path.stat().st_size <= 64 * 1024 else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or set(data) - {"prompt", "negative"}:
+        raise JobError("bad_input", "입력은 prompt·negative만 든 JSON입니다")
+    prompt, negative = data.get("prompt"), data.get("negative", "")
+    if not isinstance(prompt, str) or not prompt.strip() or not isinstance(negative, str) \
+            or max(len(prompt), len(negative)) > COMFY_PROMPT_MAX:
+        raise JobError("bad_input", f"prompt는 빈 글이 아니고, prompt·negative는 {COMFY_PROMPT_MAX}자까지입니다")
+
+
 KINDS: dict[str, Kind] = {
     "ffmpeg": Kind("ffmpeg", _ffmpeg_check, 2 * 3600, lambda p: FFMPEG_PRESETS[p["preset"]]),
     "whisper": Kind("whisper", _whisper_check, 2 * 3600, lambda p: p["format"]),
+    "comfy_sdxl": Kind("comfy_sdxl", _comfy_check, 3600, lambda p: "zip", _comfy_input),  # zip 안에 01.png, 02.png, …
 }
 
 
@@ -214,6 +258,8 @@ class ComputeQueue:
         clean = spec.check(params if isinstance(params, dict) else {})
         if not input_path.is_file():
             raise JobError("no_input", "입력 파일이 없습니다")
+        if spec.check_input:
+            spec.check_input(input_path)
         if not 0 < wait_s <= WAIT_S_MAX or not 1 <= max_attempts <= 5:
             raise JobError("bad_params", "wait_s는 0~86400초, max_attempts는 1~5입니다")
         job_id = uuid.uuid4().hex
