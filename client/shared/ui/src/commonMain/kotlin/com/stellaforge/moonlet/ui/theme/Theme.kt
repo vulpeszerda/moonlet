@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.components.PulseProvider
 
 /**
  * Moonlet 색 토큰(docs/design-system.md). 라이트·다크 묶음의 이름이 같고, 화면·컴포넌트는 이 이름만 쓴다.
@@ -249,7 +250,10 @@ fun MoonletTheme(mode: ThemeMode = ThemeMode.SYSTEM, textScale: Float = 1f, cont
         LocalMoonletColors provides colors,
         LocalDensity provides Density(density.density, density.fontScale * textScale),
     ) {
-        MaterialTheme(colorScheme = colors.materialScheme(), typography = moonletTypography(), shapes = MoonletShapes, content = content)
+        // 깜빡이는 진행 점들이 함께 읽는 공통 시계(LEADER-1473).
+        PulseProvider {
+            MaterialTheme(colorScheme = colors.materialScheme(), typography = moonletTypography(), shapes = MoonletShapes, content = content)
+        }
     }
 }
 

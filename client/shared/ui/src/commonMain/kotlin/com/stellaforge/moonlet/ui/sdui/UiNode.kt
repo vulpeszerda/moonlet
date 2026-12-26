@@ -1,9 +1,5 @@
 package com.stellaforge.moonlet.ui.sdui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,7 +13,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -133,6 +128,7 @@ import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
 import com.stellaforge.moonlet.ui.components.MoonletSwitch
 import com.stellaforge.moonlet.ui.components.TextPill
 import com.stellaforge.moonlet.ui.components.glyphNamed
+import com.stellaforge.moonlet.ui.components.pulse
 import androidx.compose.foundation.Image
 import com.stellaforge.moonlet.ui.theme.IconSize
 import com.stellaforge.moonlet.ui.theme.Inset
@@ -406,20 +402,6 @@ private fun FillHeightRow(
         }
     }
 }
-
-/**
- * 깜빡이는 표시(렌더러 24 icon pulse — 그리핀 세션 목록의 진행 중 점, 집주인 지시 LEADER-645):
- * 진하게 → 옅게 → 진하게를 [PULSE_MS]×2(1.2초)마다. 알파만 바꿔 자리·크기는 그대로다.
- */
-@Composable
-private fun Modifier.pulse(on: Boolean): Modifier {
-    if (!on) return this
-    val alpha by rememberInfiniteTransition().animateFloat(1f, PULSE_MIN, infiniteRepeatable(tween(PULSE_MS), RepeatMode.Reverse))
-    return graphicsLayer { this.alpha = alpha }
-}
-
-private const val PULSE_MS = 600
-private const val PULSE_MIN = 0.25f
 
 /** 전폭 목록(서버 `nodes.list_group`): 카드 노드의 변형이라 이 변형을 모르는 옛 앱은 여백 없는 카드로 그린다(LEADER-585). */
 internal val JsonObject.isListGroup: Boolean get() = str("type") == "card" && str("variant") == "list"
