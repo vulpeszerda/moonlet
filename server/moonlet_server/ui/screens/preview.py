@@ -52,11 +52,17 @@ def left_label(expires_at: float | None, now: float | None = None) -> str | None
     return f"{max(1, sec // 60)}분" if sec < 3600 else f"{sec // 3600}시간"
 
 
-def supporting(p: dict, now: float | None = None) -> str:
-    """`레포 · 세션 제목 · 포트 N` / `10분 전 열림` — 레포·세션이 없으면 그 칸을 뺀다(UX 명세 3절)."""
-    where = " · ".join(x for x in (p.get("repo"), p.get("session_title"), f"포트 {p.get('port')}") if x)
+def port_label(p: dict) -> str | None:
+    """보조 글에 쓸 `포트 N`. 제목 자리가 이미 '포트 N'이면(제목 없이 열면 엔진이 title을 그렇게 채운다) None — 같은 말을 두 번 쓰지 않는다."""
+    port = f"포트 {p.get('port')}"
+    return None if name_of(p) == port else port
+
+
+def supporting(p: dict, now: float | None = None) -> str | None:
+    """`포트 N · 10분 전 열림` / `레포 · 세션 제목` — 좁은 줄에서 뒤가 잘려도 서버를 가르는 포트·연 시각이 먼저 보이게(#1166). 없는 칸은 뺀다."""
     opened = elapsed_label(p.get("created"), now)
-    return f"{where}\n{opened} 열림" if opened else where
+    lines = ((port_label(p), opened and f"{opened} 열림"), (p.get("repo"), p.get("session_title")))
+    return "\n".join(filter(None, (" · ".join(filter(None, line)) for line in lines))) or None
 
 
 def in_app(ctx: UiContext) -> bool:
@@ -282,11 +288,11 @@ def share_screen(ctx: UiContext) -> dict:
         raise UiError(e.detail) from None
     if p is None:
         return screen("공개 링크 만들기", empty_state("language", CLOSED), topics=[MENU], bg="bg_grouped")
-    where = " · ".join(x for x in (p.get("repo"), f"포트 {p.get('port')}") if x)
+    where = " · ".join(filter(None, (p.get("repo"), port_label(p))))
     return screen(
         "공개 링크 만들기",
-        card(text(name_of(p), style="title_medium", font_weight="semibold"), text(where, style="body_small", color="text_muted"),
-             spacing="xs"),
+        card(text(name_of(p), style="title_medium", font_weight="semibold"),
+             where and text(where, style="body_small", color="text_muted"), spacing="xs"),
         card(text(WARN, style="body_medium", runs=[{"text": "링크를 가진 사람은 누구나 "}, {"text": "로그인 없이", "bold": True},
                                                    {"text": WARN.removeprefix("링크를 가진 사람은 누구나 로그인 없이")}]),
              color="warning_bg"),

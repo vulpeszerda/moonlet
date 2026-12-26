@@ -86,8 +86,8 @@ def test_owner_list_rows_pill_and_hint(client):  # noqa: F811
     assert page["title"] == "미리보기" and page["bg"] == "bg_grouped" and not page.get("actions")
     rows = _rows(page)
     assert [r["headline"] for r in rows] == ["가계부 대시보드", "포트 3000"]
-    assert rows[0]["supporting"] == "ledger-web · 가계부 화면 만들기 · 포트 5173\n10분 전 열림"
-    assert rows[1]["supporting"] == "포트 3000\n2시간 전 열림"  # 레포·세션이 없으면 그 칸을 뺀다
+    assert rows[0]["supporting"] == "포트 5173 · 10분 전 열림\nledger-web · 가계부 화면 만들기"  # 뒤가 잘려도 포트·연 시각은 보인다(#1166)
+    assert rows[1]["supporting"] == "2시간 전 열림"  # 제목이 이미 '포트 3000'이고 레포·세션이 없다
     assert rows[0]["action"] == {"type": "call", "name": "open", "args": {"id": PID}}  # 표는 화면 JSON에 싣지 않는다
     assert "__moonlet/open" not in str(page)
     pills = [[n["label"] for n in walk(r["trailing"]) if n.get("type") == "status"] for r in rows]
@@ -268,6 +268,20 @@ def test_share_screen_owner_only_default_one_hour(client):  # noqa: F811
     fam = _family(client, owner, on=True)
     assert _screen(client, fam, "preview/share", {"id": PID}).status_code == 400
     assert action(client, fam, "preview/share", "make", args={"id": PID}, form={"hours": "1"}).status_code == 400
+
+
+def test_share_first_card_does_not_repeat_port(client):  # noqa: F811
+    """제목이 없으면 제목 자리가 '포트 N'이라 회색 글에서 포트를 빼고, 남는 글이 없으면 회색 글도 뺀다(#1166)."""
+    owner = login(client, OWNER)
+    fake = _engine(client)
+
+    def first_card(pid):
+        return [n["text"] for n in _screen(client, owner, "preview/share", {"id": pid}).json()["body"][0]["children"]]
+
+    assert first_card(PID) == ["가계부 대시보드", "ledger-web · 포트 5173"]
+    assert first_card("77c0de55") == ["포트 3000"]
+    next(p for p in fake.previews_ if p["id"] == "77c0de55")["repo"] = "ledger-web"
+    assert first_card("77c0de55") == ["포트 3000", "ledger-web"]
 
 
 def test_left_label_boundaries():
