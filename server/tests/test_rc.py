@@ -34,8 +34,7 @@ def _settings(tmp_path, **extra) -> Settings:
         database_url=f"sqlite:///{tmp_path / 'test.db'}",
         tf_nodes_file=str(tmp_path / "no-nodes.toml"),
         tf_watch=False,
-        rc_timeout_seconds=0.5,
-        rc_shot_timeout_seconds=0.5,
+        # 기기 답 제한 시간은 운영 기본값 그대로 — 짧게 줄이면 전체 시험이 바쁠 때 정상 답도 시간 초과가 된다(#1156).
         **extra,
     )
 
@@ -99,7 +98,7 @@ def test_round_trip(client):
 
         pending = do(client, "click", "stella-pc", args={"x": 100, "y": 50, "button": "right"}, actor="claude")
         frame = conn.receive_json()
-        assert frame["type"] == "rc" and frame["op"] == "click" and frame["timeout_ms"] == 500
+        assert frame["type"] == "rc" and frame["op"] == "click" and frame["timeout_ms"] == 10_000
         assert frame["args"] == {"x": 100, "y": 50, "button": "right", "count": 1}
         conn.send_json({"type": "rc_result", "id": frame["id"], "ok": True, "data": {}})
         r = pending.result(5)
@@ -181,14 +180,16 @@ def test_offline_disabled_not_owner(client):
         ws.__exit__(None, None, None)
 
 
-def test_timeout_disconnect_and_late_result(client):
+def test_timeout_disconnect_and_late_result(client, monkeypatch):
     owner = login(client, OWNER)
     ws, conn = connect(client, owner)
     try:
         state(conn)
-        pending = do(client, "click", args={"x": 1, "y": 1})
-        late = conn.receive_json()  # 받기만 하고 답하지 않음
-        r = pending.result(5)
+        with monkeypatch.context() as m:  # 시간 초과를 보는 이 명령만 짧게
+            m.setattr(client.app.state.settings, "rc_timeout_seconds", 0.5)
+            pending = do(client, "click", args={"x": 1, "y": 1})
+            late = conn.receive_json()  # 받기만 하고 답하지 않음
+            r = pending.result(5)
         assert (r.status_code, r.json()["error"]) == (504, "timeout")
         assert "shot" in r.json()["detail"]
         conn.send_json({"type": "rc_result", "id": late["id"], "ok": True, "data": {}})  # 늦은 결과는 버린다
@@ -312,7 +313,7 @@ def test_powershell_needs_app_that_knows_it_and_is_logged(client):
         pending = do(client, "powershell", args={"command": "$PSVersionTable.PSVersion"})
         frame = answer(conn, {"exit_code": 0, "stdout": "5.1.19041.4648\r\n" + "x" * 1000, "stderr": "", "timed_out": False})
         assert frame["args"] == {"command": "$PSVersionTable.PSVersion", "timeout_s": 60}
-        assert frame["timeout_ms"] == 60_500  # 명령 제한 시간 + 결과를 보낼 여유(rc_timeout_seconds)
+        assert frame["timeout_ms"] == 70_000  # 명령 제한 시간 + 결과를 보낼 여유(rc_timeout_seconds)
         assert pending.result(5).json()["data"]["stdout"].startswith("5.1.")
 
         pending = do(client, "powershell", args={"command": "Get-Item nope", "timeout_s": 5})
