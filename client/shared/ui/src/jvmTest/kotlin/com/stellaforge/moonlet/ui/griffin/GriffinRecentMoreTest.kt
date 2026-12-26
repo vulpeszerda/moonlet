@@ -267,6 +267,8 @@ class GriffinRecentMoreTest {
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult = OpResult()
         override suspend fun list(params: Map<String, String>, q: String): ChatList = error("저장소로 그린다")
         override suspend fun page(route: String, params: Map<String, String>) = ChatPage()
+        override suspend fun state(): GriffinState = state(0)
+
         override suspend fun state(open: Int): GriffinState {
             opens += open
             val n = if (open > 0) maxOf(open, 200) else 200

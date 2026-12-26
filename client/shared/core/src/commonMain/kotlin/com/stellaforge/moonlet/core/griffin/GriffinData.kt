@@ -70,7 +70,8 @@ class GriffinData(
         val seq = ++started
         loading++
         val got = try {
-            repo.state(open)
+            // 키우지 않았으면 늘 쓰던 state() — 그 함수만 바꾼 창구(위임으로 감싼 것 포함)도 그대로 따른다
+            if (open > 0) repo.state(open) else repo.state()
         } finally {
             if (g == gen) loading--
         }
