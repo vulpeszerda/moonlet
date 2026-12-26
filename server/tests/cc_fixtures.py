@@ -509,7 +509,9 @@ GIT_STATE = {"git": True, "branch": "main", "head": None, "branches": ["main", "
 
 
 def previews_fixture() -> list[dict]:
-    """엔진 /v1/previews 꼴 미리보기 둘(최근 것 먼저): 공개 링크가 52분 남은 가계부 대시보드 · 제목·레포 없는 포트 3000."""
+    """엔진 /v1/previews 꼴 미리보기 둘(최근 것 먼저): 공개 링크가 52분 남은 가계부 대시보드 · 제목·레포 없는 포트 3000.
+    시각은 부를 때 기준(NOW는 모듈을 읽은 때라, 긴 시험 묶음 뒤에 쓰면 '10분 전'·'52분'이 밀린다)."""
+    NOW = time.time()  # noqa: N806
     return [
         {"id": "k3f9a1b2", "session": 1, "session_title": "가계부 화면 만들기", "repo": "ledger-web", "title": "가계부 대시보드",
          "port": 5173, "url": "https://pv-k3f9a1b2.stella-forge.com", "app_link": "moonlet://preview?id=k3f9a1b2",
