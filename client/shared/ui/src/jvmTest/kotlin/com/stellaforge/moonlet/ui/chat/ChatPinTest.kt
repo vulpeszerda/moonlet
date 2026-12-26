@@ -21,6 +21,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -28,6 +29,11 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.stellaforge.moonlet.core.chat.AskCard
 import com.stellaforge.moonlet.core.chat.ChatItem
 import com.stellaforge.moonlet.core.chat.DocBlock
 import com.stellaforge.moonlet.core.chat.FileChatStore
@@ -39,6 +45,8 @@ import com.stellaforge.moonlet.core.chat.LiveTurn
 import com.stellaforge.moonlet.core.chat.OpResult
 import com.stellaforge.moonlet.core.chat.TextRun
 import com.stellaforge.moonlet.core.chat.ToolLine
+import com.stellaforge.moonlet.core.chat.Waiting
+import com.stellaforge.moonlet.core.chat.WaitingItem
 import com.stellaforge.moonlet.core.settings.ThemeMode
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalTopBar
@@ -50,6 +58,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 
 /**
@@ -118,8 +128,10 @@ class ChatPinTest {
     private class Repo(var view: ChatView) : ChatRepository {
         var gate = CompletableDeferred<Unit>()
         val sent = mutableListOf<String>()
+        val ops = mutableListOf<String>()
         override suspend fun view(sid: Int, pages: Int, since: Int?) = view
         override suspend fun op(sid: Int, name: String, args: JsonObject): OpResult {
+            ops += name
             if (name == "send") {
                 sent += name
                 gate.await() // 서버 답을 시험이 정한 때 돌려준다
@@ -128,15 +140,17 @@ class ChatPinTest {
         }
     }
 
-    private inner class Phone(val session: ChatSession) : AutoCloseable {
+    private inner class Phone(val session: ChatSession, val owner: LifecycleOwner? = null) : AutoCloseable {
         val list = LazyListState()
         private var t = 0L
+        var accent = 0
 
         /** 화면 키보드 높이(dp) — 앱 뿌리(MoonletApp)처럼 본문은 키보드 위에서 끝난다. */
         var keyboard by mutableStateOf(0)
         val spot = SnackbarSpot()
         val scene = ImageComposeScene(W * D, H * D, Density(D.toFloat())) {
             MoonletTheme(ThemeMode.LIGHT, 1f) {
+                accent = MoonletTheme.colors.accent.toArgb()
                 val topBar = remember { TopBarState() }
                 CompositionLocalProvider(LocalBottomBarInset provides 0.dp, LocalKeyboardInsets provides WindowInsets(bottom = keyboard.dp),
                     LocalSnackbar provides spot) {
@@ -144,8 +158,12 @@ class ChatPinTest {
                         Column(Modifier.windowInsetsPadding(keyboardInsets)) {
                             MoonletTopBar(topBar)
                             CompositionLocalProvider(LocalTopBar provides topBar) {
-                                ChatSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> },
+                                if (owner == null) ChatSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> },
                                     onOpenUrl = {}, onLeave = {}, live = false)
+                                else CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                                    ChatSessionScreen(session, emptyFlow(), list, "", onBack = {}, onOpen = { _, _ -> },
+                                        onOpenUrl = {}, onLeave = {}, live = false)
+                                }
                             }
                         }
                     }
@@ -213,6 +231,30 @@ class ChatPinTest {
         }
 
         fun save(name: String) = File(out, "$name.png").writeBytes(scene.render(t).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+
+        /**
+         * 허락 답하기 입력창의 주 색 테두리 칸(dp: 왼·위·오른·아래, ChatAnswerTest와 같은 방법) — 입력창 칸(아래 [SnackbarSpot.composerHeight])에서만 본다.
+         * 그 위 지금 턴 상태 줄(주 색 글)은 넣지 않는다.
+         */
+        fun accentBox(): FloatArray? {
+            val b = Bitmap.makeFromImage(scene.render(t))
+            var x0 = Int.MAX_VALUE; var y0 = Int.MAX_VALUE; var x1 = -1; var y1 = -1
+            val from = b.height - (spot.composerHeight.value * D).toInt()
+            for (y in from.coerceAtLeast(0) until b.height) for (x in 0 until b.width) if (b.getColor(x, y) == accent) {
+                x0 = minOf(x0, x); y0 = minOf(y0, y); x1 = maxOf(x1, x); y1 = maxOf(y1, y)
+            }
+            if (x1 < 0) return null
+            return floatArrayOf(x0 / D.toFloat(), y0 / D.toFloat(), x1 / D.toFloat(), y1 / D.toFloat())
+        }
+
+        /** 허락 답하기 입력창의 [한 번 허용]을 누른다 — 버튼 셋이 한 줄, 아래 안내 한 줄 위(ChatAnswerTest와 같은 자리). */
+        fun allowOnce() {
+            val (left, _, right, bottom) = assertNotNull(accentBox(), "허락 답하기 입력창이 보인다").toList()
+            tap(left + (right - left) / 6f, bottom - 52f)
+        }
+
+        /** 지금 자리(첫 줄 번호 · 어긋남). */
+        fun at() = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
 
         /** 붙인 줄 [key] 위끝이 목록 위끝(위 여백 포함)에서 몇 px · 그 위 줄이 목록 위끝 아래에 조금이라도 보이나. */
         fun pinnedAt(key: String): Pair<Int, Boolean> {
@@ -614,6 +656,135 @@ class ChatPinTest {
             assertTrue(up.first() in 0.01f..0.3f, "키보드가 오르기 시작한 첫 프레임에 조금만 펼친다: ${up.first()}")
             assertTrue(up.last() > 0.98f, "키보드가 다 올라온 프레임에 다 펼친다: ${up.last()}")
             assertTrue(ys.all { kotlin.math.abs(it - pinTop) <= 1 }, "키보드가 오르내려도 붙인 내 말은 그대로: $pinTop → ${ys.distinct()}")
+        }
+    }
+
+    /*
+     * 사람이 끝까지 직접 내리기 전에는 답을 따라 내려가지 않는다(집주인 지시 LEADER-1477) — 질문을 어떻게 보냈든 같다.
+     * 경로 1: 입력창으로 보냈는데 답이 짧다(보낸 자리가 곧 끝) — 살짝 건드림 · 앱을 배경에 두었다 돌아옴.
+     * 경로 2: 선택지 카드(답하기 입력창)로 답했다. 경로 3: 대기열에 넣은 글이 나중에 실제 턴이 됐다.
+     */
+
+    @Test
+    fun touchingAShortAnswerDoesNotFollowItWhenItGrows() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.sent(repo, "짧은 답")
+            s.update(streaming(repo.view, 1), repo)
+            assertEquals(12 * D to false, s.pinnedAt("ev:91"), "보낸 직후 내 말이 맨 위")
+            s.wheel(-1f) // 살짝 올렸다가
+            s.frames(30)
+            s.wheel(10000f) // 다시 내려온다 — 짧은 답이라 끝 = 보낸 자리
+            s.frames(60)
+            assertEquals(12 * D to false, s.pinnedAt("ev:91"), "보낸 자리로 돌아왔다")
+            s.update(streaming(repo.view, 40), repo) // 답이 한 화면을 넘는다
+            s.save("leader1477-1-short-touch")
+            assertEquals(12 * D to false, s.pinnedAt("ev:91"), "끝까지 내린 적이 없으니 내 말 자리 그대로")
+            assertTrue(s.moreToRead(), "아래 남은 답은 [↓]로")
+            s.wheel(10000f) // 이제 사람이 답 끝까지 직접 내린다
+            s.frames(60)
+            assertTrue(s.atAnswerEnd(), "답 끝에 닿았다")
+            s.update(streaming(repo.view, 44), repo)
+            assertTrue(s.atAnswerEnd(), "직접 끝까지 내린 뒤에는 따라간다")
+        }
+    }
+
+    @Test
+    fun comingBackFromBackgroundWhileHoldingDoesNotFollow() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle: Lifecycle get() = registry
+        }
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session, owner).use { s ->
+            s.sent(repo, "배경")
+            s.update(streaming(repo.view, 1), repo)
+            assertEquals(12 * D to false, s.pinnedAt("ev:91"))
+            owner.registry.currentState = Lifecycle.State.CREATED // 앱을 배경으로
+            s.frames(10)
+            owner.registry.currentState = Lifecycle.State.RESUMED // 돌아와
+            s.frames(10)
+            s.update(streaming(repo.view, 2), repo) // 새 답을 받는다(아직 짧다 — 보낸 자리가 곧 끝)
+            s.update(streaming(repo.view, 40), repo) // 답이 한 화면을 넘는다
+            s.save("leader1477-1-resume")
+            assertEquals(12 * D to false, s.pinnedAt("ev:91"), "돌아왔다고 따라가지 않는다 — 내 말 자리 그대로")
+            assertTrue(s.moreToRead(), "아래 남은 답은 [↓]로")
+        }
+    }
+
+    private val permissionAsk = AskCard(5, "permission", tool = "Bash", summary = "ls build")
+
+    @Test
+    fun answeringAnAskCardAtTheBottomDoesNotFollow() {
+        // 화면을 막 열어 붙인 줄이 없다 — 맨 아래에서 따라가는 중에 질문 카드가 왔다
+        val repo = Repo(streaming(before(8), 40).copy(asks = listOf(permissionAsk)))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(60)
+            assertFalse(s.list.canScrollForward, "맨 아래")
+            s.allowOnce()
+            assertTrue("answer" in repo.ops, "[한 번 허용]으로 답했다")
+            // 질문 카드가 빠지고 답하기 입력창이 보통 입력창으로 돌아온다 — 목록 아래 여백이 바뀌어 목록이 스스로 자리를 고칠 수 있다(따라가기 아님)
+            s.update(streaming(repo.view, 44).copy(asks = emptyList()), repo)
+            val read = s.at()
+            s.update(streaming(repo.view, 48), repo)
+            s.update(streaming(repo.view, 52), repo)
+            s.save("leader1477-2-ask-unpinned")
+            assertEquals(read, s.at(), "답한 자리 그대로 — 답을 따라 내려가지 않는다")
+            assertTrue(s.list.canScrollForward, "아래 남은 답은 [↓]로")
+            s.wheel(10000f) // 사람이 맨 아래까지 내린다
+            s.frames(60)
+            s.update(streaming(repo.view, 56), repo)
+            assertFalse(s.list.canScrollForward, "직접 맨 아래로 내린 뒤에는 따라간다")
+        }
+    }
+
+    @Test
+    fun answeringAnAskCardWhileFollowingAPinnedTurnStopsFollowing() {
+        val repo = Repo(before(8))
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.sent(repo, "질문 카드")
+            s.update(streaming(repo.view, 40), repo)
+            s.wheel(10000f) // 끝까지 내려 따라가는 중
+            s.frames(60)
+            s.update(streaming(repo.view, 41).copy(asks = listOf(permissionAsk)), repo)
+            assertTrue(s.atAnswerEnd(), "따라가는 중")
+            s.allowOnce()
+            assertTrue("answer" in repo.ops, "[한 번 허용]으로 답했다")
+            val read = s.at()
+            s.update(streaming(repo.view, 45).copy(asks = emptyList()), repo)
+            s.update(streaming(repo.view, 50), repo)
+            s.save("leader1477-2-ask-pinned")
+            assertEquals(read, s.at(), "답한 자리 그대로 — 답을 따라 내려가지 않는다")
+            assertTrue(s.moreToRead(), "아래 남은 답은 [↓]로")
+        }
+    }
+
+    @Test
+    fun queuedMessagePinsWhenItBecomesTheTurn() {
+        val answering = streaming(before(8), 40).copy(composer = served.composer.copy(queues = true, stop = true))
+        val repo = Repo(answering)
+        val session = session(repo)
+        Phone(session).use { s ->
+            s.frames(60)
+            s.send(repo, "다음 질문")
+            val p = session.pending.single()
+            assertTrue(p.inQueue, "답하는 중이라 대기열로")
+            repo.view = repo.view.copy(seq = repo.view.seq + 1, waiting = Waiting(listOf(WaitingItem(1, "다음 질문", cid = p.cid))))
+            repo.gate.complete(Unit)
+            s.frames(60)
+            // 앞 턴이 끝나고 대기열 글이 실제 턴이 된다 — 새 내 말 줄 + 생각 중, 새 pin
+            val done = finished(repo.view, 40)
+            s.update(done.copy(seq = done.seq + 2, items = done.items + ChatItem("ev:95", "user", text = "다음 질문", cid = p.cid),
+                live = LiveTurn(status = LiveStatus("생각 중 · 1초", working = true)), waiting = null, pin = "ev:95"), repo, 80)
+            s.save("leader1477-3-queued")
+            assertEquals(12 * D to false, s.pinnedAt("ev:95"), "대기열 글도 실제 턴이 되면 내 말을 맨 위에 붙인다")
+            s.update(streaming(repo.view, 40), repo)
+            assertEquals(12 * D to false, s.pinnedAt("ev:95"), "답이 한 화면을 넘어도 내 말 자리 그대로")
+            assertTrue(s.moreToRead(), "아래 남은 답은 [↓]로")
         }
     }
 

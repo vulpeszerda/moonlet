@@ -800,10 +800,13 @@ internal fun AskRecord(question: String, note: String, tinted: Boolean, modifier
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AskCardView(ask: AskCard, session: ChatSession) {
+internal fun AskCardView(ask: AskCard, session: ChatSession, onAnswer: () -> Unit = {}) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
-    fun answer(choice: String) = session.op("answer", buildJsonObject { put("ask", JsonPrimitive(ask.id)); put("choice", JsonPrimitive(choice)) })
+    fun answer(choice: String) {
+        onAnswer() // 답을 따라 맨 아래로 내려가지 않게(LEADER-1477)
+        session.op("answer", buildJsonObject { put("ask", JsonPrimitive(ask.id)); put("choice", JsonPrimitive(choice)) })
+    }
     val loading = session.busy.keys.any { it.startsWith("answer:") && "\"ask\":${ask.id}" in it }
     when (ask.kind) {
         "permission", "choice" -> AskRecord(ask.questionText, ASK_BELOW, tinted = ask.kind == "choice")
