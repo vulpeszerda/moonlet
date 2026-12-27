@@ -6,7 +6,7 @@ moonlet tf(DV)는 클라이언트 머지를 바로 배포하지 않고 30분 조
 기준은 DV의 배포 판단(dvops.py release-due)과 같다:
   - 릴리스 플랫폼(android·desktop=macOS·windows)마다 마지막 게시 = 그 버전 파일(VERSION_FILES)을 바꾼 마지막 커밋
     (배포 스크립트가 올린 버전 PR). Mac·Windows는 같은 코드(`client/apps/desktop`)를 따로 게시한다(LEADER-551).
-  - 그 뒤 그 앱 코드·`client/shared`를 바꾼 커밋(시험 코드만 바꾼 것은 뺀다).
+  - 그 뒤 그 앱 코드·`client/shared`를 바꾼 커밋(시험 코드만 바꾼 것은 뺀다. Android는 PC_ONLY만 바꾼 것도 뺀다).
 운영 서버는 배포 클론(`~/srv/moonlet/app`)에서 돈다. 서버 반영은 서버 PR이 있을 때만 하므로 클론의 origin/main은
 클라이언트만 바꾼 머지를 모른다. 그래서 `git fetch origin main`(원격 추적 ref만 바꾸고 작업 트리·브랜치는 그대로)으로 맞추고,
 FETCH_SECONDS 안에는 다시 하지 않는다. fetch가 실패하면 마지막으로 아는 origin/main으로 보이고 그렇다고 알린다.
@@ -31,14 +31,17 @@ SOURCES = {"android": "android", "desktop": "desktop", "windows": "desktop"}  # 
 MAC_FILE = "client/apps/desktop/version.properties"
 VERSION_FILES = {"android": "client/apps/android/version.properties", "desktop": MAC_FILE,
                  "windows": "client/apps/desktop/version-windows.properties"}
+# PC 계산 작업 — 공용 코드에 있지만 데스크톱 앱만 켠다. 이것만 바뀌었으면 Android를 배포하지 않는다(scripts/release-now.sh와 같게)
+PC_ONLY = "client/shared/core/src/commonMain/kotlin/com/stellaforge/moonlet/core/compute"
 FETCH_SECONDS = 60
 GIT_TIMEOUT = 15
 
 
 def _paths(platform: str) -> list[str]:
     # 버전 파일만 바꾼 커밋(버전 PR, Windows 파일을 만든 커밋)은 앱에 실리는 변경이 아니다
-    return [f"client/apps/{SOURCES[platform]}", "client/shared", ":(exclude,glob)**/src/*Test/**",
-            ":(exclude,glob)client/apps/*/version*.properties"]
+    paths = [f"client/apps/{SOURCES[platform]}", "client/shared", ":(exclude,glob)**/src/*Test/**",
+             ":(exclude,glob)client/apps/*/version*.properties"]
+    return paths + [f":(exclude,glob){PC_ONLY}/**"] if platform == "android" else paths
 
 
 @dataclass(frozen=True)

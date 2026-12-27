@@ -43,6 +43,10 @@ case "$PLATFORM" in
     windows) PROPS=client/apps/desktop/version-windows.properties; APP=desktop; ONLY=(--only windows) ;;
 esac
 PATHS=("client/apps/$APP" client/shared ':(exclude,glob)**/src/*Test/**' ':(exclude,glob)client/apps/*/version*.properties')
+# PC 계산 작업은 데스크톱 앱만 켠다 — 이것만 바뀌었으면 Android에 나갈 변경이 아니다(server의 release_queue.py PC_ONLY와 같게)
+if [ "$APP" = android ]; then
+    PATHS+=(':(exclude,glob)client/shared/core/src/commonMain/kotlin/com/stellaforge/moonlet/core/compute/**')
+fi
 
 echo "▶ $(date '+%F %T') $PLATFORM 배포 시작('지금 배포')"
 # 스크립트를 돌리기 전에 멈추면 화면에 실패로 남긴다(그 뒤의 실패는 배포 스크립트가 남긴다)

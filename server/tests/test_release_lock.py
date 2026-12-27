@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from moonlet_server import release_lock
+from moonlet_server.release_queue import PC_ONLY
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
@@ -148,6 +149,7 @@ def test_release_now_builds_in_its_own_checkout_under_the_lock(release_env):
     (home / "called").unlink()
     _git(dev, "pull", "-q", "--ff-only")
     _commit(dev, "client/apps/android/version.properties", "Android 0.1.6 게시 (#5)", "versionCode=6\nversionName=0.1.6\n")
+    _commit(dev, f"{PC_ONLY}/ComputeWorker.kt", "PC 계산 작업만 고침 (#6)")  # 데스크톱에만 나갈 변경
     _git(dev, "push", "-q", "origin", "main")
     r = run("android", "--notes", "직접 쓴 문구")
     assert r.returncode == 0 and "아직 안 나간 변경이 없어요" in r.stdout and not (home / "called").exists()

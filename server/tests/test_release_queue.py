@@ -1,6 +1,7 @@
 """배포 대기 변경과 '지금 배포'(LEADER-533). 진짜 git 저장소 둘(원격 + 운영 배포 클론 흉내)로 시험한다."""
 
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -12,7 +13,7 @@ from moonlet_server import release_lock, tf
 from moonlet_server.config import Settings
 from moonlet_server.main import create_app
 from moonlet_server.push import NullPushSender
-from moonlet_server.release_queue import ReleaseQueue
+from moonlet_server.release_queue import PC_ONLY, ReleaseQueue
 from moonlet_server.releases import ReleaseStore
 from moonlet_server.security import GoogleIdentity
 
@@ -74,6 +75,32 @@ def test_pending_fetches_and_counts_client_changes_since_last_release(repos):
     git(dev, "push", "-q", "origin", "main")
     q._fetched_at = 0
     assert [c.apps for c in q.refresh().changes] == [("android",), ("android",)]
+
+
+def test_pc_only_compute_changes_do_not_wait_for_android(repos):
+    """PC 계산 작업 폴더만 바꾼 커밋은 데스크톱에만 나간다(Android 0.1.150이 이것만으로 나가 휴대폰에 알림이 갔다).
+    다른 공용 파일을 함께 바꾼 커밋은 Android에도 나간다."""
+    dev, deploy = repos
+    commit(dev, f"{PC_ONLY}/ComputeWorker.kt", "계산 작업만 고침 (#8)")
+    (dev / PC_ONLY / "ComputeWorker.kt").write_text("y\n")
+    git(dev, "add", PC_ONLY)
+    commit(dev, "client/shared/ui/Me.kt", "계산 작업과 '나' 화면을 함께 고침 (#9)")
+    git(dev, "push", "-q", "origin", "main")
+    apps = {c.subject: c.apps for c in ReleaseQueue(str(deploy)).pending().changes}
+    assert apps["계산 작업만 고침 (#8)"] == ("desktop", "windows")
+    assert apps["계산 작업과 '나' 화면을 함께 고침 (#9)"] == ("android", "desktop", "windows")
+
+
+def test_android_does_not_use_pc_only_compute():
+    """Android 앱이 계산 작업을 쓰기 시작하면 배포에서 빠지면 안 된다 — 이 시험이 실패하면 PC_ONLY 제외를
+    release_queue.py·scripts/release-now.sh에서 지우고 moonlet tf의 dvops.py(APP_PATHS)도 고친다."""
+    root = Path(__file__).resolve().parents[2]
+    assert (root / PC_ONLY).is_dir()  # 폴더를 옮기면 제외도 함께 고친다
+    assert f"{PC_ONLY}/**" in (root / "scripts" / "release-now.sh").read_text()
+    android = [*(root / "client/apps/android/src").rglob("*.kt"), *(root / "client/shared").glob("*/src/androidMain/**/*.kt")]
+    assert android
+    users = [f.name for f in android if re.search(r"core\.compute|ComputeHost|\bcompute\s*=", f.read_text())]
+    assert users == []
 
 
 def test_screen_reads_cache_and_recounts_in_background(repos, monkeypatch):
