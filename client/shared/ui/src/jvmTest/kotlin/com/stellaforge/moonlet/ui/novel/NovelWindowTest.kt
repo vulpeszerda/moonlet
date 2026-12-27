@@ -247,7 +247,7 @@ class NovelWindowTest {
         for (scroll in listOf(false, true)) for ((w, h) in listOf(400 to 480, 800 to 900)) {
             val prefs = prefs(scroll).also { it.theme("paper") }
             val shot = draw(w, h, prefs, ThemeMode.LIGHT, bars = false)
-            val (fg, bg) = prefs.colors
+            val (fg, bg) = prefs.colors(dark = false)
             assertEquals(bg.value, color(shot, 5, 1).value, "바탕은 창 위끝까지")
             for (y in 0 until TITLE) for (x in 0 until w) assertTrue(near(color(shot, x, y), bg), "scroll=$scroll ${w}x$h 제목 줄에 글이 없다 $x,$y")
             assertTrue((TITLE until TITLE + 60).any { y -> (0 until w).any { x -> near(color(shot, x, y), fg) } }, "첫 줄은 바로 아래에")
@@ -271,6 +271,17 @@ class NovelWindowTest {
         }
     }
 
+    /** 색을 고른 적이 없으면 창 위끝(OS 창 버튼 색의 바탕)도 앱 테마를 따라간다. */
+    @Test
+    fun defaultBackdropFollowsTheAppTheme() {
+        for ((mode, want) in listOf(ThemeMode.LIGHT to Color(0xFFFFFFFF), ThemeMode.DARK to Color(0xFF1E1E1E))) {
+            press("a")
+            var seen: Color? = null
+            val s = scene(800, 900, prefs(false), mode, bars = false) { seen = it }
+            try { frames(s, 30); assertEquals(want, seen) } finally { s.close(); window.close() }
+        }
+    }
+
     @Test
     fun pickingFromOutsideClosesTheBars() {
         val prefs = prefs(false).also { it.theme("black") }
@@ -289,7 +300,7 @@ class NovelWindowTest {
     @Test
     fun drawReaderWindow() {
         val out = File(System.getenv("MOONLET_UI_SNAPSHOT_DIR") ?: return, "png").apply { mkdirs() }
-        for ((w, h) in listOf(400 to 480, 800 to 900)) for (theme in ReaderColors.THEMES.map { it.key }) for (bars in listOf(false, true))
+        for ((w, h) in listOf(400 to 480, 800 to 900)) for (theme in listOf(TextPrefs.THEME_APP) + ReaderColors.THEMES.map { it.key }) for (bars in listOf(false, true))
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 val name = "read-window-${w}x$h-$theme${if (bars) "-bars" else ""}${if (mode == ThemeMode.DARK) ".dark" else ""}.desktop.png"
                 File(out, name).writeBytes(draw(w, h, prefs(false).also { it.theme(theme) }, mode, bars).encodeToData(EncodedImageFormat.PNG)!!.bytes)

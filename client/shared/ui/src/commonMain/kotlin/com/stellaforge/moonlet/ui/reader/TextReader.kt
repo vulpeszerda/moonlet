@@ -43,6 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -102,7 +104,7 @@ internal fun TextReader(
 ) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
-    val (fg, bg) = prefs.colors
+    val (fg, bg) = prefs.colors(c.isDark)
     var bars by remember { mutableStateOf(initialBars || initialSheet != null) }
     var sheet by remember { mutableStateOf(initialSheet) }
     var pos by remember(text) { mutableStateOf(record.pos.coerceIn(0, text.length)) }
@@ -310,6 +312,11 @@ private fun Bars(
     }
 }
 
+/** '앱 따라가기' 견본: 왼쪽 반 = 라이트일 때 바탕, 오른쪽 반 = 다크일 때 바탕. */
+private val APP_SWATCH = ReaderColors.THEMES.associate { it.key to it.bg }.let { bg ->
+    Brush.horizontalGradient(0f to bg.getValue("white"), 0.5f to bg.getValue("white"), 0.5f to bg.getValue("dark"), 1f to bg.getValue("dark"))
+}
+
 @Composable
 internal fun ViewSheet(prefs: TextPrefs, close: () -> Unit) {
     val c = MoonletTheme.colors
@@ -335,20 +342,26 @@ internal fun ViewSheet(prefs: TextPrefs, close: () -> Unit) {
                 Segmented(TextPrefs.LINES.map { (v, l) -> v.toString() to "$l $v" }, prefs.line.toString(), { prefs.line(it.toFloat()) },
                     Modifier.fillMaxWidth().testTag("view-line"))
                 Label("색")
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
-                    (ReaderColors.THEMES.map { Triple(it.key, it.label, it.text to it.bg) } + Triple("custom", "직접", prefs.colors)).forEach { (key, label, pair) ->
-                        val on = prefs.theme == key
-                        Column(Modifier.weight(1f).clickable { prefs.theme(key) }.testTag("theme-$key"), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.size(40.dp).background(pair.second, CircleShape).border(if (on) 2.dp else 1.dp, if (on) c.accent else c.line, CircleShape),
-                                contentAlignment = Alignment.Center) { Text("가", color = pair.first, style = type.labelLarge) }
-                            Text(label, style = type.labelSmall, color = if (on) c.text else c.textMuted, modifier = Modifier.padding(top = Space.XS))
+                // 세 칸씩 두 줄 — 한 줄에 여섯이면 360dp에서 "앱 따라가기"가 꺾인다. 색이 null인 칸(앱 따라가기)은 라이트·다크 바탕을 반씩
+                val swatches = listOf<Triple<String, String, Pair<Color, Color>?>>(Triple(TextPrefs.THEME_APP, "앱 따라가기", null)) +
+                    ReaderColors.THEMES.map { Triple(it.key, it.label, it.text to it.bg) } + Triple("custom", "직접", prefs.customColors)
+                swatches.chunked(3).forEach { line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                        line.forEach { (key, label, pair) ->
+                            val on = prefs.theme == key
+                            Column(Modifier.weight(1f).clickable { prefs.theme(key) }.testTag("theme-$key"), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(40.dp).then(if (pair == null) Modifier.background(APP_SWATCH, CircleShape) else Modifier.background(pair.second, CircleShape))
+                                    .border(if (on) 2.dp else 1.dp, if (on) c.accent else c.line, CircleShape),
+                                    contentAlignment = Alignment.Center) { if (pair != null) Text("가", color = pair.first, style = type.labelLarge) }
+                                Text(label, style = type.labelSmall, color = if (on) c.text else c.textMuted, modifier = Modifier.padding(top = Space.XS))
+                            }
                         }
                     }
                 }
                 if (prefs.theme == "custom") {
                     Swatches("바탕", prefs.customBg, prefs::customBg)
                     Swatches("글자", prefs.customText, prefs::customText)
-                    val (fg, bg) = prefs.colors
+                    val (fg, bg) = prefs.colors(c.isDark)
                     if (contrastRatio(fg, bg) < 4.5) Text("글자가 잘 안 보일 수 있어요", style = type.bodyMedium, color = c.warning,
                         modifier = Modifier.testTag("contrast-warning"))
                 }

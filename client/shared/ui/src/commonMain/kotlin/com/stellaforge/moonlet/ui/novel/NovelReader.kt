@@ -133,7 +133,7 @@ internal fun NovelReader(
     }
 
     val type = MaterialTheme.typography
-    val (fg, bg) = prefs.colors
+    val (fg, bg) = prefs.colors(MoonletTheme.colors.isDark)
     var bars by remember { mutableStateOf(initialBars) }
     var sheet by remember { mutableStateOf(initialSheet) }
     val find = remember { ChatFind() }

@@ -3,6 +3,9 @@ package com.stellaforge.moonlet.ui.novel
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -25,6 +28,7 @@ import com.stellaforge.moonlet.ui.sdui.MENU_SCREENS
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.util.Properties
@@ -220,6 +224,36 @@ class NovelReaderTest {
         }
     }
 
+    /** 읽는 중에 앱이 다크로 바뀌면(색을 고른 적 없을 때) 바탕이 바로 바뀌고, 읽던 글자가 든 쪽에 머문다. */
+    @Test
+    fun appThemeChangeRecolorsAndKeepsThePlace() {
+        for (scroll in listOf(false, true)) {
+            var mode by mutableStateOf(ThemeMode.LIGHT)
+            val book = book(Fake(3))
+            val p = prefs(scroll)
+            val s = scene { MoonletTheme(mode) { NovelReader(book, p, {}) } }
+            fun corner(): Int { clock += 16_000_000L; return Bitmap.makeFromImage(s.render(clock)).getColor(4, 4) }
+            try {
+                frames(s, 10)
+                repeat(3) { if (scroll) wheel(s, 12f) else tap(s, RIGHT) }
+                val reading = book.at
+                assertTrue(reading.pos > 0, "scroll=$scroll $reading")
+                assertEquals(0xFFFFFFFF.toInt(), corner())
+                mode = ThemeMode.DARK
+                frames(s, 10)
+                assertEquals(0xFF1E1E1E.toInt(), corner())
+                val after = book.at
+                if (scroll) assertEquals(reading, after)
+                else {
+                    tap(s, RIGHT)
+                    assertTrue(after.n == reading.n && reading.pos in after.pos until book.at.pos, "읽던 글자 $reading 가 쪽 $after..${book.at} 안에")
+                }
+            } finally {
+                s.close()
+            }
+        }
+    }
+
     @Test
     fun editedEpisodeOpensAtTheSameSentence() {
         for (scroll in listOf(false, true)) {
@@ -338,12 +372,13 @@ class NovelReaderTest {
             val pos = body.lastIndexOf('\n', body.length * percent / 100) + 1
             it.place = NovelPlace(n, pos, snipAt(body, pos), body.length)
         }
-        fun shot(n: Int, percent: Int, scroll: Boolean, bars: Boolean = false, sheet: NovelSheet? = null, broken: Set<Int> = emptySet()): @Composable () -> Unit {
+        fun shot(n: Int, percent: Int, scroll: Boolean, bars: Boolean = false, sheet: NovelSheet? = null, broken: Set<Int> = emptySet(), theme: String? = "paper"): @Composable () -> Unit {
             val book = book(source(n, percent).also { it.broken = broken })
-            return { NovelReader(book, prefs(scroll).also { it.theme("paper") }, {}, bars, sheet, now = { 1_795_200_000_000L }) }
+            return { NovelReader(book, prefs(scroll).also { p -> theme?.let(p::theme) },{}, bars, sheet, now = { 1_795_200_000_000L }) }
         }
         val shots: Map<String, () -> (@Composable () -> Unit)> = mapOf(
             "novel-read-page" to { shot(24, 0, scroll = false) },
+            "novel-read-app" to { shot(24, 0, scroll = false, theme = null) }, // 색을 고른 적 없는 기본값(앱 따라가기)
             "novel-read-seam" to { shot(23, 88, scroll = true) },
             "novel-read-bars" to { shot(23, 41, scroll = true, bars = true) },
             "novel-read-end" to { shot(70, 90, scroll = true) },

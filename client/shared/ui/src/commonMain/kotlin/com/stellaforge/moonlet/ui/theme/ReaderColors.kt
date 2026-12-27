@@ -4,7 +4,8 @@ import androidx.compose.ui.graphics.Color
 import kotlin.math.pow
 
 /**
- * 텍스트·만화 뷰어 색(UX-304 4·5·6절). 뷰어 본문은 앱 라이트·다크와 따로 사람이 고른 색을 쓴다 — 그래서 여기 따로 둔다.
+ * 텍스트·만화 뷰어 색(UX-304 4·5·6절). 글 본문은 처음에 앱을 따라가고(라이트 = `white`, 다크 = `dark`),
+ * 사람이 색을 고르면 앱 라이트·다크와 상관없이 그 색을 쓴다 — 그래서 여기 따로 둔다.
  * 네 가지 본문 색은 모두 본문 대비 4.5:1 이상(`ReaderColorsTest`가 지킨다).
  */
 object ReaderColors {
