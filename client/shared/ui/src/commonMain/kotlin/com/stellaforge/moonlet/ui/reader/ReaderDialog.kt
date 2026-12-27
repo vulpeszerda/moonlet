@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
@@ -169,8 +171,11 @@ internal fun ReaderSession(
     }
 }
 
+/** [windowed]: 따로 뜬 읽기 창 안 — 닫기는 ✕이고 제목 줄 아래에서 시작한다. Esc는 창이 받는다(전체 화면부터 나온다). */
 @Composable
-internal fun Loading(name: String, wait: Float?, error: String?, onRetry: () -> Unit, onClose: () -> Unit, onAsk: (() -> Unit)? = null) {
+internal fun Loading(
+    name: String, wait: Float?, error: String?, onRetry: () -> Unit, onClose: () -> Unit, onAsk: (() -> Unit)? = null, windowed: Boolean = false,
+) {
     val c = MoonletTheme.colors
     // 데스크톱: 만화 Dialog가 Esc로 닫히지 않게 해 두었으니(뷰어가 단계로 받는다) 불러오는 동안은 여기서 Esc = 닫기
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -179,10 +184,13 @@ internal fun Loading(name: String, wait: Float?, error: String?, onRetry: () -> 
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     if (desktop) LaunchedEffect(windowFocused) { runCatching { focus.requestFocus() } }
     val esc = if (!desktop) Modifier else Modifier.focusRequester(focus).focusable().onKeyEvent { e ->
-        (e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) onClose() }
+        (!windowed && e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) onClose() }
     }
-    Box(Modifier.fillMaxSize().background(c.bg).then(esc).testTag("reader-loading")) {
-        IconButton(onClick = onClose, modifier = Modifier.padding(Space.XS).testTag("reader-back")) { Icon(MoonletIcons.Back, contentDescription = "닫기", tint = c.text) }
+    Box(Modifier.fillMaxSize().background(c.bg).then(esc).then(if (windowed) Modifier.windowInsetsPadding(LocalExtraInsets.current) else Modifier)
+        .testTag("reader-loading")) {
+        IconButton(onClick = onClose, modifier = Modifier.padding(Space.XS).testTag("reader-back")) {
+            Icon(if (windowed) MoonletIcons.Close else MoonletIcons.Back, contentDescription = "닫기", tint = c.text)
+        }
         Column(Modifier.align(Alignment.Center).widthIn(max = 360.dp).padding(Inset.PAGE), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Space.MD)) {
             Text(name, style = MaterialTheme.typography.titleMedium, color = c.text, maxLines = 2)

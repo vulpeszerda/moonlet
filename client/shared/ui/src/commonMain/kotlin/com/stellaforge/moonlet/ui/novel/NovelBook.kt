@@ -149,6 +149,16 @@ internal class NovelBook(
         if (ch == null) load(place.n, force = true)
     }
 
+    /** 읽기 창 밖(본창의 화 목록)에서 고른 횟수. 읽기 화면은 이것이 바뀌면 막대·시트·찾기를 닫는다 — 제 화 목록에서 고른 것과 같게. */
+    var picks by mutableStateOf(0)
+        private set
+
+    fun pick(n: Int) {
+        picks++
+        go(NovelPlace(n))
+        if (episodes.none { it.n == n }) refresh() // 창을 연 뒤 새로 나온 화
+    }
+
     /** 화 하나를 받는다. 실패한 화는 [force](사람이 [다시])일 때만 다시 받는다. */
     fun load(n: Int, force: Boolean = false) {
         if (n in chapters || n in loading || (n in failed && !force)) return

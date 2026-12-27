@@ -437,6 +437,8 @@ internal class ServerScreenViewModel(
     restored: List<Pair<String, Map<String, String>>> = emptyList(),
     /** 명령 stock_key를 실행할 곳(렌더러 38). 없으면 그 명령을 건너뛴다. */
     private val approvals: Approvals? = null,
+    /** 스택에 쌓지 않고 다른 창에서 여는 화면(데스크톱 읽기 창, LEADER-1518) — 열었으면 true. */
+    private val elsewhere: (String, Map<String, String>) -> Boolean = { _, _ -> false },
     /** 요청 실패를 이용 기록에 남긴다(route, 오류). */
     private val onError: (String, ApiException) -> Unit = { _, _ -> },
 ) : ViewModel() {
@@ -698,7 +700,7 @@ internal class ServerScreenViewModel(
         var at = origin
         var swap = false
         suspend fun open(route: String, params: Map<String, String>): Boolean =
-            navigate(route, params, quiet, at, inPlace = swap).also { swap = false; if (it) at = current }
+            elsewhere(route, params) || navigate(route, params, quiet, at, inPlace = swap).also { swap = false; if (it) at = current }
         for ((index, command) in commands.withIndex()) {
             when (command.type) {
                 "call" -> {
@@ -923,8 +925,9 @@ internal fun menuStack(
     repo: ServerUiRepository, key: String,
     restored: List<Pair<String, Map<String, String>>> = emptyList(),
     approvals: Approvals? = null,
+    elsewhere: (String, Map<String, String>) -> Boolean = { _, _ -> false },
     onError: (String, ApiException) -> Unit = { _, _ -> },
-) = ServerScreenViewModel(repo, key, screens = MENU_SCREENS[key], onError = onError, restored = restored, approvals = approvals)
+) = ServerScreenViewModel(repo, key, screens = MENU_SCREENS[key], onError = onError, restored = restored, approvals = approvals, elsewhere = elsewhere)
 
 /** 명령 stock_key를 실행해도 되는 화면인가(주식 메뉴와 그 하위). */
 private fun isStockRoute(route: String): Boolean = route == "stock" || route.startsWith("stock/")
@@ -997,10 +1000,12 @@ internal fun ShownWhileStarted(key: Any, onShown: () -> Unit, onHidden: () -> Un
 @Composable
 internal fun ServerScreen(core: MoonletCore, menu: Menu, onOpenMenu: (String) -> Unit) {
     val menuStacks = LocalMenuStacks.current
+    val readWindow = com.stellaforge.moonlet.ui.reader.LocalDesktopViewer.current?.novel
     // 스택을 처음 만들 때만(앱을 새로 켰거나 Android가 프로세스를 끝냈다 다시 만듦) 저장해 둔 하위 화면을 되살린다(#596)
     val vm = viewModel(key = "sdui:${menu.key}") {
         menuStack(
             core.ui, menu.key, onError = core.usage::apiError, restored = menuStacks?.take(menu.key).orEmpty(), approvals = core.approvals,
+            elsewhere = { route, params -> readWindow?.navigate(route, params) == true },
         )
     }
     remember(vm, menuStacks) { menuStacks?.register(menu.key, vm) }

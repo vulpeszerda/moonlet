@@ -34,6 +34,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -58,11 +59,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.stellaforge.moonlet.core.novel.NovelEpisode
 import com.stellaforge.moonlet.core.novel.NovelPlace
 import com.stellaforge.moonlet.ui.chat.ChatFind
 import com.stellaforge.moonlet.ui.chat.FindBar
 import com.stellaforge.moonlet.ui.chat.findWord
+import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.ListRow
@@ -107,6 +112,7 @@ internal enum class NovelSheet { EPISODES, VIEW, MARKS }
 /** 화면에 보이는 글의 범위(본문 위치) — 책갈피가 이 안에 있으면 표시한다. */
 private class Seen(val from: Int, val to: Int)
 
+/** [windowed]: 데스크톱의 따로 뜬 읽기 창([NovelWindow]) 안 — 닫기는 ✕, 글은 제목 줄 아래에서 시작한다. [onBackdrop]은 창 위끝의 실제 바탕색. */
 @Composable
 internal fun NovelReader(
     book: NovelBook,
@@ -115,16 +121,26 @@ internal fun NovelReader(
     initialBars: Boolean = false,
     initialSheet: NovelSheet? = null,
     now: () -> Long = ::epochMillis,
+    windowed: Boolean = false,
+    onBackdrop: (Color) -> Unit = {},
 ) {
     LaunchedEffect(book) { book.open() }
     val work = book.info
-    if (work == null) return Loading("소설", null, book.error, onRetry = book::open, onClose = onClose)
+    val chromeBg = MoonletTheme.colors.bg
+    if (work == null) {
+        SideEffect { onBackdrop(chromeBg) }
+        return Loading("소설", null, book.error, onRetry = book::open, onClose = onClose, windowed = windowed)
+    }
 
     val type = MaterialTheme.typography
     val (fg, bg) = prefs.colors
     var bars by remember { mutableStateOf(initialBars) }
     var sheet by remember { mutableStateOf(initialSheet) }
     val find = remember { ChatFind() }
+    SideEffect { onBackdrop(if (bars) chromeBg else bg) }
+    LaunchedEffect(book.picks) { if (book.picks > 0) { sheet = null; bars = false; find.close() } }
+    // 찾기 칸 밖에 포커스가 있어도 Esc는 창보다 찾기를 먼저 닫는다
+    if (windowed) NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = find.open, onBackCompleted = { find.close() })
     val input = remember { ReaderInput() }
     val retry = remember(book) { Retry(book) }
     val word = findWord(find.query)
@@ -145,13 +161,15 @@ internal fun NovelReader(
 
     Box(Modifier.fillMaxSize().background(bg).readerInput(input, prefs.scroll, blocked = sheet != null || find.open, bars).testTag("novel-reader")) {
         Box(Modifier.fillMaxSize().padding(bottom = STATUS_HEIGHT)) {
-            if (prefs.scroll) {
-                if (chapter == null) Waiting(book, at.n, style, input, retry) { bars = !bars }
-                else key(book.jump) { ScrollPane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars } }
-            } else PagePane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars }
+            Box(Modifier.fillMaxSize().then(if (windowed) Modifier.windowInsetsPadding(LocalExtraInsets.current.only(WindowInsetsSides.Top)) else Modifier)) {
+                if (prefs.scroll) {
+                    if (chapter == null) Waiting(book, at.n, style, input, retry) { bars = !bars }
+                    else key(book.jump) { ScrollPane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars } }
+                } else PagePane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars }
+            }
             if (bars) NovelBars(book, work.title, marked = book.marksHere().any { it.second in seen.from until maxOf(seen.to, seen.from + 1) },
                 onClose = onClose, onSearch = { find.open = true; find.focusAsks++ }, onBookmark = { book.toggleMark(seen.from, seen.to) },
-                onSheet = { sheet = it })
+                onSheet = { sheet = it }, windowed = windowed)
             if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top))
                 .padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD).widthIn(max = BODY_MAX), placeholder = "이 화에서 찾기")
         }
@@ -376,7 +394,8 @@ private fun Waiting(book: NovelBook, n: Int, style: TextStyle, input: ReaderInpu
 // ---- 막대·시트 ----
 
 @Composable
-private fun NovelBars(book: NovelBook, title: String, marked: Boolean, onClose: () -> Unit, onSearch: () -> Unit, onBookmark: () -> Unit, onSheet: (NovelSheet) -> Unit) {
+private fun NovelBars(book: NovelBook, title: String, marked: Boolean, onClose: () -> Unit, onSearch: () -> Unit, onBookmark: () -> Unit, onSheet: (NovelSheet) -> Unit,
+    windowed: Boolean) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
     val at = book.at
@@ -384,7 +403,9 @@ private fun NovelBars(book: NovelBook, title: String, marked: Boolean, onClose: 
         // 바탕은 창 위끝까지, 버튼은 데스크톱 제목 줄 아래로(DV-9976 — 서재 글 뷰어와 같다)
         Row(Modifier.fillMaxWidth().background(c.bg).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .height(BAR_HEIGHT).padding(horizontal = Space.XS).testTag("novel-topbar"), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose, modifier = Modifier.testTag("reader-back")) { Icon(MoonletIcons.Back, contentDescription = "닫기", tint = c.text) }
+            IconButton(onClick = onClose, modifier = Modifier.testTag("reader-back")) {
+                Icon(if (windowed) MoonletIcons.Close else MoonletIcons.Back, contentDescription = "닫기", tint = c.text)
+            }
             Text(title, style = type.titleMedium, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             IconButton(onClick = onSearch, modifier = Modifier.testTag("reader-find")) { Icon(MoonletIcons.Search, contentDescription = "찾기", tint = c.text) }
             IconButton(onClick = onBookmark, modifier = Modifier.testTag("reader-bookmark")) {

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.input.key.Key
+import com.stellaforge.moonlet.ui.novel.NovelWindow
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /*
@@ -35,6 +36,8 @@ class DesktopViewer(val explorerMenu: ExplorerMenu? = null) {
      * 열린 뷰어는 이것이 바뀌면 [fullscreen]을 맞춘다(DV-12256 — 안 맞추면 메뉴·Esc·F11이 어긋났다).
      */
     var windowFullscreen by mutableStateOf(false)
+    /** 따로 뜨는 읽기 창(LEADER-1518). 있으면 이어 읽기 화면을 본창 스택에 쌓지 않고 여기서 연다. */
+    var novel: NovelWindow? = null
     /** 탐색기 우클릭·실행 인자로 연 책. '서재'가 받아 열고 null로 비운다. */
     val openBook = MutableStateFlow<LocalBook?>(null)
 }

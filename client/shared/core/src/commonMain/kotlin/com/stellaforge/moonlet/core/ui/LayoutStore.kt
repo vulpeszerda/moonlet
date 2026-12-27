@@ -37,7 +37,15 @@ class LayoutStore(private val settings: Settings = Settings()) {
             runCatching { if (value == null) settings.remove(ARTICLE_NOVA_WIDTH) else settings.putFloat(ARTICLE_NOVA_WIDTH, value) }
         }
 
+    /** 데스크톱 읽기 창의 마지막 크기·위치·최대화(LEADER-1518). 꼴은 데스크톱 앱이 정한다. 띄운 적이 없으면 null. */
+    var readerWindow: String?
+        get() = runCatching { settings.getStringOrNull(READER_WINDOW) }.getOrNull()
+        set(value) {
+            runCatching { if (value == null) settings.remove(READER_WINDOW) else settings.putString(READER_WINDOW, value) }
+        }
+
     private companion object {
+        const val READER_WINDOW = "moonlet.layout.readerWindow"
         const val SIDEBAR = "moonlet.layout.sidebarCollapsed"
         const val LIST_PANE = "moonlet.layout.listPaneWidth"
         const val ARTICLE_FEED = "moonlet.layout.articleFeedOpen"

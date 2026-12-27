@@ -21,13 +21,13 @@ import kotlin.system.exitProcess
  * 데스크톱 자체 업데이트. 새 설치 파일을 받아 해시를 검증하고, 앱이 끝난 뒤 설치 스크립트가 새 버전을 깔고 다시 연다.
  * 패키지된 앱(jpackage 런처가 `jpackage.app-path`를 넣어 줌)으로 실행될 때만 켜진다. `gradlew run` 같은 개발 실행은 null.
  */
-fun desktopUpdaterOrNull(): AppInstaller? {
+fun desktopUpdaterOrNull(beforeExit: () -> Unit = {}): AppInstaller? {
     val launcher = System.getProperty("jpackage.app-path")?.let(::File) ?: return null
     val versionCode = System.getProperty("moonlet.versionCode")?.toIntOrNull() ?: return null
     val os = System.getProperty("os.name").lowercase()
     return when {
-        "mac" in os -> MacUpdater.create(launcher, versionCode)
-        "win" in os -> WindowsUpdater(launcher, versionCode)
+        "mac" in os -> MacUpdater.create(launcher, versionCode, beforeExit)
+        "win" in os -> WindowsUpdater(launcher, versionCode, beforeExit)
         else -> null
     }
 }
@@ -77,6 +77,8 @@ internal fun releaseRejection(release: AppRelease, platformKey: String, currentV
 internal abstract class ScriptedUpdater(
     override val currentVersionCode: Int,
     private val publicKey: String = UPDATE_PUBLIC_KEY,
+    /** 앱을 끝내기 직전(읽던 자리 저장, LEADER-1518). 오래 붙잡지 않아야 한다. */
+    private val beforeExit: () -> Unit = {},
 ) : AppInstaller {
     protected abstract val cacheDir: File
     protected abstract val extension: String
@@ -88,6 +90,7 @@ internal abstract class ScriptedUpdater(
     protected open fun exitForInstall() {
         thread(isDaemon = true) {
             Thread.sleep(800)
+            runCatching(beforeExit)
             exitProcess(0)
         }
     }
@@ -164,7 +167,7 @@ internal abstract class ScriptedUpdater(
  * macOS: DMG를 마운트해 실행 중인 Moonlet.app 번들을 `ditto`로 교체(실패 시 롤백)하고 다시 연다.
  * 직접 받은 파일이라 격리(quarantine) 속성이 붙지 않아 Gatekeeper 확인 없이 열린다.
  */
-private class MacUpdater(private val appBundle: File, versionCode: Int) : ScriptedUpdater(versionCode) {
+private class MacUpdater(private val appBundle: File, versionCode: Int, beforeExit: () -> Unit) : ScriptedUpdater(versionCode, beforeExit = beforeExit) {
     override val platformKey = "desktop"
     override val cacheDir = File(System.getProperty("user.home"), "Library/Caches/Moonlet/updates")
     override val extension = ".dmg"
@@ -185,9 +188,9 @@ private class MacUpdater(private val appBundle: File, versionCode: Int) : Script
 
     companion object {
         /** 런처 경로 …/Moonlet.app/Contents/MacOS/Moonlet → 번들 경로. */
-        fun create(launcher: File, versionCode: Int): MacUpdater? {
+        fun create(launcher: File, versionCode: Int, beforeExit: () -> Unit): MacUpdater? {
             val bundle = launcher.parentFile?.parentFile?.parentFile?.takeIf { it.name.endsWith(".app") } ?: return null
-            return MacUpdater(bundle, versionCode)
+            return MacUpdater(bundle, versionCode, beforeExit)
         }
 
         // $1=기다릴 PID, $2=DMG, $3=교체할 .app. 복사에 실패하면 이전 번들로 되돌린다.
@@ -223,7 +226,7 @@ private class MacUpdater(private val appBundle: File, versionCode: Int) : Script
  * 받은 파일·스크립트·로그는 설치 폴더(`%LOCALAPPDATA%\Moonlet`) 밖에 둔다. 업그레이드 때 MSI가 옛 설치 폴더를 비우는데,
  * 그 안에 스크립트가 열어 둔 install.log가 있으면 오류 1306으로 설치 전체가 되돌려진다(1.0.14~1.0.16 업데이트 실패).
  */
-private class WindowsUpdater(private val launcherExe: File, versionCode: Int) : ScriptedUpdater(versionCode) {
+private class WindowsUpdater(private val launcherExe: File, versionCode: Int, beforeExit: () -> Unit) : ScriptedUpdater(versionCode, beforeExit = beforeExit) {
     override val platformKey = "windows"
     override val cacheDir = File(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "MoonletUpdates")
     override val extension = ".msi"
