@@ -63,6 +63,12 @@ def _no_real_vault(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_novels(monkeypatch, tmp_path):
+    # 이 맥에는 집주인의 진짜 소설 폴더가 있다. 시험이 제목·본문을 읽지 않게 없는 임시 폴더를 가리킨다(test_novel.py가 지어낸 글로 채운다).
+    monkeypatch.setenv("MOONLET_NOVEL_DIR", str(tmp_path / "novels"))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_release_repo(monkeypatch):
     # 기본값은 이 체크아웃이다. 시험이 진짜 GitHub에서 fetch하지 않게 끄고, test_release_queue.py만 임시 저장소를 준다.
     monkeypatch.setenv("MOONLET_RELEASE_REPO", "")

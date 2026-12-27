@@ -35,6 +35,7 @@ class Database:
         from .people import models as people_models  # noqa: F401  (생일·기념일 새 표, LEADER-1344)
         from .home_re import models as home_re_models  # noqa: F401  (우리 집 부동산 새 표, LEADER-1434)
         from .home_re import watch_models as home_re_watch_models  # noqa: F401  (관심 단지·주간 브리핑 새 표, DV-16926)
+        from .novel import models as novel_models  # noqa: F401  (소설 읽던 자리 새 표, LEADER-1507)
 
         Base.metadata.create_all(self.engine)
 

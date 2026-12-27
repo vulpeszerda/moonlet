@@ -941,6 +941,7 @@ internal val MENU_SCREENS: Map<String, NativeScreens> =
         NEWS_MENU to NewsScreens, // 브리핑 기사 상세(웹뷰 + 노바 시트, LEADER-987 ② · UX-273) — 피드는 SDUI
         CALC_MENU to ChatScreens, // 계산기 [노바] → 노바 새 대화·대화(LEADER-1051) — 계산기 화면(calc·calc/form·calc/result)은 SDUI
         STOCK_MENU to ChatScreens, // 주식 [노바] → 노바 새 대화·대화(LEADER-1141, UX-334) — 주식 화면(stock·stock/…)은 SDUI 그대로
+        com.stellaforge.moonlet.ui.novel.NOVEL_MENU to com.stellaforge.moonlet.ui.novel.NovelScreens, // 소설 — 이어 읽는 뷰어만 앱 화면(LEADER-1507)
         ROLEPLAY_MENU to ChatScreens) // 롤플레이 — 그리핀 목록·새 대화·대화 화면을 빌린다(UX 명세 DV-5532, 첫 화면 roleplay = 목록)
 
 /**

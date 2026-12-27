@@ -32,6 +32,7 @@ import uvicorn  # noqa: E402
 import cc_fixtures  # noqa: E402
 from cc_fixtures import TF_LINKS, FakeEngine  # noqa: E402
 from news_fixtures import fill_news  # noqa: E402
+from novel_fixtures import fill_novels  # noqa: E402
 import test_figure as figs  # noqa: E402
 from test_chat_ui import block  # noqa: E402
 from test_tf import BAND_BOARD  # noqa: E402
@@ -204,6 +205,7 @@ settings = Settings(
     tf_nodes_file=str(nodes), tf_watch=False, studio_tools="", studio_watch=False, cc_watch=False, release_repo="",
     cc_tf_node="tftf:/",
     news_watch=False,  # 진짜 브리핑 회차(출처 가져오기·claude 호출)를 돌리지 않는다
+    novel_dir=str(work / "novel"),  # 이 맥의 진짜 소설 폴더를 읽지 않는다 — 아래에서 지어낸 작품 넷을 쓴다
 )
 # 브리핑 시험 데이터(DV-1566): 서버 시험·ui-snapshot과 같은 회차(news_fixtures). 새 DB라 첫 기사(해외, 연준) 번호는 1 —
 # 노바 시트 녹화는 moonlet://news/article?id=1. 그 기사에 추천 질문을 단다(칩을 누르면 시트가 반 높이로 열리고 질문이 간다).
@@ -235,6 +237,7 @@ with news_db.open() as s:
     s.get(NewsIssue, news["issues"][0]).questions = ["내 대출 금리엔 어떤 영향이 있어?", "환율은 어떻게 될까?"]
     s.commit()
 print("브리핑 기사:", news["issues"][:3], flush=True)
+fill_novels(news_db, owner_id, work / "novel")  # moonlet://novel → [이어 읽기]·카드 → 화 목록 → 읽기
 app = main.create_app(settings)
 
 

@@ -1,8 +1,11 @@
 package com.stellaforge.moonlet.ui.reader
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 
 /**
@@ -16,11 +19,13 @@ internal class TextPager(
     private val style: TextStyle,
     private val width: Int,
     private val height: Int,
+    /** 맨 앞 이만큼은 굵게(소설 화 제목). 굵은 글은 폭이 넓어 재는 것도 굵게 재야 줄바꿈이 맞는다. */
+    private val bold: Int = 0,
 ) {
     val length: Int get() = text.length
 
     private fun measure(from: Int, to: Int): TextLayoutResult =
-        measurer.measure(text.substring(from, to), style, constraints = Constraints(maxWidth = width.coerceAtLeast(1)))
+        measurer.measure(boldHead(text.substring(from, to), bold - from), style, constraints = Constraints(maxWidth = width.coerceAtLeast(1)))
 
     /** [start] 쪽의 끝(다음 쪽 처음). */
     fun pageEnd(start: Int): Int {
@@ -71,6 +76,10 @@ internal class TextPager(
         const val CHUNK = 3000
     }
 }
+
+/** [text]의 앞 [n]자를 굵게. */
+internal fun boldHead(text: String, n: Int): AnnotatedString = if (n <= 0) AnnotatedString(text) else
+    AnnotatedString(text, listOf(AnnotatedString.Range(SpanStyle(fontWeight = FontWeight.Bold), 0, minOf(n, text.length))))
 
 /** 회차 머리줄(제1회·제 12 화·1장·Chapter 3·프롤로그). 글 앞부터 (글자 위치, 보일 이름). */
 internal fun chapterHeads(text: String): List<Pair<Int, String>> {

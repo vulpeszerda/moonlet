@@ -105,8 +105,9 @@ import kotlinx.serialization.json.JsonObject
  * 45: open_url web(앱 안에서 열 화면 — 미리보기 웹뷰 preview?id=…, LEADER-1472 · UX 명세 DV-22131 4절). 웹뷰가 있는 기기(Android·iOS·
  *     데스크톱)는 그 앱 화면을 지금 탭 스택에 쌓고, 웹·웹뷰가 없는 기기와 44 이하 앱은 url을 브라우저로 연다 — 서버가 낮출 것은 없다
  *     (compat.PREVIEW_WEB_RENDERER — 목록 안내 첫 문장만 가른다).
+ * 46: 앱 화면 novel/read(화를 이어 읽는 뷰어, LEADER-1507). 서버는 45 이하 앱에 '소설' 메뉴를 보이지 않는다(compat.NOVEL_RENDERER).
  */
-const val UI_RENDERER_VERSION = 45
+const val UI_RENDERER_VERSION = 46
 
 /**
  * 서버가 그려 준 화면. 노드·명령은 형식이 계속 늘어나므로 타입으로 고정하지 않고 JSON 그대로 들고 다닌다
