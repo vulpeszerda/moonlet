@@ -9,16 +9,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
@@ -36,14 +41,18 @@ import com.stellaforge.moonlet.ui.news.DesktopWeb
 import com.stellaforge.moonlet.ui.reader.DesktopViewer
 import com.stellaforge.moonlet.ui.reader.LocalBook
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.delay
+import com.stellaforge.moonlet.ui.novel.NovelWindow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.awt.Desktop
+import java.awt.desktop.QuitStrategy
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.io.File
 import javax.swing.JOptionPane
+import javax.swing.SwingUtilities
 
 fun main(args: Array<String>) {
     // 탐색기 우클릭 "Moonlet으로 보기"가 넘긴 zip·cbz(UX-410 B4). 그 밖의 인자는 지금처럼 무시한다
@@ -93,7 +102,7 @@ fun main(args: Array<String>) {
             // 다시 연결될 때 서버가 미확인(pending) 메시지를 재전송한다.
             pushTokens = null,
             // 패키지된 앱(macOS DMG·Windows MSI)이면 서버에 게시된 새 버전으로 스스로 업데이트한다.
-            appInstaller = desktopUpdaterOrNull(),
+            appInstaller = desktopUpdaterOrNull(beforeExit = { desktop.novel?.let { runBlocking { it.flush() } } }),
             // 원격 조종(맥미니 AI가 이 화면을 보고 누름)은 Windows만. macOS는 화면 기록·손쉬운 사용 권한이 따로 필요해 뺀다.
             remoteControl = if (isWindows()) runCatching { RobotRemoteHost() }.getOrNull() else null,
             // 파일 탐색기(AR-51): 맥·Windows 모두. 허용 스위치는 원격 조종과 같은 것을 쓴다(맥은 "파일만").
@@ -107,6 +116,8 @@ fun main(args: Array<String>) {
             clearWebData = DesktopWeb::clear,
         ),
     )
+    val reads = NovelWindow(core)
+    desktop.novel = reads
     // 처리 안 된 오류는 이용 기록에 남긴 뒤(다음 실행 때 보냄) 원래 처리기로 넘긴다.
     val previous = Thread.getDefaultUncaughtExceptionHandler()
     Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -118,29 +129,32 @@ fun main(args: Array<String>) {
     application {
         val remoteStatus = remote?.status?.collectAsState()
         val windowState = rememberWindowState(width = 1100.dp, height = 720.dp)
+        // 본창을 닫거나 ⌘Q: 두 창을 바로 감추고, 읽던 자리를 저장한 뒤(최대 1.5초) 끝낸다(LEADER-1518)
+        var quitting by remember { mutableStateOf(false) }
+        val quitScope = rememberCoroutineScope()
+        fun quit(end: () -> Unit) {
+            if (quitting) return
+            quitting = true
+            quitScope.launch { reads.flush(); end() }
+        }
+        if (isMac()) LaunchedEffect(Unit) {
+            runCatching {
+                Desktop.getDesktop().setQuitStrategy(QuitStrategy.NORMAL_EXIT)
+                Desktop.getDesktop().setQuitHandler { _, response -> SwingUtilities.invokeLater { quit { response.performQuit() } } }
+            }
+        }
+        var mainWindow by remember { mutableStateOf<ComposeWindow?>(null) }
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = { quit(::exitApplication) },
+            visible = !quitting,
             title = remoteStatus?.value?.let { remoteLabel(it, remote.filesOnly) }?.let { "Moonlet — $it" } ?: "Moonlet",
             state = windowState,
             icon = MoonletAppIcon,
         ) {
+            SideEffect { mainWindow = window }
             // 책을 받으면 켜진 창을 앞으로(최소화면 되돌리고, B4)
             LaunchedEffect(Unit) {
-                // 앱을 새로 켜며 책을 들고 오면 raise가 창이 뜨기 전부터 1이다. 창이 막 뜨는 중에 아래 올리기·포커스 요청을 하면
-                // Windows에서 창은 맨 앞·활성인데 Java가 키 포커스를 놓쳐, 창을 바꿨다 오기 전까지 뷰어 키가 안 먹었다(issue #1106,
-                // 책 없이 켠 뒤 넘기면 먹음 — 집주인 PC 1.0.123에서 비교). 창이 뜨고 OS가 포커스를 넘길 때까지(최대 2초) 기다린 뒤에 본다
-                while (!window.isShowing) delay(50)
-                withTimeoutOrNull(2_000) { while (!window.isFocused) delay(50) }
-                raise.collect { if (it > 0) {
-                    windowState.isMinimized = false
-                    // 이미 맨 앞에서 포커스를 가진 창은 더 올리지 않는다(포커스 요청이 키를 받는 자리를 흔들지 않게)
-                    if (window.isFocused) return@collect
-                    // Windows는 뒤에 있던 앱의 toFront를 작업 표시줄 깜빡임으로만 바꾸곤 해서, 잠깐 맨 위로 올렸다 내린다
-                    window.isAlwaysOnTop = true
-                    window.toFront()
-                    window.isAlwaysOnTop = false
-                    window.requestFocus()
-                } }
+                raiseOnAsk(window, windowState, raise)
             }
             // 만화 뷰어 전체화면(A6): 전체화면 전 창 모양을 기억해 두고, 나오면(뷰어를 닫아도) 그 모양으로
             var before by remember { mutableStateOf(WindowPlacement.Floating) }
@@ -185,31 +199,27 @@ fun main(args: Array<String>) {
             } else if (isMac()) {
                 // macOS: 제목 표시줄을 투명하게 해 앱 바탕이 창 위끝까지 오게 한다. 신호등 버튼은 OS가 그대로 맡고,
                 // 앱은 그 줄 높이만큼 글·버튼을 내린다(DV-481). 창 제목 글자도 숨긴다.
-                remember {
-                    window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
-                    window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
-                    window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
-                }
+                remember { clearMacTitleBar(window) }
                 LaunchedEffect(Unit) { MacEditKeys.install() }
                 Box(Modifier.fillMaxSize()) {
                     MoonletApp(core, extraInsets = WindowInsets(top = MacTitleBarHeight), desktop = desktop)
-                    // 그 줄도 Compose 화면이 덮어 마우스를 가져가므로 OS가 창을 끌지 못했다(DV-655). 그 줄을 끌 자리로 둔다 —
-                    // 끌면 창이 옮겨지고, 두 번 누르면 macOS 제목 표시줄처럼 창을 키우거나(확대) 되돌린다. 신호등 버튼은 OS 것이라 이 위에 있다.
-                    WindowDraggableArea(Modifier.fillMaxWidth().height(MacTitleBarHeight).onDoubleClick { windowState.toggleZoom() }) {
-                        Box(Modifier.fillMaxSize())
-                    }
+                    MacTitleBarArea(windowState)
                 }
             } else {
                 MoonletApp(core, desktop = desktop)
             }
         }
+        // 읽기 창(LEADER-1518): 본창과 서로 막지 않는다. 본창을 최소화해도 그대로 남는다
+        if (reads.isOpen) ReaderWindow(core.layout, mainWindow?.graphicsConfiguration, visible = !quitting, asks = reads.asks, onClose = reads::close) { insets, onEsc, onDark ->
+            reads.Content(core, desktop, insets, onEsc, onDark)
+        }
         if (remote != null) RemoteControlIndicator(remote)
     }
 }
 
-private fun isWindows(): Boolean = "win" in System.getProperty("os.name").lowercase()
+internal fun isWindows(): Boolean = "win" in System.getProperty("os.name").lowercase()
 
-private fun isMac(): Boolean = "mac" in System.getProperty("os.name").lowercase()
+internal fun isMac(): Boolean = "mac" in System.getProperty("os.name").lowercase()
 
 /** 패키지한 앱의 WKWebView 쿠키·저장소 자리(번들 ID별). 로그아웃한 뒤 다음에 켤 때 지운다. 패키지하지 않은 실행은 남의 자리를 건드리지 않게 없다. */
 private fun macWebStores(): List<File> {
@@ -220,7 +230,25 @@ private fun macWebStores(): List<File> {
 }
 
 /** macOS 제목 표시줄(신호등 버튼 줄) 높이. 투명하게 한 뒤 앱 글·버튼이 이 아래에서 시작한다. */
-private val MacTitleBarHeight = 28.dp
+internal val MacTitleBarHeight = 28.dp
+
+/** 제목 표시줄을 투명하게 하고 제목 글자를 숨긴다(창 전환 화면의 제목은 그대로). */
+internal fun clearMacTitleBar(window: ComposeWindow) {
+    window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
+    window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
+    window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
+}
+
+/**
+ * 그 줄도 Compose 화면이 덮어 마우스를 가져가므로 OS가 창을 끌지 못했다(DV-655). 그 줄을 끌 자리로 둔다 —
+ * 끌면 창이 옮겨지고, 두 번 누르면 macOS 제목 표시줄처럼 창을 키우거나(확대) 되돌린다. 신호등 버튼은 OS 것이라 이 위에 있다.
+ */
+@Composable
+internal fun FrameWindowScope.MacTitleBarArea(state: WindowState) {
+    WindowDraggableArea(Modifier.fillMaxWidth().height(MacTitleBarHeight).onDoubleClick { state.toggleZoom() }) {
+        Box(Modifier.fillMaxSize())
+    }
+}
 
 /** 제목 표시줄 두 번 누르기: 창을 화면에 맞게 키우거나(Maximized) 원래 크기로 되돌린다. */
 internal fun WindowState.toggleZoom() {
