@@ -11,7 +11,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -54,6 +57,7 @@ import com.stellaforge.moonlet.ui.files.TargetCard
 import com.stellaforge.moonlet.ui.theme.MoonletIcons
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.util.Properties
@@ -73,8 +77,9 @@ class ReaderSnapshotTest {
     private val txt = ReadingRecord("server", "맥미니", "/Users/stella/책/달빛 소설.txt", 2_100_000, "달빛 소설.txt", KIND_TEXT, pos = 0, total = novel.length)
     private val cbz = ReadingRecord("server", "맥미니", "/Users/stella/만화/원피스 01권.cbz", 48_000_000, "원피스 01권.cbz", KIND_COMIC, pos = 0, total = 4)
 
-    private fun textPrefs(theme: String = "white", scroll: Boolean = false) =
-        TextPrefs(PropertiesSettings(Properties())).also { it.theme(theme); it.scroll(scroll) }
+    /** [theme]가 null이면 색을 고른 적 없는 기본값(앱 따라가기). */
+    private fun textPrefs(theme: String? = "white", scroll: Boolean = false) =
+        TextPrefs(PropertiesSettings(Properties())).also { p -> theme?.let(p::theme); p.scroll(scroll) }
 
     private fun comicPrefs(vertical: Boolean = false) = ComicPrefs(PropertiesSettings(Properties())).also { it.vertical(vertical) }
 
@@ -114,6 +119,53 @@ class ReaderSnapshotTest {
             tap(scene, Offset(24f, 32f))
             frames(scene)
             assertEquals(1, closed)
+        } finally {
+            scene.close()
+        }
+    }
+
+    /** 읽는 중에 앱이 다크로 바뀌면 바탕이 바로 바뀌고, 읽던 글자가 든 쪽에 머문다. */
+    @Test
+    fun appThemeChangeRecolorsAndKeepsThePage() {
+        var mode by mutableStateOf(ThemeMode.LIGHT)
+        var saved: ReadingRecord? = null
+        val prefs = textPrefs(null)
+        val scene = scene(360, 780) {
+            MoonletTheme(mode) { TextReader("달빛 소설.txt", novel, ENC_UTF8, ENC_UTF8, txt, prefs, onRecord = { saved = it }, onEncoding = {}, onInfo = {}, onClose = {}, now = { now }) }
+        }
+        try {
+            frames(scene)
+            repeat(3) { tap(scene, Offset(330f, 400f)); frames(scene) }
+            settle(scene)
+            val reading = saved!!.pos
+            assertTrue(reading > 0)
+            assertEquals(0xFFFFFFFF.toInt(), corner(scene))
+            mode = ThemeMode.DARK
+            settle(scene)
+            assertEquals(0xFF1E1E1E.toInt(), corner(scene))
+            val from = saved!!.pos
+            tap(scene, Offset(330f, 400f)); settle(scene)
+            assertTrue(reading in from until saved!!.pos, "읽던 글자 $reading 가 쪽 $from..${saved!!.pos} 안에")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun followAppSwatchIsSavedWhenPressed() {
+        val props = Properties().also { it.setProperty("moonlet.reader.theme", "black") }
+        val prefs = TextPrefs(PropertiesSettings(props))
+        val scene = scene(360, 780) {
+            TextReader("달빛 소설.txt", novel, ENC_UTF8, ENC_UTF8, txt, prefs, {}, {}, {}, {}, initialSheet = TextSheet.VIEW, now = { now })
+        }
+        try {
+            frames(scene); Thread.sleep(400); frames(scene, 60)
+            // 첫 칸을 아래에서 위로 — 둘째 줄 '어두움' 다음이 첫 줄 '앱 따라가기'
+            val picked = LinkedHashSet<String>()
+            var y = 776f
+            while (prefs.theme != "app" && y > 400f) { tap(scene, Offset(66f, y)); picked += prefs.theme; y -= 8f }
+            assertEquals(listOf("black", "dark", "app"), (listOf("black") + picked).distinct())
+            assertEquals("app", props.getProperty("moonlet.reader.theme"))
         } finally {
             scene.close()
         }
@@ -165,7 +217,7 @@ class ReaderSnapshotTest {
     fun drawReaders() {
         val dir = System.getenv("MOONLET_UI_SNAPSHOT_DIR")?.let(::File) ?: return
         val out = File(dir, "png").apply { mkdirs() }
-        fun text(theme: String, bars: Boolean = false, sheet: TextSheet? = null, scroll: Boolean = false): @Composable () -> Unit = {
+        fun text(theme: String?, bars: Boolean = false, sheet: TextSheet? = null, scroll: Boolean = false): @Composable () -> Unit = {
             TextReader("달빛 소설.txt", novel, ENC_CP949, ENC_CP949, txt.copy(pos = novel.indexOf("제3회"), bookmarks = listOf(novel.indexOf("제3회"))),
                 textPrefs(theme, scroll), {}, {}, {}, {}, initialBars = bars, initialSheet = sheet, now = { now })
         }
@@ -194,6 +246,15 @@ class ReaderSnapshotTest {
             File(out, "$name.phone.png").writeBytes(png(scene(360, 780, ThemeMode.LIGHT, content)))
             if (name in setOf("reader-text-bars", "reader-comic-bars", "files-home-phone", "reader-text-view", "library-home"))
                 File(out, "$name.dark.phone.png").writeBytes(png(scene(360, 780, ThemeMode.DARK, content)))
+        }
+        // 색을 고른 적 없는 기본값(앱 따라가기)과 그 보기 설정 시트 — 글자 130%에서도 "앱 따라가기"가 한 줄
+        for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+            val dark = if (mode == ThemeMode.DARK) ".dark" else ""
+            File(out, "reader-text-app$dark.phone.png").writeBytes(png(scene(360, 780, mode, text(null))))
+            File(out, "reader-text-app-view$dark.phone.png").writeBytes(png(scene(360, 780, mode, text(null, sheet = TextSheet.VIEW))))
+            File(out, "reader-text-app-view-130$dark.phone.png").writeBytes(png(scene(360, 780, mode) {
+                MoonletTheme(mode, 1.3f) { text(null, sheet = TextSheet.VIEW)() }
+            }))
         }
         // 마지막 장에서 한 번 더 넘기면 "마지막 장이에요 / 다음: …" 카드(열 때는 마지막 장까지만 가므로 눌러서 넘긴다)
         scene(360, 780) {
@@ -319,6 +380,9 @@ class ReaderSnapshotTest {
     private var clock = 0L
 
     private fun frames(scene: ImageComposeScene, n: Int = 4) = repeat(n) { clock += 16_000_000L; scene.render(clock) }
+
+    /** 왼쪽 위 끝 = 본문 바탕(ARGB). */
+    private fun corner(scene: ImageComposeScene): Int { clock += 16_000_000L; return Bitmap.makeFromImage(scene.render(clock)).getColor(4, 4) }
 
     /** 자리 기록은 손을 멈추고 0.4초 뒤에 남는다. */
     private fun settle(scene: ImageComposeScene) { frames(scene); Thread.sleep(600); frames(scene) }

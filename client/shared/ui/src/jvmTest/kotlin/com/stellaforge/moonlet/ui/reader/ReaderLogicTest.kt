@@ -206,6 +206,23 @@ class ReaderLogicTest {
         p.size(2); assertEquals(12, p.size)
     }
 
+    /** 고른 적이 없으면 앱을 따라가고(기본값은 저장하지 않는다), 이미 고른 색은 앱이 라이트든 다크든 그대로(집주인 지시 LEADER-1532). */
+    @Test
+    fun bodyColorFollowsTheAppUntilOneIsPicked() {
+        val props = Properties()
+        val p = TextPrefs(PropertiesSettings(props))
+        val theme = ReaderColors.THEMES.associate { it.key to (it.text to it.bg) }
+        assertEquals("app", p.theme)
+        assertEquals(theme["dark"], p.colors(dark = true))
+        assertEquals(theme["white"], p.colors(dark = false))
+        assertTrue(props.isEmpty, "기본값을 저장소에 써 넣지 않는다 $props")
+        for (key in theme.keys + "custom") {
+            val saved = Properties().also { it.setProperty("moonlet.reader.theme", key) }
+            val want = theme[key] ?: (ReaderColors.CUSTOM[5] to ReaderColors.CUSTOM[1])
+            for (dark in listOf(false, true)) assertEquals(want, TextPrefs(PropertiesSettings(saved)).colors(dark), "$key dark=$dark")
+        }
+    }
+
     @Test
     fun pagesForwardAndBackLandOnSameStarts() {
         val measurer = TextMeasurer(createFontFamilyResolver(), Density(2f), LayoutDirection.Ltr)

@@ -14,7 +14,7 @@ internal class TextPrefs(private val settings: Settings = Settings()) {
     var font by mutableStateOf(settings.getString("moonlet.reader.font", FONT_DEFAULT)); private set
     var size by mutableStateOf(settings.getInt("moonlet.reader.size", SIZE_DEFAULT)); private set
     var line by mutableStateOf(settings.getFloat("moonlet.reader.line", LINES[1].first)); private set
-    var theme by mutableStateOf(settings.getString("moonlet.reader.theme", "white")); private set
+    var theme by mutableStateOf(settings.getString("moonlet.reader.theme", THEME_APP)); private set
     var customBg by mutableStateOf(settings.getInt("moonlet.reader.cbg", 1)); private set
     var customText by mutableStateOf(settings.getInt("moonlet.reader.ctext", 5)); private set
 
@@ -26,9 +26,15 @@ internal class TextPrefs(private val settings: Settings = Settings()) {
     fun customBg(i: Int) { customBg = i; settings.putInt("moonlet.reader.cbg", i) }
     fun customText(i: Int) { customText = i; settings.putInt("moonlet.reader.ctext", i) }
 
-    /** 지금 본문 (글자, 바탕). */
-    val colors: kotlin.Pair<Color, Color> get() = ReaderColors.THEMES.firstOrNull { it.key == theme }?.let { it.text to it.bg }
-        ?: (ReaderColors.CUSTOM[customText.coerceIn(0, 7)] to ReaderColors.CUSTOM[customBg.coerceIn(0, 7)])
+    /** 지금 본문 (글자, 바탕). [dark]는 Moonlet에 적용된 테마가 다크인가 — '앱 따라가기'만 이것을 본다. */
+    fun colors(dark: Boolean): kotlin.Pair<Color, Color> {
+        val key = if (theme == THEME_APP) (if (dark) "dark" else "white") else theme
+        return ReaderColors.THEMES.firstOrNull { it.key == key }?.let { it.text to it.bg } ?: customColors
+    }
+
+    /** '직접'으로 고른 (글자, 바탕). */
+    val customColors: kotlin.Pair<Color, Color>
+        get() = ReaderColors.CUSTOM[customText.coerceIn(0, 7)] to ReaderColors.CUSTOM[customBg.coerceIn(0, 7)]
 
     val family: FontFamily get() = when (font) {
         FONT_SERIF -> FontFamily.Serif
@@ -37,6 +43,8 @@ internal class TextPrefs(private val settings: Settings = Settings()) {
     }
 
     companion object {
+        /** 앱 따라가기(기본값): 앱이 다크면 `dark`, 라이트면 `white` 색. */
+        const val THEME_APP = "app"
         const val FONT_DEFAULT = "default"
         const val FONT_SERIF = "serif"
         const val FONT_MONO = "mono"
