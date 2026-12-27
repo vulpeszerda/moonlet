@@ -6,8 +6,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -95,28 +97,34 @@ internal fun Modifier.readerInput(input: ReaderInput, scroll: Boolean, blocked: 
 /**
  * 휠(데스크톱): 아래 = 다음, 위 = 이전. 안쪽 스크롤이 먼저 쓰고, 끝에 닿아 남은 휠만 넘긴다(반디뷰 바운스).
  * Ctrl+휠 = [onZoom](안쪽 스크롤보다 먼저 가로챈다, null이면 건드리지 않는다). 터치패드처럼 잇달아 오는 휠은 한 번 넘긴 뒤 0.25초 쉰다.
+ * pointerInput은 처음 받은 함수를 계속 쥐므로 늘 최신 것을 부른다 — 안 그러면 첫 쪽 기준으로만 넘긴다(issue #1185).
  */
-internal fun Modifier.wheelTurns(enabled: Boolean, onZoom: ((Boolean) -> Unit)? = null, onTurn: (Int) -> Unit): Modifier = if (!enabled) this else pointerInput(Unit) {
-    var last = Long.MIN_VALUE / 2
-    awaitPointerEventScope {
-        while (true) {
-            val ev = awaitPointerEvent(PointerEventPass.Initial)
-            if (ev.type != PointerEventType.Scroll) continue
-            val dy = ev.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
-            if (dy == 0f) continue
-            if (ev.keyboardModifiers.pointerCtrl) {
-                if (onZoom == null) continue
-                ev.changes.forEach { it.consume() }
-                onZoom(dy < 0)
-                continue
+@Composable
+internal fun Modifier.wheelTurns(enabled: Boolean, onZoom: ((Boolean) -> Unit)? = null, onTurn: (Int) -> Unit): Modifier {
+    val zoom by rememberUpdatedState(onZoom)
+    val turn by rememberUpdatedState(onTurn)
+    return if (!enabled) this else pointerInput(Unit) {
+        var last = Long.MIN_VALUE / 2
+        awaitPointerEventScope {
+            while (true) {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                if (ev.type != PointerEventType.Scroll) continue
+                val dy = ev.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
+                if (dy == 0f) continue
+                if (ev.keyboardModifiers.pointerCtrl) {
+                    val z = zoom ?: continue
+                    ev.changes.forEach { it.consume() }
+                    z(dy < 0)
+                    continue
+                }
+                val after = awaitPointerEvent(PointerEventPass.Final)
+                if (after.changes.any { it.isConsumed }) continue
+                val t = after.changes.firstOrNull()?.uptimeMillis ?: 0L
+                after.changes.forEach { it.consume() }
+                if (t - last < 250) continue
+                last = t
+                turn(if (dy > 0) 1 else -1)
             }
-            val after = awaitPointerEvent(PointerEventPass.Final)
-            if (after.changes.any { it.isConsumed }) continue
-            val t = after.changes.firstOrNull()?.uptimeMillis ?: 0L
-            after.changes.forEach { it.consume() }
-            if (t - last < 250) continue
-            last = t
-            onTurn(if (dy > 0) 1 else -1)
         }
     }
 }
