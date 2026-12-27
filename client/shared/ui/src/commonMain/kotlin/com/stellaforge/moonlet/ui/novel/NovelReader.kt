@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -72,7 +71,9 @@ import com.stellaforge.moonlet.ui.files.stampText
 import com.stellaforge.moonlet.ui.reader.BAR_HEIGHT
 import com.stellaforge.moonlet.ui.reader.BODY_MAX
 import com.stellaforge.moonlet.ui.reader.Loading
+import com.stellaforge.moonlet.ui.reader.LocalDesktopViewer
 import com.stellaforge.moonlet.ui.reader.PageBody
+import com.stellaforge.moonlet.ui.reader.ReaderInput
 import com.stellaforge.moonlet.ui.reader.STATUS_HEIGHT
 import com.stellaforge.moonlet.ui.reader.TextPager
 import com.stellaforge.moonlet.ui.reader.TextPrefs
@@ -81,6 +82,9 @@ import com.stellaforge.moonlet.ui.reader.epochMillis
 import com.stellaforge.moonlet.ui.reader.findOffsets
 import com.stellaforge.moonlet.ui.reader.marked
 import com.stellaforge.moonlet.ui.reader.pointerInputTaps
+import com.stellaforge.moonlet.ui.reader.readerInput
+import com.stellaforge.moonlet.ui.reader.rememberKeyScroll
+import com.stellaforge.moonlet.ui.reader.scrollPadding
 import com.stellaforge.moonlet.ui.sdui.BottomSheet
 import com.stellaforge.moonlet.ui.sdui.SheetFrame
 import com.stellaforge.moonlet.ui.theme.Inset
@@ -89,6 +93,9 @@ import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import com.stellaforge.moonlet.ui.theme.Space
 import com.stellaforge.moonlet.ui.theme.contrastRatio
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /*
  * 소설 이어 읽기(집주인 지시 LEADER-1507): 화가 끝나면 닫지 않고 다음 화로 이어진다. 글 모양·쪽 나누기·보기 설정은 서재 글 뷰어(TextReader)와
@@ -118,6 +125,8 @@ internal fun NovelReader(
     var bars by remember { mutableStateOf(initialBars) }
     var sheet by remember { mutableStateOf(initialSheet) }
     val find = remember { ChatFind() }
+    val input = remember { ReaderInput() }
+    val retry = remember(book) { Retry(book) }
     val word = findWord(find.query)
     val at = book.at
     val chapter = book.chapter
@@ -134,12 +143,12 @@ internal fun NovelReader(
     // 읽다 멈추면 자리를 저장한다(닫을 때는 화면이 한 번 더)
     LaunchedEffect(at, book.ended, chapter) { delay(SAVE_AFTER_MS); book.saveLater() }
 
-    Box(Modifier.fillMaxSize().background(bg).testTag("novel-reader")) {
+    Box(Modifier.fillMaxSize().background(bg).readerInput(input, prefs.scroll, blocked = sheet != null || find.open, bars).testTag("novel-reader")) {
         Box(Modifier.fillMaxSize().padding(bottom = STATUS_HEIGHT)) {
             if (prefs.scroll) {
-                if (chapter == null) Waiting(book, at.n, style) { bars = !bars }
-                else key(book.jump) { ScrollPane(book, style, word, onSeen = { seen = it }) { bars = !bars } }
-            } else PagePane(book, style, word, onSeen = { seen = it }) { bars = !bars }
+                if (chapter == null) Waiting(book, at.n, style, input, retry) { bars = !bars }
+                else key(book.jump) { ScrollPane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars } }
+            } else PagePane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars }
             if (bars) NovelBars(book, work.title, marked = book.marksHere().any { it.second in seen.from until maxOf(seen.to, seen.from + 1) },
                 onClose = onClose, onSearch = { find.open = true; find.focusAsks++ }, onBookmark = { book.toggleMark(seen.from, seen.to) },
                 onSheet = { sheet = it })
@@ -165,10 +174,22 @@ internal fun NovelReader(
     }
 }
 
+/** 못 받은 화를 키·휠로 다시 받기. 누르고 있거나 잇달아 굴려도 1초에 한 번만 묻는다. */
+private class Retry(private val book: NovelBook) {
+    private var last: TimeMark? = null
+    fun ask(n: Int?) {
+        if (n == null || n !in book.failed || last?.let { it.elapsedNow() < 1.seconds } == true) return
+        last = TimeSource.Monotonic.markNow()
+        book.load(n, force = true)
+    }
+}
+
 // ---- 쪽 넘김 ----
 
 @Composable
-private fun PagePane(book: NovelBook, style: TextStyle, word: String, onSeen: (Seen) -> Unit, onBars: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+private fun PagePane(
+    book: NovelBook, style: TextStyle, word: String, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit,
+) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val measurer = rememberTextMeasurer(cacheSize = 8)
     val density = LocalDensity.current
     val wPx = with(density) { (minOf(maxWidth, BODY_MAX) - Space.XL * 2).roundToPx() }
@@ -187,7 +208,7 @@ private fun PagePane(book: NovelBook, style: TextStyle, word: String, onSeen: (S
     val next = book.next(at.n)
     LaunchedEffect(at.edge, next, next?.let { it in book.chapters }) { if (at.edge == Edge.TAIL && next != null && next in book.chapters) book.advance() }
 
-    if (pager == null || chapter == null) return@BoxWithConstraints Waiting(book, at.n, style, onBars)
+    if (pager == null || chapter == null) return@BoxWithConstraints Waiting(book, at.n, style, input, retry, onBars)
 
     val back = {
         val last = trail.removeLastOrNull()
@@ -198,7 +219,10 @@ private fun PagePane(book: NovelBook, style: TextStyle, word: String, onSeen: (S
             else -> book.retreat()
         }
     }
+    // 다시 그리기 전에 잇달아 온 키는 버린다 — 앞 쪽의 동작이 두 번 불리면 화 하나를 건너뛴다
+    fun fresh() = book.at == at
     if (at.edge == Edge.TAIL) {
+        input.Handle { d -> if (fresh()) { if (d > 0) retry.ask(next) else back() } }
         PageBody("", style, "", onPrev = back, onNext = { if (next != null) book.load(next, force = true) }, onBars = onBars)
         Box(Modifier.fillMaxSize().padding(horizontal = Space.XL), contentAlignment = Alignment.Center) { Tail(book, at.n, style) }
         LaunchedEffect(Unit) { onSeen(Seen(chapter.body.length, chapter.body.length)) }
@@ -211,9 +235,9 @@ private fun PagePane(book: NovelBook, style: TextStyle, word: String, onSeen: (S
     val last = next == null && end >= pager.length
     LaunchedEffect(at, last) { book.lastPage(last) }
     LaunchedEffect(last, at.n) { if (last) book.refresh() }
-    PageBody(chapter.page.substring(start, end).trimEnd('\n'), style, word, onPrev = back,
-        onNext = { trail += At(at.n, chapter.toBody(start)); if (end < pager.length) book.turn(At(at.n, chapter.toBody(end))) else book.advance() },
-        onBars = onBars, bold = chapter.bold - start)
+    val forward = { trail += At(at.n, chapter.toBody(start)); if (end < pager.length) book.turn(At(at.n, chapter.toBody(end))) else book.advance() }
+    input.Handle { d -> if (fresh()) { if (d > 0) forward() else back() } }
+    PageBody(chapter.page.substring(start, end).trimEnd('\n'), style, word, onPrev = back, onNext = forward, onBars = onBars, bold = chapter.bold - start)
 }
 
 // ---- 스크롤 ----
@@ -224,7 +248,7 @@ private class Line(val key: String, val chapter: Chapter, val pos: Int, val text
 private const val TAIL_KEY = "tail"
 
 @Composable
-private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, onSeen: (Seen) -> Unit, onBars: () -> Unit) {
+private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit) {
     // 기준 화에서 앞뒤로 끊기지 않고 받아 둔 화를 모두 잇는다. 앞에 화가 붙어도 목록이 key로 보던 줄을 지킨다
     val lines by remember(book) {
         derivedStateOf {
@@ -246,11 +270,22 @@ private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, onSeen: 
     })
     // 사람이 굴린 뒤에만 자리로 친다 — 처음 그릴 때나 다음 화가 붙을 때 목록이 스스로 맞춘 것은 세지 않는다
     var moved by remember { mutableStateOf(false) }
+    // 데스크톱: 받은 데까지의 끝에서 더 가려 하면 못 받은 화를 다시 받는다
+    fun push(dir: Int) {
+        if (dir > 0 && !list.canScrollForward) retry.ask(lines.lastOrNull()?.let { book.next(it.chapter.n) })
+        if (dir < 0 && !list.canScrollBackward) retry.ask(lines.firstOrNull()?.let { book.prev(it.chapter.n) })
+    }
+    val desktop = LocalDesktopViewer.current != null
     val hand = remember {
         object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset { if (available.y != 0f) moved = true; return Offset.Zero }
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y != 0f) { moved = true; if (desktop) push(if (available.y < 0) 1 else -1) }
+                return Offset.Zero
+            }
         }
     }
+    val keys = rememberKeyScroll(list, style)
+    input.Handle(line = { moved = true; push(it); keys.line(it) }, page = { moved = true; push(it); keys.page(it) })
     LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (it) moved = true } }
     LaunchedEffect(list) {
         snapshotFlow {
@@ -270,9 +305,8 @@ private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, onSeen: 
             }
         }
     }
-    Box(Modifier.fillMaxSize().nestedScroll(hand).pointerInputTaps(null, null, onBars), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(Modifier.widthIn(max = BODY_MAX).fillMaxSize().testTag("novel-scroll"), state = list,
-            contentPadding = PaddingValues(horizontal = Space.XL, vertical = Space.LG)) {
+    BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(hand).pointerInputTaps(null, null, onBars)) {
+        LazyColumn(Modifier.fillMaxSize().testTag("novel-scroll"), state = list, contentPadding = scrollPadding(maxWidth)) {
             items(lines, key = { it.key }, contentType = { it.text == null }) { l ->
                 if (l.text == null) Seam(book, l.chapter, style)
                 else if (l.pos < l.chapter.ownTitle) Text(l.text.trim().marked(word), style = titleStyle(style), modifier = Modifier.fillMaxWidth())
@@ -331,7 +365,8 @@ private fun Failed(text: String, style: TextStyle, onRetry: () -> Unit) =
 
 /** 건너뛴 화를 받는 동안. 막대는 그대로 띄울 수 있다. */
 @Composable
-private fun Waiting(book: NovelBook, n: Int, style: TextStyle, onBars: () -> Unit) {
+private fun Waiting(book: NovelBook, n: Int, style: TextStyle, input: ReaderInput, retry: Retry, onBars: () -> Unit) {
+    input.Handle { retry.ask(n) }
     Box(Modifier.fillMaxSize().pointerInputTaps(null, null, onBars).padding(horizontal = Space.XL), contentAlignment = Alignment.Center) {
         if (n in book.failed) Failed("이 화를 불러오지 못했어요", style) { book.load(n, force = true) }
         else CircularProgressIndicator(color = style.color)

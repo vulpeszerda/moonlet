@@ -21,7 +21,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isCtrlPressed as pointerCtrl
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
@@ -424,34 +423,6 @@ private fun Modifier.chromePointer(ui: ComicChromeState, onMove: () -> Unit, onE
                 }
                 else -> Unit
             }
-        }
-    }
-}
-
-/**
- * 휠(데스크톱, A4): 아래 = 다음, 위 = 이전. 안쪽(폭·높이·원본 맞춤의 스크롤)이 먼저 쓰고, 끝에 닿아 남은 휠만 넘긴다(반디뷰 바운스).
- * Ctrl+휠 = 확대·축소(안쪽 스크롤보다 먼저 가로챈다). 터치패드처럼 잇달아 오는 휠은 한 번 넘긴 뒤 0.25초 쉰다.
- */
-private fun Modifier.wheelTurns(enabled: Boolean, onZoom: (Boolean) -> Unit, onTurn: (Int) -> Unit): Modifier = if (!enabled) this else pointerInput(Unit) {
-    var last = Long.MIN_VALUE / 2
-    awaitPointerEventScope {
-        while (true) {
-            val ev = awaitPointerEvent(PointerEventPass.Initial)
-            if (ev.type != PointerEventType.Scroll) continue
-            val dy = ev.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
-            if (dy == 0f) continue
-            if (ev.keyboardModifiers.pointerCtrl) {
-                ev.changes.forEach { it.consume() }
-                onZoom(dy < 0)
-                continue
-            }
-            val after = awaitPointerEvent(PointerEventPass.Final)
-            if (after.changes.any { it.isConsumed }) continue
-            val t = after.changes.firstOrNull()?.uptimeMillis ?: 0L
-            after.changes.forEach { it.consume() }
-            if (t - last < 250) continue
-            last = t
-            onTurn(if (dy > 0) 1 else -1)
         }
     }
 }
