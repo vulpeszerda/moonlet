@@ -24,6 +24,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import org.jetbrains.skia.Bitmap
 import androidx.compose.ui.unit.Density
 import com.russhwolf.settings.PropertiesSettings
@@ -370,13 +371,34 @@ class ComicDesktopTest {
         }
         try {
             frames(scene)
-            scene.sendPointerEvent(PointerEventType.Scroll, Offset(800f, 440f), scrollDelta = Offset(0f, 1f), timeMillis = clock / 1_000_000)
-            settle(scene)
+            wheel(scene, 1f); settle(scene)
             assertEquals(1, saved?.pos)
+            // 잇달아 굴려도 지금 쪽에서 이어 넘어간다(issue #1185: 첫 쪽 기준에 머물렀다)
+            wheel(scene, 1f); settle(scene)
+            assertEquals(3, saved?.pos)
+            wheel(scene, 1f); settle(scene)
+            assertEquals(5, saved?.pos)
+            wheel(scene, -1f); settle(scene)
+            assertEquals(3, saved?.pos, "위로 굴리면 이전")
+            // Ctrl+휠: 쪽은 그대로 두고 확대·축소. 두 장이 창보다 좁아 x=100은 바탕(어두움)이고, 1.25배면 쪽의 흰 테두리가 온다
+            assertFalse(whiteAt(scene, 100, 440), "전제: 확대 전에는 바탕")
+            wheel(scene, -1f, ctrl = true); frames(scene)
+            assertTrue(whiteAt(scene, 100, 440), "Ctrl+휠 위 = 확대")
+            wheel(scene, 1f, ctrl = true); frames(scene)
+            assertFalse(whiteAt(scene, 100, 440), "Ctrl+휠 아래 = 축소")
+            assertEquals(3, saved?.pos)
+            wheel(scene, 1f); settle(scene)
+            assertEquals(5, saved?.pos, "확대를 풀면 다시 넘어간다")
         } finally {
             scene.close()
         }
     }
+
+    private fun wheel(scene: ImageComposeScene, dy: Float, ctrl: Boolean = false) = scene.sendPointerEvent(PointerEventType.Scroll, Offset(800f, 440f),
+        scrollDelta = Offset(0f, dy), timeMillis = clock / 1_000_000, keyboardModifiers = PointerKeyboardModifiers(isCtrlPressed = ctrl))
+
+    private fun whiteAt(scene: ImageComposeScene, x: Int, y: Int): Boolean =
+        (Bitmap.makeFromImage(scene.render(clock)).getColor(x, y) shr 16 and 0xFF) > 200
 
     @Test
     fun phoneIgnoresDesktopPrefsAndKeys() {
