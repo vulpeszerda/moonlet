@@ -313,7 +313,12 @@ class FilesSnapshotTest {
                 val ratios = remember { mutableMapOf<Int, Float>() }
                 PdfView("가족여행 안내.pdf", 12, null, mapOf(1 to pageImage, 2 to pageImage), ratios, {}, {})
             },
+            // 2배로 키운 첫 쪽 맨 위(#1188): 제목 줄이 앱 바에 가리지 않는다
+            "files-pdf-pages-zoom" to { ZoomedPdf() },
         )
+        // 데스크톱 두 칸의 오른쪽 칸(창 1600×881): 2배로 키워도 머리 줄(이름·뒤로)을 덮지 않는다(#1188)
+        File(out, "files-pdf-pages-zoom.desktop.png").writeBytes(draw(ThemeMode.LIGHT, 980, 881, false, { ZoomedPdf() }, settle = true))
+        File(out, "files-pdf-pages-zoom.dark.desktop.png").writeBytes(draw(ThemeMode.DARK, 980, 881, false, { ZoomedPdf() }, settle = true))
         for ((name, content) in media) {
             File(out, "$name.phone.png").writeBytes(draw(ThemeMode.LIGHT, 360, 780, true, content, settle = true))
             File(out, "$name.dark.phone.png").writeBytes(draw(ThemeMode.DARK, 360, 780, true, content, settle = true))
@@ -717,6 +722,12 @@ class FilesSnapshotTest {
             canvas.drawCircle(w * 0.75f, h * 0.28f, h * 0.1f, paint)
         }
         return surface.makeImageSnapshot().encodeToData(EncodedImageFormat.PNG)!!.bytes
+    }
+
+    @Composable
+    private fun ZoomedPdf() {
+        val ratios = remember { mutableMapOf<Int, Float>() }
+        PdfView("가족여행 안내.pdf", 12, null, mapOf(1 to pageImage, 2 to pageImage), ratios, {}, {}, initialZoom = 2f)
     }
 
     private val pageImage by lazy { fakeImage(226, 320, page = true) }
