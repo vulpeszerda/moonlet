@@ -176,6 +176,55 @@ def test_version_detail_falls_back_to_git_and_says_when_none(client):
                                         [("기록 없음 — 변경 목록을 남기기 전에 나온 버전이에요", None, "text_muted")])
 
 
+@pytest.fixture
+def family(client):
+    """가족 계정 헤더 — 요청마다 넘긴다(client 기본은 집주인)."""
+    client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "crew"})
+    r = client.post("/api/auth/google", json={"id_token": "valid:kid@example.com"})
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _version(client, headers, platform, version):
+    r = client.post("/api/ui/screen", headers=headers, json={
+        "route": "home/releases/version", "params": {"platform": platform, "version": version}})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_family_version_detail_has_no_merge_subjects(client, family):
+    """머지 제목은 집주인에게만(UX-494): 기록 있음·git으로 다시 셈·0개·기록 없음 모두 '바뀐 것'에서 끝난다."""
+    subjects = [LONG, "먼저 머지 (#20)", "제목에 번호 없는 머지", "공통 화면 고침 (#4)"]
+    for version in ("0.1.9", "0.1.2", "0.1.3", "0.1.1"):
+        page = _version(client, family, "android", version)
+        assert [n["title"] for n in page["body"] if n.get("type") == "section"] == ["바뀐 것"]
+        assert [n["text"] for n in _walk(page["body"]) if n.get("type") == "text"] == [f"{version} 요약"]
+        raw = json.dumps(page, ensure_ascii=False)
+        assert not [s for s in subjects if s in raw]
+
+
+def test_only_owner_opens_other_version_released_together(client, family, tmp_path):
+    """같은 날 같은 문구로 낸 두 버전은 업데이트 기록에서 한 줄 — 집주인은 상세의 다른 버전 줄로 그 버전 변경 목록에 간다."""
+    store = ReleaseStore(client.app.state.settings.releases_dir)
+    for code, name in ((6, "0.1.10"), (7, "0.1.11")):
+        store.publish("android", tmp_path / "x.apk", version_code=code, version_name=name, notes="같은 문구")
+        store.record_changes("android", code, name, "abc", [{"sha": name, "subject": f"{name}에만 든 머지", "merged_at": 1.0}])
+    rows = lambda page: {n["headline"]: n for n in _walk(page["body"]) if n.get("type") == "list_item"}
+
+    got = rows(_version(client, {}, "android", "0.1.11"))
+    assert list(got) == ["Android 0.1.11", "Android 0.1.10"]
+    assert "action" not in got["Android 0.1.11"] and "trailing" not in got["Android 0.1.11"]  # 연 버전
+    other = got["Android 0.1.10"]
+    assert other["action"] == {"type": "navigate", "route": "home/releases/version",
+                               "params": {"platform": "android", "version": "0.1.10"}}
+    assert (other["trailing"]["name"], other["trailing"]["color"]) == ("chevron_right", "text_muted")
+    opened = _version(client, {}, **other["action"]["params"])
+    assert opened["title"] == "Android 0.1.10" and "0.1.10에만 든 머지" in json.dumps(opened, ensure_ascii=False)
+
+    got = rows(_version(client, family, "android", "0.1.11"))
+    assert list(got) == ["Android 0.1.11", "Android 0.1.10"]
+    assert all("action" not in r and "trailing" not in r for r in got.values())
+
+
 def test_release_rows_show_chevron(client):
     rows = [n for n in _walk(_screen(client, "home/releases")["body"]) if n.get("type") == "list_item"]
     assert rows and all((r["trailing"]["type"], r["trailing"]["name"], r["trailing"]["color"])

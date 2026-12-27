@@ -60,6 +60,7 @@ def _rows(items: list[tuple[datetime, str, str, str, str]]) -> list:
 
 DEPLOY_LABELS = {"android": "Android", "desktop": "데스크톱(Mac)", "windows": "데스크톱(Windows)"}
 MAX_WAITING = 20
+DEFAULT_NOTES = "작은 개선과 수정이 있어요"  # 문구를 비운 '지금 배포' — 머지 제목이 기기 알림·업데이트 기록으로 나가지 않게(UX-494)
 FLUSH_SECONDS = 10 * 60  # '지금 배포'를 누른 뒤 배포 기록(status.json)이 생기기 전까지 이만큼은 '시작함'으로 보고 다시 띄우지 않는다
 STALE_SECONDS = 90 * 60  # '배포 중' 기록이 이만큼 그대로면 끊긴 배포로 본다(데스크톱 빌드·게시도 보통 30분 안)
 
@@ -177,17 +178,18 @@ def _platform(ctx: UiContext, platform: str, latest, mine: str | None, pending, 
         return out
     changes = q.of(pending, platform)
     if changes:
-        rows = [list_item(c.subject, overline=f"{_ago(c.merged_at)} 머지") for c in changes[:MAX_WAITING]]
-        if len(changes) > MAX_WAITING:
-            rows.append(list_item(f"그 밖에 {len(changes) - MAX_WAITING}개 더"))
-        out += [text(f"{label}에 아직 안 나간 변경 {len(changes)}개", style="body_small", color="text_muted"),
-                card(*rows, padding="none", spacing="none")]
+        out.append(text(f"{label}에 아직 안 나간 변경 {len(changes)}개", style="body_small", color="text_muted"))
+        if ctx.user.is_owner:  # 머지 제목은 집주인에게만 내려보낸다 — 가족은 개수만(UX-494)
+            rows = [list_item(c.subject, overline=f"{_ago(c.merged_at)} 머지") for c in changes[:MAX_WAITING]]
+            if len(changes) > MAX_WAITING:
+                rows.append(list_item(f"그 밖에 {len(changes) - MAX_WAITING}개 더"))
+            out.append(card(*rows, padding="none", spacing="none"))
     else:
         out.append(text(f"{label}에 배포를 기다리는 변경이 없어요", style="body_small", color="text_muted"))
     if ctx.user.is_owner and phase in ("idle", "failed", "stale") and (changes or phase != "idle"):
         forced = platform in q.forced
         out += [switch(f"force_{platform}", forced, label="강제 업데이트(--mandatory)로 배포", action=call("force", platform=platform)),
-                text_field(f"notes_{platform}", placeholder="기기에 보일 변경 내용(비우면 머지 제목으로)"),
+                text_field(f"notes_{platform}", placeholder=f"변경 내용(비우면 '{DEFAULT_NOTES}')"),
                 button("다시 시도" if phase != "idle" else "지금 배포",
                        call("flush", confirm=flush_confirm(platform, forced), platform=platform),
                        icon="send")]
@@ -257,7 +259,7 @@ def flush(ctx: UiContext):
     if not settings.release_runner or not Path(settings.release_runner).is_file():
         raise UiError("배포 스크립트를 찾지 못했어요")
     forced = platform in q.forced
-    notes = " ".join(str(ctx.form.get(f"notes_{platform}") or "").split())[:200]
+    notes = " ".join(str(ctx.form.get(f"notes_{platform}") or "").split())[:200] or DEFAULT_NOTES
     try:
         release_lock.start(settings.release_runner, settings.release_lock_dir, platform, forced, notes)
     except OSError as e:
@@ -282,7 +284,7 @@ def releases(ctx: UiContext) -> dict:
 @ui_screen("home/releases/version")
 def version(ctx: UiContext) -> dict:
     """버전 상세(집주인 지시 LEADER-752): 업데이트 기록 줄과 배포 상태 플랫폼 줄이 함께 오는 곳. 맨 위에 이 변경을 같은 날 같은 문구로
-    함께 낸 버전(연 버전이 먼저)과 게시 시각, 아래에 변경 내용 전문(자르지 않는다)."""
+    함께 낸 버전(연 버전이 먼저)과 게시 시각, 아래에 변경 내용 전문(자르지 않는다). 들어간 변경(머지 제목)은 집주인에게만."""
     platform, ver = ctx.params.get("platform", ""), ctx.params.get("version", "")
     items = entries(_store(ctx))
     found = next((e for e in items if platform in LABELS and (e[2], e[3]) == (LABELS[platform], ver)), None)
@@ -290,12 +292,16 @@ def version(ctx: UiContext) -> dict:
         raise UiError("이 버전의 기록을 찾지 못했어요")
     at, _, label, _, notes = found
     together = [found] + [e for e in items if e is not found and e[0].date() == at.date() and e[4] == notes]
+    # 집주인은 함께 낸 다른 버전 줄을 눌러 그 버전의 변경 목록으로 간다 — 업데이트 기록은 같은 문구를 한 줄로 합쳐 첫 버전만 연다
+    link = lambda e: {} if e is found or not ctx.user.is_owner else {
+        "action": navigate("home/releases/version", platform=e[1], version=e[3]),
+        "trailing": icon("chevron_right", color="text_muted")}
     return screen(
         f"{label} {ver}",
-        card(*[list_item(f"{e[2]} {e[3]}", supporting=_when(e[0])) for e in together], padding="none", spacing="none"),
+        card(*[list_item(f"{e[2]} {e[3]}", supporting=_when(e[0]), **link(e)) for e in together], padding="none", spacing="none"),
         section("바뀐 것"),
         card(text(notes, style="body_large")),
-        *_changes(ctx, platform, ver),
+        *(_changes(ctx, platform, ver) if ctx.user.is_owner else []),
         topics=["home"],
         bg="bg_grouped",
     )

@@ -16,6 +16,7 @@ from moonlet_server.push import NullPushSender
 from moonlet_server.release_queue import PC_ONLY, ReleaseQueue
 from moonlet_server.releases import ReleaseStore
 from moonlet_server.security import GoogleIdentity
+from moonlet_server.ui.screens.releases import DEFAULT_NOTES
 
 OWNER = "owner@example.com"
 FAMILY = "kid@example.com"
@@ -295,10 +296,15 @@ def _store(client):
 def test_waiting_is_split_by_platform_and_buttons_only_for_owner(app_env):
     """LEADER-551: 줄마다 아직 안 나간 플랫폼 묶음에만 나온다. Android에 나간 '앞선 변경'은 Android 묶음에 없다."""
     client, owner, family, sent = app_env
-    for headers in (owner, family):
-        s = _sections(client, headers)
-        assert _waiting(s["Android"]) == ["Android만 고침 (#5)", "공통 화면 고침 (#4)"]
-        assert _waiting(s["데스크톱(Mac)"]) == _waiting(s["데스크톱(Windows)"]) == ["공통 화면 고침 (#4)", "이미 배포된 것보다 앞선 변경"]
+    s = _sections(client, owner)
+    assert _waiting(s["Android"]) == ["Android만 고침 (#5)", "공통 화면 고침 (#4)"]
+    assert _waiting(s["데스크톱(Mac)"]) == _waiting(s["데스크톱(Windows)"]) == ["공통 화면 고침 (#4)", "이미 배포된 것보다 앞선 변경"]
+    # 가족은 개수 줄만 — 머지 제목은 응답 어디에도 없다(UX-494)
+    s = _sections(client, family)
+    assert all(_waiting(g) == [] and f"{p}에 아직 안 나간 변경 2개" in [n.get("text") for n in g] for p, g in s.items())
+    raw = json.dumps(_screen(client, family), ensure_ascii=False)
+    subjects = [c.subject for c in client.app.state.release_queue.pending().changes]
+    assert len(subjects) == 3 and not [t for t in subjects if t in raw]
     controls = lambda h: [n for g in _sections(client, h).values() for n in g if n.get("type") in ("button", "switch")]
     assert controls(family) == []
     owner_controls = controls(owner)
@@ -319,7 +325,7 @@ def test_flush_is_per_platform(app_env):
     client, owner, _, sent = app_env
     r = _flush(client, owner, "android")
     assert r.status_code == 200 and r.json()["effects"][0]["message"] == "Android 배포를 시작했어요"
-    assert sent == [("android", False, "")]  # 그 플랫폼만, 강제 업데이트 아님, 변경 내용은 비움(스크립트가 머지 제목으로)
+    assert sent == [("android", False, DEFAULT_NOTES)]  # 그 플랫폼만, 강제 업데이트 아님, 비운 변경 내용은 정해진 문구(UX-494)
 
     # 같은 플랫폼은 다시 안 띄우지만 다른 플랫폼은 따로 띄울 수 있다. 적은 변경 내용은 한 줄로 넘긴다.
     assert _flush(client, owner, "android").status_code == 400 and len(sent) == 1
@@ -330,6 +336,8 @@ def test_flush_is_per_platform(app_env):
     assert [n["id"] for n in s["데스크톱(Windows)"] if n.get("type") == "text_field"] == ["notes_windows"]
     assert _action(client, owner, "flush", "windows", notes_windows=" 창 크기를\n기억해요 ").status_code == 200
     assert sent[1] == ("windows", False, "창 크기를 기억해요")
+    assert _action(client, owner, "flush", "desktop", notes_desktop=" \n ").status_code == 200  # 공백만 넣어도 정해진 문구
+    assert sent.pop() == ("desktop", False, DEFAULT_NOTES)
 
     # 배포가 시작되면(스크립트가 status를 남김) '시작함' 대신 '배포 중'
     _store(client).set_status("android", "building", "0.1.3")
@@ -376,14 +384,14 @@ def test_mandatory_switch_changes_confirm_and_ticket(app_env):
     assert [n["value"] for n in s["Android"] if n.get("type") == "switch"] == [False]
 
     assert _flush(client, owner, "desktop").status_code == 200
-    assert sent == [("desktop", True, "")]  # 스위치를 켜고 확인 창까지 누른 배포만 --mandatory
+    assert sent == [("desktop", True, DEFAULT_NOTES)]  # 스위치를 켜고 확인 창까지 누른 배포만 --mandatory
     assert client.app.state.release_queue.forced == set()  # 한 번 쓰면 다시 꺼진다
     assert any("강제 업데이트" in (n.get("supporting") or "") for n in _sections(client, owner)["데스크톱(Mac)"])
 
     # 껐다 켜기: 끄면 보통 배포
     _action(client, owner, "force", "android", force_android=True)
     _action(client, owner, "force", "android", force_android=False)
-    assert _flush(client, owner, "android").status_code == 200 and sent[1] == ("android", False, "")
+    assert _flush(client, owner, "android").status_code == 200 and sent[1] == ("android", False, DEFAULT_NOTES)
 
 
 def test_failed_and_stale_show_reason_and_retry(app_env):
@@ -394,7 +402,7 @@ def test_failed_and_stale_show_reason_and_retry(app_env):
     [row] = [n for n in s["데스크톱(Windows)"] if n.get("headline") == "1.0.2 배포 실패"]
     assert row["supporting"].startswith("Windows 빌드 실패") and row["trailing"]["label"] == "실패"
     assert [n["label"] for n in _sections(client, owner)["데스크톱(Windows)"] if n.get("type") == "button"] == ["다시 시도"]
-    assert _flush(client, owner, "windows").status_code == 200 and sent == [("windows", False, "")]
+    assert _flush(client, owner, "windows").status_code == 200 and sent == [("windows", False, DEFAULT_NOTES)]
 
     # '배포 중'이 오래 그대로면 끊긴 것으로 보고 다시 시도할 수 있다
     st = store.set_status("android", "building", "0.1.3")
