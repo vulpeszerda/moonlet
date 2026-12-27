@@ -477,6 +477,21 @@ class MoonletApi(
     /** 받기 링크처럼 서버가 준 상대 주소를 바깥 브라우저로 열 때 — 공개 주소 기준(브라우저는 앱의 주소 고르기를 모른다). */
     fun publicUrl(relative: String): String = route.publicUrl.trimEnd('/') + "/" + relative.trimStart('/')
 
+    // ---- 소설(LEADER-1507, 서버 routers/novel.py) ----
+
+    internal suspend fun novel(id: String): com.stellaforge.moonlet.core.novel.NovelWork =
+        call(HttpMethod.Get, "api/novel/${id.encodeURLParameter()}")
+
+    internal suspend fun novelText(id: String, n: Int): com.stellaforge.moonlet.core.novel.NovelText =
+        call(HttpMethod.Get, "api/novel/${id.encodeURLParameter()}/$n")
+
+    internal suspend fun novelPlace(id: String, body: com.stellaforge.moonlet.core.novel.NovelPlaceBody) {
+        call<JsonObject>(HttpMethod.Put, "api/novel/${id.encodeURLParameter()}/place") { setBody(body) }
+    }
+
+    internal suspend fun novelMark(id: String, body: com.stellaforge.moonlet.core.novel.NovelMarkBody): com.stellaforge.moonlet.core.novel.NovelMarks =
+        call(HttpMethod.Put, "api/novel/${id.encodeURLParameter()}/mark") { setBody(body) }
+
     private fun filesPath(target: String) = "api/files/${target.encodeURLParameter()}"
 
     /**

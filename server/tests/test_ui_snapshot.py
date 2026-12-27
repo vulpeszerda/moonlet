@@ -33,6 +33,7 @@ import cc_fixtures as cc_fx
 from cc_fixtures import TF_CHATS, TF_MODULE_TARGET, FakeEngine, previews_fixture
 from cooking_fixtures import fill_cooking
 from news_fixtures import fill_history, fill_news
+from novel_fixtures import fill_novels
 from stock_fixtures import BIG, CONFIRM_SCENES, EMPTY, HOLDINGS, LONG, MILLIONS, PHONE_HEADERS, PNL_TRADES, PREV, SIX, fill_stock
 from studio_fixtures import make_character_set, make_set, make_shorts_set, make_video_set
 from test_api import OWNER, login
@@ -41,7 +42,7 @@ from test_ui import action, walk
 from ui_fixtures import BOARD, SHOW, env  # noqa: F401  (fixture 재사용)
 
 # 앱이 지금 보내는 렌더러 버전(client/shared/core …/ServerUi.kt UI_RENDERER_VERSION)
-UI = {"X-Moonlet-UI": "45"}
+UI = {"X-Moonlet-UI": "46"}
 
 ITEM = "{item}"  # 체크리스트 첫 항목 id로 바뀐다
 LONG_MODEL = "nousresearch/hermes-4-llama-3.1-405b-instruct-extended-preview"
@@ -469,8 +470,15 @@ SNAPSHOTS = [
     ("people", "people", {}),
     ("people-item", "people/item", {"id": "{people-father}"}),
     ("people-item-far", "people/item", {"id": "{people-minsu}"}),
+    # 소설(LEADER-1507, 안 A): 빈 화면 · 작품 목록(읽는 중 · 새 화 · 끝까지 · 안 읽음) · 화 목록(읽는 중 / 안 읽음 / 끝까지) · 옛 앱 안내
+    ("novel-empty", "novel", {}),
+    ("novel", "novel", {}),
+    ("novel-work", "novel/work", {"work": "{novel-reading}"}),
+    ("novel-work-unread", "novel/work", {"work": "{novel-unread}"}),
+    ("novel-work-done", "novel/work", {"work": "{novel-done}"}),
+    ("novel-read", "novel/read", {"work": "{novel-reading}"}),
     ("tf", "tf", {}),
-    ("tf-node", "tf/node", {"node": "tftf:/"}),
+    ("tf-node","tf/node", {"node": "tftf:/"}),
     # 인스턴스 멈춤(UX-243, NODE_SCENES): 멈춘 카드 · 멈춘 tf 화면 · 다시 켜기 실패 · 켜는 중(밀린 tf 업데이트)
     ("tf-paused", "tf", {}),
     ("tf-node-paused", "tf/node", {"node": "tftf:/"}),
@@ -1033,6 +1041,8 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
     studio_ids |= fill_people(client.app, owner_id)
     studio_ids |= fill_cooking(client, owner, owner_id)
     studio_ids |= fill_home_re(client.app, owner_id)
+    novels = bin_dir / "novels"
+    studio_ids |= fill_novels(client.app.state.db, owner_id, novels)
 
     out = []
     previews = previews_fixture()
@@ -1040,6 +1050,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
         params = {k: item if v == ITEM else studio_ids.get(v, v) for k, v in params.items()}
         user = family if name.endswith(".family") else owner
         client.app.state.cc.off = name in ENGINE_OFF
+        client.app.state.settings.novel_dir = str(bin_dir / "no-novels" if name == "novel-empty" else novels)
         client.app.state.cc.previews_ = [] if name == "preview-empty" else previews  # 미리보기 둘(빈 화면 장면만 없음)
         if route == "admin.cc/new" and "b" in params:  # 링크의 b는 첫 열 때만 — 앞 장면이 남긴 그 레포 초안을 지워야 그 에이전트로 그려진다
             cc_screen._DRAFTS.clear()

@@ -168,6 +168,17 @@ dist/                   (git 제외) 수동 배포용 APK 사본
   `~/srv/moonlet/` 안은 쓰기 작업을 막는다(`protected`).
 - 모든 작업은 Record `files_log`(최근 10000건, `admin.remote` 화면 '파일 기록'). 서버 로그 파일에는 경로를 쓰지 않는다(접근 로그의 쿼리도 뺀다).
 
+## 소설 (`novel`, 집주인 지시 LEADER-1507)
+
+- 이 맥의 소설 폴더(`MOONLET_NOVEL_DIR`, 기본 `~/Documents/소설`)를 읽기만 한다. 폴더 하나 = 작품, 바로 아래 `NNN화 <제목>.txt` = 화(`novel/store.py`).
+  화면을 열 때마다 파일 이름만 다시 읽어 새 화·고친 화가 앱 배포 없이 보인다. **파일이 아니라 작품을 연다** — 화 경계는 읽는 사람에게 드러나지 않게 한다.
+- 집주인만(`OWNER_FEATURES`). 목록·화 목록은 SDUI(`ui/screens/novel.py`), 본문·자리·책갈피는 `routers/novel.py`(`OwnerUser`), 읽기는 앱 화면
+  `novel/read`(`ui/novel/`, 렌더러 46 `NOVEL_RENDERER`) — 글 모양·쪽 나누기·보기 설정은 서재 글 뷰어(`TextReader`)와 같은 부품.
+- **비공개**: 작품은 폴더 이름의 해시로만 부르고, 제목·본문을 로그·오류 글·이용 기록·시험·커밋에 쓰지 않는다. 시험은 지어낸 글(`tests/novel_fixtures.py`)만 쓴다.
+- 읽던 자리는 서버 표 `novel_reading`("몇 화의 어디" + 글 조각). 고쳐진 글에서 다시 찾는 셈은 앱 `core/novel/Novel.kt` `findPlace` 하나다.
+  앱은 사람이 자리를 옮긴 뒤에만 저장한다(열어만 둔 기기가 다른 기기의 자리를 덮지 않게).
+- 시험: `tests/test_novel.py` · `FindPlaceTest` · `NovelReaderTest`.
+
 ## 그리핀 — Claude Code 세션 (`admin.cc`, 설계 AR-30)
 
 - 집주인이 앱에서 이 맥의 Claude Code 세션을 연다(Ikran을 거치지 않음, 사람 지시 LEADER-441). 메뉴 키 `admin.cc`("그리핀", 집주인 결정 UP-189)는

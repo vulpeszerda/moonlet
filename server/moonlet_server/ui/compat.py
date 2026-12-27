@@ -100,6 +100,9 @@ CALENDAR_RENDERER = 44
 # 렌더러 45: 미리보기 앱 안 웹뷰(open_url의 web 속성 → 앱 화면 preview?id=…, 집주인 지시 LEADER-1472 · UX 명세 DV-22131 4절).
 # 낮출 것은 없다 — 모르는 앱은 web을 무시하고 브라우저로 연다. 화면은 목록 안내 첫 문장("앱 안에서"/"브라우저에서")만 이 값으로 고른다.
 PREVIEW_WEB_RENDERER = 45
+# 렌더러 46: 앱 화면 novel/read(화를 이어 읽는 뷰어, 집주인 지시 LEADER-1507). 낮출 것은 없다 — 이 값 미만 앱에는 '소설' 메뉴를
+# 보이지 않는다(views.hidden_keys).
+NOVEL_RENDERER = 46
 
 
 def line_color(color: str, client_version: int) -> str:

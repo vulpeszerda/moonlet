@@ -152,6 +152,8 @@ class MoonletCore(private val platform: PlatformServices) {
     /** 대화 세션마다 기기에 둔 마지막 대화·쓰던 글·스크롤 자리(LEADER-724 3). 로그아웃하면 지운다. */
     val chatCache = ChatCache(platform.chatStore, scope)
     val claude = ClaudeAuthRepository(api)
+    /** 소설 이어 읽기(LEADER-1507). 집주인만 서버가 받아 준다. */
+    val novel: com.stellaforge.moonlet.core.novel.NovelSource = com.stellaforge.moonlet.core.novel.NovelApi(api)
 
     val messages = MessageCenter(api, MessageDeduplicator(platform.dedupStore), device, session)
     val realtime: RealtimeClient = RealtimeClient(

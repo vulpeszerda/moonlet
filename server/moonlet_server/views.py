@@ -6,7 +6,7 @@ from . import tf
 from .catalog import ALL_FEATURES, GROUP_TITLES, OWNER_FEATURES, TF_FEATURE
 from .models import User
 from .schemas import MenuOut, MeOut, RoleRef, UserOut
-from .ui.compat import FILES_RENDERER, LIBRARY_RENDERER, USAGE_RENDERER
+from .ui.compat import FILES_RENDERER, LIBRARY_RENDERER, NOVEL_RENDERER, USAGE_RENDERER
 from .ui.icons import ICON_PATHS, OUTLINED_ICON_PATHS
 
 
@@ -51,6 +51,8 @@ def hidden_keys(ui_version: int) -> set[str]:
         out.add("files")  # 네이티브 '파일' 화면이 없는 옛 앱(AR-51)
     if ui_version < LIBRARY_RENDERER:
         out.add("library")  # 네이티브 '서재' 화면이 없는 옛 앱(UX-304)
+    if ui_version < NOVEL_RENDERER:
+        out.add("novel")  # 이어 읽는 뷰어가 없는 옛 앱(LEADER-1507)
     return out
 
 

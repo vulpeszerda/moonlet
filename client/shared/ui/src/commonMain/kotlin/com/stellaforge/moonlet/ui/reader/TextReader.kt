@@ -217,7 +217,7 @@ private class TextUi(val pos: Int, val end: Int, val length: Int, val heads: Lis
 }
 
 @Composable
-private fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -> Unit, onNext: () -> Unit, onBars: () -> Unit) {
+internal fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -> Unit, onNext: () -> Unit, onBars: () -> Unit, bold: Int = 0) {
     var drag by remember { mutableStateOf(0f) }
     val swipe = with(LocalDensity.current) { 48.dp.toPx() }
     Box(
@@ -228,7 +228,7 @@ private fun PageBody(page: String, style: TextStyle, word: String, onPrev: () ->
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(Modifier.widthIn(max = BODY_MAX).fillMaxSize().padding(horizontal = Space.XL, vertical = Space.LG).clipToBounds()) {
-            Text(page.marked(word), style = style)
+            Text(page.marked(word, bold), style = style)
         }
     }
 }
@@ -256,8 +256,8 @@ private fun ScrollBody(text: String, style: TextStyle, pos: Int, onPos: (Int) ->
 }
 
 @Composable
-private fun String.marked(word: String): AnnotatedString =
-    if (word.isEmpty()) AnnotatedString(this) else remember(this, word) { markWord(AnnotatedString(this), word, SpanStyle(background = ReaderColors.FIND)) }
+internal fun String.marked(word: String, bold: Int = 0): AnnotatedString =
+    if (word.isEmpty()) boldHead(this, bold) else remember(this, word, bold) { markWord(boldHead(this, bold), word, SpanStyle(background = ReaderColors.FIND)) }
 
 @Composable
 private fun Bars(
@@ -302,7 +302,7 @@ private fun Bars(
 }
 
 @Composable
-private fun ViewSheet(prefs: TextPrefs, close: () -> Unit) {
+internal fun ViewSheet(prefs: TextPrefs, close: () -> Unit) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
     BottomSheet(close) {
@@ -425,6 +425,6 @@ private fun Modifier.pointerInputSwipe(onStart: () -> Unit, onDrag: (Float) -> U
         detectHorizontalDragGestures(onDragStart = { onStart() }, onDragEnd = onEnd, onHorizontalDrag = { ch, d -> ch.consume(); onDrag(d) })
     }
 
-private val STATUS_HEIGHT = 24.dp
-private val BAR_HEIGHT = 64.dp
-private val BODY_MAX = 720.dp
+internal val STATUS_HEIGHT = 24.dp
+internal val BAR_HEIGHT = 64.dp
+internal val BODY_MAX = 720.dp

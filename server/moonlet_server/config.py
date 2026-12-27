@@ -93,6 +93,8 @@ class Settings(BaseSettings):
     # 요리(LEADER-1343, cooking.py): 레시피 정리·냉장고 사진은 claude_bin(집주인 구독)으로, 유튜브 자막은 그리핀 스킬 yt-transcript 스크립트로.
     cooking_yt_script: str = str(Path.home() / ".claude" / "skills" / "yt-transcript" / "yt_transcript.py")
     cooking_dir: str = ""  # 올린 사진을 잠깐 두는 곳. 비우면 releases_dir 옆 cooking/
+    # '소설' 메뉴(novel/store.py, LEADER-1507)가 읽기만 하는 폴더. 그 아래 폴더 하나가 작품 하나다.
+    novel_dir: str = str(Path.home() / "Documents" / "소설")
     # 브리핑 회차 작업(news/scheduler.py, LEADER-987): 정해진 시각마다 뉴스를 받아 집주인이 고른 에이전트(기본 Claude 구독, claude_bin)로
     # 고른다(news/ai.py). 시험은 끈다.
     news_watch: bool = True

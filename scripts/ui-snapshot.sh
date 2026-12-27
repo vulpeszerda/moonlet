@@ -28,7 +28,7 @@ echo "==> 1/3 서버: 화면 JSON"
 (cd "$ROOT/server" && uv run pytest -q tests/test_ui_snapshot.py)
 
 echo "==> 2/3 앱 렌더러: PNG"
-(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ReaderSnapshotTest' --tests '*ArticleTest' --tests '*ChatUiTest' --tests '*FigureTest' --rerun)
+(cd "$ROOT/client" && ./gradlew -q :shared:ui:jvmTest --tests '*ScreenSnapshotTest' --tests '*NativeSnapshotTest' --tests '*ShellSnapshotTest' --tests '*EdgeToEdgeTest' --tests '*JumpToBottomSnapshotTest' --tests '*ComposerOpenAnimationTest' --tests '*ScreenSearchAnimationTest' --tests '*ListSpinnerTest' --tests '*ListMarkTest' --tests '*KeyboardInsetTest' --tests '*ChatSnapshotTest' --tests '*NovaTest' --tests '*BottomFadeTest' --tests '*FilesSnapshotTest' --tests '*ReaderSnapshotTest' --tests '*NovelReaderTest' --tests '*ArticleTest' --tests '*ChatUiTest' --tests '*FigureTest' --rerun)
 
 echo "==> 3/3 index.html"
 {
@@ -98,6 +98,13 @@ echo "==> 3/3 index.html"
     done
     for name in reader-text-wide.desktop reader-comic-wide.desktop library-drop.desktop library-drop.dark.desktop; do
         echo "<figure><img src=\"png/$name.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(서재·뷰어 넓은 창)</figcaption></figure>"
+    done
+    # 소설 이어 읽기(NovelReaderTest, LEADER-1507): 쪽 넘김 첫 쪽 · 화 바뀌는 자리 · 막대 · 마지막 화 끝 · 다음 화 실패 · 화 목록 시트 · 넓은 창
+    for name in novel-read-page novel-read-seam novel-read-bars novel-read-end novel-read-failed novel-read-episodes; do
+        echo "<figure><div class=\"row\"><img src=\"png/$name.phone.png\" alt=\"$name 라이트\"><img src=\"png/$name.dark.phone.png\" alt=\"$name 다크\"></div><figcaption>$name(소설)</figcaption></figure>"
+    done
+    for name in novel-read-seam novel-read-bars; do
+        echo "<figure><img src=\"png/$name.desktop.png\" alt=\"$name\" style=\"width:auto;max-width:100%\"><figcaption>$name(소설 넓은 창)</figcaption></figure>"
     done
     # 브리핑 기사 상세(ArticleTest, LEADER-987 ② · UX-273 안 A): 접힘 · 반 · 전체 · 이어 가기 · 넓은 화면 · 데스크톱 · 관점 칩 한 줄(UP-288 칩 A)
     for name in news-article-folded news-article-half news-article-full news-article-again news-article-family news-chips-one-line; do
