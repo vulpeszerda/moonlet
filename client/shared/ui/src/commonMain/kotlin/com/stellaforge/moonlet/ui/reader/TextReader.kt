@@ -107,6 +107,9 @@ internal fun TextReader(
     var sheet by remember { mutableStateOf(initialSheet) }
     var pos by remember(text) { mutableStateOf(record.pos.coerceIn(0, text.length)) }
     val trail = remember(text) { ArrayList<Int>() }
+    // 이음 없이 건너뛴 횟수(찾기·진행 막대·책갈피) — 스크롤 본문은 이것이 바뀔 때만 자리를 새로 맞춘다
+    var jump by remember { mutableStateOf(0) }
+    val input = remember { ReaderInput() }
     var rec by remember(record.key) { mutableStateOf(record) }
     var shownPct by remember { mutableStateOf(0) }
     val find = remember { ChatFind() }
@@ -123,7 +126,9 @@ internal fun TextReader(
         onRecord(rec)
     }
 
-    Box(Modifier.fillMaxSize().background(bg).testTag("text-reader")) {
+    fun moveTo(to: Int) { trail.clear(); pos = to; jump++ }
+
+    Box(Modifier.fillMaxSize().background(bg).readerInput(input, prefs.scroll, blocked = sheet != null || find.open, bars).testTag("text-reader")) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = STATUS_HEIGHT)) {
             val wPx = with(density) { (minOf(maxWidth, BODY_MAX) - Space.XL * 2).roundToPx() }
             val hPx = with(density) { (maxHeight - Space.LG * 2).roundToPx() }
@@ -132,7 +137,7 @@ internal fun TextReader(
             LaunchedEffect(pager) { trail.clear(); if (!prefs.scroll) pos = pager.pageContaining(pos) }
             val end = remember(pager, pos) { if (prefs.scroll) pos else pager.pageEnd(pos) }
             // 찾은 자리를 고르면 그 쪽으로
-            LaunchedEffect(find.at) { find.at?.toIntOrNull()?.let { trail.clear(); pos = if (prefs.scroll) it else pager.pageContaining(it) } }
+            LaunchedEffect(find.at) { find.at?.toIntOrNull()?.let { moveTo(if (prefs.scroll) it else pager.pageContaining(it)) } }
             LaunchedEffect(word) { if (word.isNotEmpty()) find.at = hits.firstOrNull { it.toInt() >= pos } ?: hits.firstOrNull() }
             // 읽는 자리를 기록(손을 멈추고 0.4초 뒤에)
             LaunchedEffect(pos, end) {
@@ -142,12 +147,15 @@ internal fun TextReader(
             }
             val ui = TextUi(pos, end, text.length, heads, now)
             androidx.compose.runtime.SideEffect { shownPct = ui.pct }
-            if (prefs.scroll) ScrollBody(text, style, pos, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
+            val shown = pos
+            val back = { if (pos > 0) pos = trail.removeLastOrNull()?.takeIf { it < pos } ?: pager.pageStartBefore(pos) }
+            val forward = { if (end < text.length) { trail += pos; pos = end } }
+            // 다시 그리기 전에 잇달아 온 키는 버린다 — [end]가 아직 앞 쪽의 것이라 쪽을 건너뛴다
+            if (!prefs.scroll) input.Handle { d -> if (pos == shown) { if (d > 0) forward() else back() } }
+            if (prefs.scroll) ScrollBody(text, style, pos, jump, input, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
             // 넘겨 온 쪽 처음을 기억해 두고 뒤로 가면 그 자리로(되짚어 재면 줄바꿈이 몇 글자 어긋날 수 있다)
             else PageBody(text.substring(pos, end).trimEnd('\n'), style, word,
-                onPrev = { if (pos > 0) pos = trail.removeLastOrNull()?.takeIf { it < pos } ?: pager.pageStartBefore(pos) },
-                onNext = { if (end < text.length) { trail += pos; pos = end } },
-                onBars = { bars = !bars })
+                onPrev = back, onNext = forward, onBars = { bars = !bars })
             if (bars) Bars(name, ui, rec, prefs, find, hits, onClose = onClose, onSearch = { find.open = true; find.focusAsks++ },
                 onBookmark = {
                     val inPage = rec.bookmarks.filter { it in pos until maxOf(end, pos + 1) }
@@ -156,7 +164,7 @@ internal fun TextReader(
                 onMore = { sheet = TextSheet.MORE }, onView = { sheet = TextSheet.VIEW },
                 // 노바를 열기 전에 읽는 자리를 바로 기록한다(0.4초 기다리지 않고) — 돌아오면 이 쪽에서 다시 연다
                 onNova = onNova?.let { f -> { save { it.copy(pos = pos, total = text.length) }; f(textNova(text, pos, end, ui)) } },
-                onSeek = { f -> trail.clear(); pos = (f * text.length).toInt().let { if (prefs.scroll) pager.paragraphStart(it) else pager.pageContaining(it) } })
+                onSeek = { f -> moveTo((f * text.length).toInt().let { if (prefs.scroll) pager.paragraphStart(it) else pager.pageContaining(it) }) })
             if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top))
                 .padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD)
                 .widthIn(max = BODY_MAX), placeholder = "이 글에서 찾기")
@@ -173,13 +181,13 @@ internal fun TextReader(
     when (sheet) {
         TextSheet.VIEW -> ViewSheet(prefs) { sheet = null }
         TextSheet.MORE -> MoreSheet(rec, text, heads, encoding, autoEncoding,
-            onJump = { b -> trail.clear(); pos = b; sheet = null; bars = false },
+            onJump = { b -> moveTo(b); sheet = null; bars = false },
             onEncoding = { sheet = TextSheet.ENCODING }, onInfo = { sheet = null; onInfo() }) { sheet = null }
         TextSheet.ENCODING -> EncodingSheet(encoding, autoEncoding, rec.enc == null, onPick = { e ->
             sheet = null
             save { it.copy(enc = e) }
             onEncoding(e)
-            scope.launch { pos = 0 }
+            scope.launch { moveTo(0) }
         }) { sheet = null }
         null -> {}
     }
@@ -234,7 +242,7 @@ internal fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -
 }
 
 @Composable
-private fun ScrollBody(text: String, style: TextStyle, pos: Int, onPos: (Int) -> Unit, onBars: () -> Unit, word: String) {
+private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, input: ReaderInput, onPos: (Int) -> Unit, onBars: () -> Unit, word: String) {
     val lines = remember(text) { text.split('\n') }
     val starts = remember(text) { IntArray(lines.size).also { var at = 0; lines.forEachIndexed { i, l -> it[i] = at; at += l.length + 1 } } }
     // 자리 p가 든 줄(시작 ≤ p인 마지막 줄). IntArray.binarySearch는 공용(common) 표준 라이브러리에 없다(wasm 컴파일).
@@ -244,12 +252,13 @@ private fun ScrollBody(text: String, style: TextStyle, pos: Int, onPos: (Int) ->
         return ans.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
     }
     val list = rememberLazyListState(indexOf(pos))
-    // 바깥(찾기·진행 막대)에서 자리를 옮기면 그 줄로
-    LaunchedEffect(pos) { val i = indexOf(pos); if (i != list.firstVisibleItemIndex) list.scrollToItem(i) }
-    LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex }.collect { if (starts.isNotEmpty()) onPos(starts[it]) } }
-    Box(Modifier.fillMaxSize().pointerInputTaps(null, null, onBars), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(Modifier.widthIn(max = BODY_MAX).fillMaxSize().testTag("text-scroll"), state = list,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = Space.XL, vertical = Space.LG)) {
+    val keys = rememberKeyScroll(list, style)
+    input.Handle(line = keys::line, page = keys::page)
+    // 바깥(찾기·진행 막대)에서 자리를 옮기면 그 줄로. 굴려서 바뀐 [pos]에는 맞추지 않는다 — 한 박자 늦은 자리로 되돌아가 구르기가 끊긴다
+    LaunchedEffect(jump) { val i = indexOf(pos); if (i != list.firstVisibleItemIndex) list.scrollToItem(i) }
+    LaunchedEffect(list, starts) { snapshotFlow { list.firstVisibleItemIndex }.collect { if (starts.isNotEmpty()) onPos(starts[it]) } }
+    BoxWithConstraints(Modifier.fillMaxSize().pointerInputTaps(null, null, onBars)) {
+        LazyColumn(Modifier.fillMaxSize().testTag("text-scroll"), state = list, contentPadding = scrollPadding(maxWidth)) {
             itemsIndexed(lines) { _, line -> Text(line.marked(word), style = style) }
         }
     }
