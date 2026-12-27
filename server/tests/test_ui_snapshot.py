@@ -328,6 +328,8 @@ SNAPSHOTS = [
     ("deploy", "home/deploy", {}),  # 집주인: 배포를 기다리는 변경(WAITING) + '지금 배포'
     # 버전 상세(LEADER-752): 긴 문구 전문 + 같은 날 함께 낸 데스크톱 버전
     ("releases-version.family", "home/releases/version", {"platform": "android", "version": "0.1.36"}),
+    # 집주인: 들어간 변경(머지 제목) 묶음 + 함께 낸 다른 버전 줄 누르기(UX-494)
+    ("releases-version", "home/releases/version", {"platform": "android", "version": "0.1.36"}),
     ("releases-version-none.family", "home/releases/version", {"platform": "desktop", "version": "1.0.37"}),  # 들어간 변경 기록 없음
     ("checklist", "checklist", {}),
     ("checklist-item", "checklist/item", {"id": ITEM}),
