@@ -171,7 +171,7 @@ internal fun composerBottom(barInset: Dp): Dp {
  * - 지키기([hold]): 보낸 뒤 사람이 스크롤하지 않았다 — 답이 길어져도 내 말 자리 그대로, 아래에 읽을 것이 남으면 [↓].
  * - 따라가기([follow]): [↓]를 눌렀거나 사람이 직접 끝까지 내려왔다 — 끝([target])을 따라간다. 내 말부터 끝까지가 한 화면보다
  *   짧으면 끝은 "내 말이 맨 위"인 자리라, 답이 줄어도 내 말이 내려앉지 않는다.
- * - 읽기(둘 다 아님): 사람이 움직였다 — 그 자리를 지킨다. 사람 스크롤이 끝에서 멈췄을 때만 다시 따라간다(멈춤·높이 바뀜만으로는 아니다).
+ * - 읽기(둘 다 아님): 사람이 움직였다 — 그 자리를 지킨다. 사람 스크롤이 답 끝에 닿았을 때만 다시 따라간다(멈춤·높이 바뀜만으로는 아니다).
  * 목록 끝 빈 칸([filler])은 지키기·따라가기 동안 화면 한 장 + [lift]로 넉넉히 둔다(LEADER-780): 답이 줄어든 프레임에 목록 끝이 모자라면
  * 목록이 스크롤을 당겨 내 말이 아래로 끌려왔다. 읽는 동안은 "내 말이 맨 위"까지만 내려갈 수 있게 딱 맞춘다([fit]) — 빈 칸 속으로
  * 스크롤해 들어가지 않고, 짧은 턴으로 끝까지 내려오면 처음 보냈을 때와 같은 자리다.
@@ -255,6 +255,12 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     /** 사람 스크롤이 있었다 — 멈추면 끝에서 멈췄는지 본다. */
     private var touched = false
 
+    /**
+     * 따라가는 중에 사람이 아래(끝 쪽)로 스크롤하고 있다(#1177) — 자리가 움직여도 따라가기를 끄지 않는다. 새 줄이 막 생겨 끝까지 조금 남은
+     * 프레임에 휠이 들어오면 "사람이 움직임"으로 읽혀 꺼졌다. 스크롤이 멈추거나 위로 올리면 푼다.
+     */
+    private var onward = false
+
     /** 마지막으로 맞춘 끝과 그때의 배치 — 같은 배치에서 같은 끝으로 거듭 스크롤하지 않는다. */
     private var aimed: Any? = null
 
@@ -275,11 +281,15 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
                 return Offset.Zero
             }
             if (available.y < 0f) {
-                val room = fromEnd(state.layoutInfo)?.coerceAtLeast(0)
-                if (room != null && -available.y > room) {
-                    if (room <= 1) return available
-                    letGo()
-                    return Offset(0f, available.y + room)
+                val info = state.layoutInfo
+                val room = fromEnd(info)?.coerceAtLeast(0)
+                if (room != null) {
+                    val reaches = -available.y > room
+                    if (reaches && room <= 1) return available
+                    // 이미 따라가는 중이거나 이 움직임이 답 끝에 닿는다 — 멈출 때까지 기다리면 그사이 답이 늘어 끝이 아니게 된다(#1177)
+                    // this@ — 생성자 인자 follow가 아니라 지금 값
+                    if (this@StickBottom.follow || (reaches && belowPin(info))) chase() else letGo()
+                    return if (reaches) Offset(0f, available.y + room) else Offset.Zero
                 }
             }
             letGo()
@@ -341,7 +351,8 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
     /** 붙이는 스크롤을 몇 번째 띄웠나 — 내 다음 스크롤이 앞 스크롤을 끊은 것은 사람이 움직인 것이 아니다. */
     private var settles = 0
 
-    private suspend fun settle(scroll: suspend () -> Unit) {
+    /** [interrupted]: 다른 스크롤이 끼어들어 끊겼을 때. */
+    private suspend fun settle(interrupted: () -> Unit = ::letGo, scroll: suspend () -> Unit) {
         val mine = ++settles
         settling = true
         try {
@@ -350,7 +361,7 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
             restAt = heldAt
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive() // 화면을 다시 받아 붙이기를 넘기는 중이면 그쪽([handOver])이 잇는다
-            if (mine == settles) letGo() // 사람 스크롤이 끼어들어 끊겼다 — 그 자리는 사람이 고른 것
+            if (mine == settles) interrupted() // 사람 스크롤이 끼어들어 끊겼다 — 그 자리는 사람이 고른 것
         } finally {
             if (mine == settles) settling = false
         }
@@ -379,6 +390,17 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         hold = false
         heldAt = null
         follow = false
+        onward = false
+        aimed = null
+    }
+
+    /** 사람이 끝으로 내려간다 — 따라간다(#1177). 스크롤이 멈추면 [track]이 그사이 늘어난 끝에 맞춘다. */
+    private fun chase() {
+        touched = false
+        hold = false
+        heldAt = null
+        follow = true
+        onward = true
         aimed = null
     }
 
@@ -394,9 +416,10 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         // 스크롤 중이어도 자리가 그대로면 놓지 않는다: 끝에서 아래로 끈 손짓은 [userScroll]이 다 먹어 움직이지 않는다(LEADER-880)
         val at = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset
         if (state.isScrollInProgress) {
-            if (at != restAt) letGo()
+            if (at != restAt) { if (follow && onward) restAt = at else letGo() }
             return
         }
+        onward = false
         restAt = at
         val info = state.layoutInfo
         if (touched) {
@@ -511,7 +534,8 @@ internal class StickBottom(private val state: LazyListState, follow: Boolean) {
         val at = listOf(index, offset, info.totalItemsCount, info.viewportEndOffset, info.afterContentPadding, filler)
         if (at == aimed) return
         aimed = at
-        settle { state.scrollToItem(index, offset) }
+        // 끊겨도 놓지 않는다 — 아래로 굴린 휠일 수 있다. 위로 올렸거나 다른 데로 옮긴 것이면 [userScroll]·[track]이 놓는다(#1177)
+        settle(interrupted = { aimed = null }) { state.scrollToItem(index, offset) }
     }
 
     /**

@@ -465,6 +465,52 @@ class ChatPinTest {
         }
     }
 
+    /**
+     * 답이 나오는 중 끝에서 휠을 더 내려도 끝을 계속 따라간다(#1177). 새 줄이 막 생겨 끝까지 조금 남은 프레임에 휠이 들어오면 꺼졌다 —
+     * 그래서 굴리는 때를 한 프레임씩 바꿔 가며 본다. 보내고 끝까지 내린 대화(붙인 줄 있음)와 막 연 대화(없음) 둘 다, 조금씩·한꺼번에 오는 글 둘 다.
+     * 위로 굴리면 지금처럼 꺼진다.
+     */
+    @Test
+    fun wheelingFurtherDownAtTheEndKeepsFollowing() {
+        val lost = mutableListOf<String>()
+        for (pinned in listOf(true, false)) for (step in listOf(1, 20)) for (wait in 0..3) {
+            val repo = Repo(if (pinned) before(8) else streaming(before(8), 20))
+            val session = session(repo)
+            Phone(session).use { s ->
+                if (pinned) {
+                    s.sent(repo, "더 내리기")
+                    s.update(streaming(repo.view, 20), repo)
+                    s.frames(200) // 글은 조금씩 드러난다 — 다 드러난 뒤 끝까지 내린다
+                    s.wheel(10000f)
+                }
+                s.frames(200)
+                fun ended() = if (pinned) s.atAnswerEnd() else !s.list.canScrollForward
+                assertTrue(ended(), "끝에서 시작한다(붙임=$pinned 문단=$step 때=$wait): ${s.at()} " +
+                    s.list.layoutInfo.let { i -> "끝=${i.viewportEndOffset - i.afterContentPadding} ${i.visibleItemsInfo.map { "${it.key}@${it.offset}+${it.size}" }}" })
+                val mid = Offset(W * D / 2f, H * D / 3f)
+                var lines = 20
+                s.scene.sendPointerEvent(PointerEventType.Move, mid)
+                s.update(streaming(repo.view, lines + step), repo, wait)
+                lines += step
+                repeat(3) { // 휠 세 칸 — 그 사이에도 글이 온다
+                    s.scene.sendPointerEvent(PointerEventType.Scroll, mid, scrollDelta = Offset(0f, 1f))
+                    s.frames(2)
+                    lines += step
+                    s.update(streaming(repo.view, lines), repo, 1)
+                }
+                s.frames(200)
+                s.update(streaming(repo.view, lines + 1), repo, 200)
+                if (!ended()) lost += "붙임=$pinned 문단=$step 때=$wait"
+                s.wheel(-20f)
+                s.frames(30)
+                val read = s.at()
+                s.update(streaming(repo.view, lines + 5), repo)
+                assertEquals(read, s.at(), "위로 올려 읽으면 따라가지 않는다")
+            }
+        }
+        assertTrue(lost.isEmpty(), "끝에서 더 내려도 따라간다 — 꺼진 때 ${lost.size}/16: $lost")
+    }
+
     /** 보내고 서버 줄까지 받은 뒤(지키기). */
     private fun Phone.sent(repo: Repo, text: String) {
         frames(40)
