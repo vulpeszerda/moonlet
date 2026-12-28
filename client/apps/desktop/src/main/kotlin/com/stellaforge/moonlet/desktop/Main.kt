@@ -194,7 +194,7 @@ fun main(args: Array<String>) {
                 var dark by remember { mutableStateOf(false) }
                 Box(Modifier.fillMaxSize()) {
                     MoonletApp(core, extraInsets = WindowInsets(top = WindowsTitleBarHeight), onDarkThemeChanged = { dark = it }, desktop = desktop)
-                    WindowsTitleBarArea(window, windowsTitleBar, dark, remote)
+                    WindowsTitleBarArea(window, windowsTitleBar, desktop.darkBackdrop ?: dark, remote)
                 }
             } else if (isMac()) {
                 // macOS: 제목 표시줄을 투명하게 해 앱 바탕이 창 위끝까지 오게 한다. 신호등 버튼은 OS가 그대로 맡고,

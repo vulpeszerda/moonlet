@@ -36,6 +36,9 @@ class DesktopViewer(val explorerMenu: ExplorerMenu? = null) {
      * 열린 뷰어는 이것이 바뀌면 [fullscreen]을 맞춘다(DV-12256 — 안 맞추면 메뉴·Esc·F11이 어긋났다).
      */
     var windowFullscreen by mutableStateOf(false)
+    /** 본창을 덮은 글 뷰어의 창 위끝 바탕이 어두운가(OS 창 버튼 색, issue #1194). 글 뷰어가 없으면 null — 앱 테마를 따른다. */
+    var darkBackdrop by mutableStateOf<Boolean?>(null)
+        internal set
     /** 따로 뜨는 읽기 창(LEADER-1518). 있으면 이어 읽기 화면을 본창 스택에 쌓지 않고 여기서 연다. */
     var novel: NovelWindow? = null
     /** 탐색기 우클릭·실행 인자로 연 책. '서재'가 받아 열고 null로 비운다. */
