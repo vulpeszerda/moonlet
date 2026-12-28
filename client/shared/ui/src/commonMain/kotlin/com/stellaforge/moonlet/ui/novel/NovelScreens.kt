@@ -6,9 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.stellaforge.moonlet.ui.common.CoversWeb
+import com.stellaforge.moonlet.ui.common.FullScreenDialog
 import com.stellaforge.moonlet.ui.reader.TEXT_PREFS
 import com.stellaforge.moonlet.ui.sdui.NativeChrome
 import com.stellaforge.moonlet.ui.sdui.NativeHost
@@ -49,7 +48,7 @@ private class NovelReadScreen(private val host: NativeHost) : NativeScreen {
         Box(Modifier.fillMaxSize().background(MoonletTheme.colors.bgGrouped))
         CoversWeb()
         DisposableEffect(book) { onDispose { book.saveLater() } } // 다른 탭으로 옮기거나 [close]의 저장이 늦었을 때
-        Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        FullScreenDialog(::close) {
             NovelReader(book, TEXT_PREFS, onClose = ::close)
         }
     }

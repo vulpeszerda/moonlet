@@ -31,10 +31,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.stellaforge.moonlet.core.network.ApiException
-import com.stellaforge.moonlet.ui.common.LocalExtraInsets
+import com.stellaforge.moonlet.ui.common.FullScreenDialog
+import com.stellaforge.moonlet.ui.common.SystemBarColors
+import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.components.MoonletLinearProgress
@@ -82,7 +82,7 @@ internal fun ReaderDialog(
     com.stellaforge.moonlet.ui.common.CoversWeb()
     // 데스크톱 만화는 Esc를 뷰어가 단계로 받는다(메뉴 → 전체화면 → 닫기, UX-410 A4 · UX-416 F). 휴대폰 뒤로·텍스트 뷰어는 그대로
     val comicKeys = LocalDesktopViewer.current != null && req.kind == KIND_COMIC
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !comicKeys)) {
+    FullScreenDialog(onClose, dismissOnBackPress = !comicKeys) {
         ReaderSession(req, shelf, onInfo, onOpen, onClose, log, keepRecord, onNova, onAskFiles)
     }
 }
@@ -186,8 +186,9 @@ internal fun Loading(
     val esc = if (!desktop) Modifier else Modifier.focusRequester(focus).focusable().onKeyEvent { e ->
         (!windowed && e.type == KeyEventType.KeyDown && e.key == Key.Escape).also { if (it) onClose() }
     }
-    // 바탕은 창 위끝까지, ←는 데스크톱 창 버튼 아래(issue #1197 — Mac 신호등과 겹쳐 앱을 닫을 수 있었다). 휴대폰은 이 여백이 0
-    Box(Modifier.fillMaxSize().background(c.bg).then(esc).windowInsetsPadding(LocalExtraInsets.current).testTag("reader-loading")) {
+    SystemBarColors(c.bg, c.bg)
+    // 바탕은 창 위끝까지, ←는 데스크톱 창 버튼(issue #1197 — Mac 신호등과 겹쳐 앱을 닫을 수 있었다)·휴대폰 시스템 바(#1202) 안쪽
+    Box(Modifier.fillMaxSize().background(c.bg).then(esc).windowInsetsPadding(appSafeInsets).testTag("reader-loading")) {
         IconButton(onClick = onClose, modifier = Modifier.padding(Space.XS).testTag("reader-back")) {
             Icon(if (windowed) MoonletIcons.Close else MoonletIcons.Back, contentDescription = "닫기", tint = c.text)
         }

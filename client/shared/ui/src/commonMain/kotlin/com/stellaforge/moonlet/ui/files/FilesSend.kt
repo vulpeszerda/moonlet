@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,19 +29,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.stellaforge.moonlet.core.files.FileEntry
 import com.stellaforge.moonlet.core.files.FileFavorite
 import com.stellaforge.moonlet.core.files.LOCAL_TARGET
 import com.stellaforge.moonlet.core.files.SendDest
 import com.stellaforge.moonlet.core.network.ApiException
+import com.stellaforge.moonlet.ui.common.FullScreenDialog
 import com.stellaforge.moonlet.ui.common.LocalBottomBarInset
 import com.stellaforge.moonlet.ui.common.LocalChromeVisibility
 import com.stellaforge.moonlet.ui.common.LocalTopBar
 import com.stellaforge.moonlet.ui.common.LocalTopBarInset
 import com.stellaforge.moonlet.ui.common.NoTopBarInset
 import com.stellaforge.moonlet.ui.common.ScreenScaffold
+import com.stellaforge.moonlet.ui.common.SystemBarColors
+import com.stellaforge.moonlet.ui.common.systemBarInsets
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.CardVariant
 import com.stellaforge.moonlet.ui.components.ListGroup
@@ -187,7 +189,7 @@ private fun FolderPicker(host: NativeHost, card: TargetCard, onPick: (String) ->
         try { entries = host.core.files.list(card.target.id, path).entries } catch (e: ApiException) { error = e.message }
     }
     val root = roots.roots.firstOrNull()?.path ?: roots.sep
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    FullScreenDialog(onClose) {
         FolderPickBody(card.target.name, path, roots.sep, root, entries, error,
             onOpen = { path = it }, onPick = { onPick(path) },
             onBack = { val up = parentOf(path, roots.sep); if (path == root || up == path || up.isEmpty()) onClose() else path = up })
@@ -203,7 +205,9 @@ internal fun FolderPickBody(
     LocalChromeVisibility provides null) {
     val c = MoonletTheme.colors
     val parts = pathParts(deviceName, path, sep, root).mapIndexed { i, (label, p) -> (if (i == 0) label else displayName(label)) to p }
-    Box(Modifier.fillMaxSize().background(c.bg)) {
+    SystemBarColors(c.bg, c.bg)
+    // 바탕은 화면 끝까지, 목록·버튼은 시스템 바 안쪽(issue #1202)
+    Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(systemBarInsets)) {
         ScreenScaffold(folderName(path, sep), loading = entries == null && error == null, error = error, onBack = onBack) {
             Column(Modifier.fillMaxSize()) {
                 PathBar(parts, onOpen, Modifier.padding(horizontal = Inset.PAGE - 6.dp))

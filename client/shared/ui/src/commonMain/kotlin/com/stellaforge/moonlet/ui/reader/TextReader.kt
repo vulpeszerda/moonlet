@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.add
 import com.stellaforge.moonlet.ui.common.LocalExtraInsets
+import com.stellaforge.moonlet.ui.common.SystemBarColors
+import com.stellaforge.moonlet.ui.common.systemBarInsets
 import com.stellaforge.moonlet.ui.common.appSafeInsets
 import com.stellaforge.moonlet.ui.novel.needsLightInk
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,6 +54,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -134,6 +138,8 @@ internal fun TextReader(
         DisposableEffect(desktop) { onDispose { desktop.darkBackdrop = null } }
     }
 
+    SystemBarColors(top = if (bars) c.bg else bg, bottom = bg)
+
     fun save(change: (ReadingRecord) -> ReadingRecord) {
         rec = change(rec)
         onRecord(rec)
@@ -142,10 +148,14 @@ internal fun TextReader(
     fun moveTo(to: Int) { trail.clear(); pos = to; jump++ }
 
     Box(Modifier.fillMaxSize().background(bg).readerInput(input, prefs.scroll, blocked = sheet != null || find.open, bars).testTag("text-reader")) {
-        BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = STATUS_HEIGHT)) {
-            val wPx = with(density) { (minOf(maxWidth, BODY_MAX) - Space.XL * 2).roundToPx() }
-            // 글은 데스크톱 제목 줄(창 버튼) 아래에서 시작한다. 바탕은 창 위끝까지. 휴대폰은 0 — 상태 표시줄까지 피하는 appSafeInsets를 쓰지 않는다
-            val title = with(density) { LocalExtraInsets.current.getTop(density).toDp() }
+        // 바탕은 화면 끝까지, 글·막대 버튼은 시스템 바·데스크톱 제목 줄(창 버튼) 안쪽(issue #1202)
+        val safe = systemBarInsets.add(LocalExtraInsets.current)
+        val sides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(safe.only(WindowInsetsSides.Bottom)).padding(bottom = STATUS_HEIGHT)) {
+            val dir = LocalLayoutDirection.current
+            val side = with(density) { (safe.getLeft(density, dir) + safe.getRight(density, dir)).toDp() }
+            val wPx = with(density) { (minOf(maxWidth - side, BODY_MAX) - Space.XL * 2).roundToPx() }
+            val title = with(density) { safe.getTop(density).toDp() }
             val hPx = with(density) { (maxHeight - title - Space.LG * 2).roundToPx() }
             val pager = remember(text, wPx, hPx, style) { TextPager(text, measurer, style, wPx, hPx) }
             // 글씨·창 크기가 바뀌면 같은 글자가 든 쪽으로 맞춘다
@@ -167,7 +177,7 @@ internal fun TextReader(
             val forward = { if (end < text.length) { trail += pos; pos = end } }
             // 다시 그리기 전에 잇달아 온 키는 버린다 — [end]가 아직 앞 쪽의 것이라 쪽을 건너뛴다
             if (!prefs.scroll) input.Handle { d -> if (pos == shown) { if (d > 0) forward() else back() } }
-            Box(Modifier.fillMaxSize().padding(top = title)) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(safe.only(sides))) {
                 if (prefs.scroll) ScrollBody(text, style, pos, jump, input, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
                 // 넘겨 온 쪽 처음을 기억해 두고 뒤로 가면 그 자리로(되짚어 재면 줄바꿈이 몇 글자 어긋날 수 있다)
                 else PageBody(text.substring(pos, end).trimEnd('\n'), style, word,
@@ -182,12 +192,12 @@ internal fun TextReader(
                 // 노바를 열기 전에 읽는 자리를 바로 기록한다(0.4초 기다리지 않고) — 돌아오면 이 쪽에서 다시 연다
                 onNova = onNova?.let { f -> { save { it.copy(pos = pos, total = text.length) }; f(textNova(text, pos, end, ui)) } },
                 onSeek = { f -> moveTo((f * text.length).toInt().let { if (prefs.scroll) pager.paragraphStart(it) else pager.pageContaining(it) }) })
-            if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top))
+            if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe.only(sides))
                 .padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD)
                 .widthIn(max = BODY_MAX), placeholder = "이 글에서 찾기")
         }
         // 맨 아래 한 줄: 파일 이름 · "34% · 14:03"
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = Inset.PAGE).testTag("text-status"),
+        Row(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = Inset.PAGE).testTag("text-status"),
             verticalAlignment = Alignment.CenterVertically) {
             val muted = if (contrastRatio(fg, bg) > 7) fg.copy(alpha = 0.72f) else fg
             Text(name, style = type.labelSmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -319,7 +329,7 @@ private fun Bars(
             IconButton(onClick = onMore, modifier = Modifier.testTag("reader-more")) { Icon(MoonletIcons.MoreVert, contentDescription = "더 보기", tint = c.text) }
         }
         // 아래: 회차·% · 쪽 / 진행 막대 / [Aa 보기 설정]
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.bg).padding(horizontal = Inset.PAGE, vertical = Space.SM)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.bg).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Horizontal)).padding(horizontal = Inset.PAGE, vertical = Space.SM)
             .testTag("text-bottombar")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(ui.head, style = type.labelMedium, color = c.text, modifier = Modifier.weight(1f), maxLines = 1)

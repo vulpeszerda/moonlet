@@ -46,7 +46,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clipToBounds
+import com.stellaforge.moonlet.ui.common.SystemBarColors
 import com.stellaforge.moonlet.ui.common.appSafeInsets
+import com.stellaforge.moonlet.ui.common.systemBarInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -316,6 +319,9 @@ internal fun ComicReader(
     }.wheelTurns(enabled = !prefs.vertical, onZoom = { onKey(if (it) ComicKey.ZOOM_IN else ComicKey.ZOOM_OUT) }, onTurn = { step(it) })
         .chromePointer(ui, onMove = { bars = true; ui.poke++ }, onExit = { if (!ui.hold) bars = false })
 
+    if (desktop == null) (if (bars) ReaderColors.COMIC_BAR else ReaderColors.COMIC_BG).let { SystemBarColors(it, it) }
+    // 바탕·막대 색은 화면 끝까지, 그림·버튼은 휴대폰 시스템 바 안쪽(issue #1202). 키운 그림도 시스템 바 자리로 넘어가지 않게 자른다
+    val inside = Modifier.fillMaxSize().windowInsetsPadding(systemBarInsets).clipToBounds()
     Box(Modifier.fillMaxSize().background(ReaderColors.COMIC_BG).then(keyMod).testTag("comic-reader")) {
         if (prefs.vertical) {
             val list = rememberLazyListState(index)
@@ -325,7 +331,7 @@ internal fun ComicReader(
                 onDispose { verticalTo = null }
             }
             // 데스크톱은 가운데 클릭이 막대를 켜고 끄지 않는다(자동 숨김이 대신함, UX-416 F)
-            Box(Modifier.fillMaxSize().zoomable(zoom, onTap = { x, w -> if (desktop == null && x in w / 3..w * 2 / 3) bars = !bars }, onEdge = null)) {
+            Box(inside.zoomable(zoom, onTap = { x, w -> if (desktop == null && x in w / 3..w * 2 / 3) bars = !bars }, onEdge = null)) {
                 LazyColumn(Modifier.fillMaxSize().zoomLayer(zoom).testTag("comic-vertical"), state = list) {
                     items(n + 1) { i ->
                         if (i == n) LastCard(next, onNext, Modifier.fillMaxWidth().height(320.dp))
@@ -350,7 +356,7 @@ internal fun ComicReader(
             // 왼쪽 쪽·오른쪽 쪽: 오른쪽→왼쪽이면 누르는 칸·미는 방향이 거꾸로(왼쪽 = 다음)
             val go = { dir: Int -> step(if (rtl) -dir else dir) }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                HorizontalPager(pager, Modifier.fillMaxSize().testTag("comic-pager"), reverseLayout = rtl, userScrollEnabled = zoom.scale <= 1f,
+                HorizontalPager(pager, inside.testTag("comic-pager"), reverseLayout = rtl, userScrollEnabled = zoom.scale <= 1f,
                     beyondViewportPageCount = 1, key = { it }) { i ->
                     val here = i == cur
                     Box(Modifier.fillMaxSize().zoomable(if (here) zoom else idle,
@@ -370,7 +376,7 @@ internal fun ComicReader(
         }
         val label = if (index < n) spreads.getOrNull(cur)?.takeIf { two }?.let { spreadLabel(it, n) } ?: "${index + 1} / $n" else ""
         if (!bars && index < n) Text(label, style = MaterialTheme.typography.labelSmall, color = ReaderColors.COMIC_TEXT,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Space.SM).background(ReaderColors.COMIC_BG).padding(horizontal = Space.SM)
+            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(systemBarInsets).padding(bottom = Space.SM).background(ReaderColors.COMIC_BG).padding(horizontal = Space.SM)
                 .testTag("comic-count"))
         // 노바를 열기 전에 지금 쪽을 기록한다 — 돌아오면 이 쪽에서 다시 연다
         val nova = onNova?.let { f -> { if (n > 0) save { it.copy(pos = index.coerceAtMost(n - 1), total = n) }; f("위치: 쪽 ${(index + 1).coerceAtMost(n)}/$n") } }
@@ -521,7 +527,8 @@ private fun ComicBars(name: String, index: Int, n: Int, rtl: Boolean, onClose: (
                 }
             }
         }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(ReaderColors.COMIC_BAR).padding(horizontal = Inset.PAGE, vertical = Space.SM)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(ReaderColors.COMIC_BAR)
+            .windowInsetsPadding(systemBarInsets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).padding(horizontal = Inset.PAGE, vertical = Space.SM)
             .testTag("comic-bottombar")) {
             Text(label, style = type.labelMedium, color = fg, modifier = Modifier.align(Alignment.CenterHorizontally))
             var drag by remember { mutableStateOf<Float?>(null) }
