@@ -21,12 +21,16 @@ os.environ["MOONLET_CC_ENGINE_URL"] = "http://127.0.0.1:9"
 os.environ["MOONLET_CC_TOKEN_FILE"] = str(work / "no-cc-engine.token")
 # `from moonlet_server import main`이 환경 설정으로 모듈 app을 만들며 서명 키를 검사한다(issue #818) — conftest와 같은 시험용 값(issue #862)
 os.environ.setdefault("MOONLET_JWT_SECRET", "test-only-signing-key-0123456789abcdef")
+# 파일·서재의 맥미니 '홈'이 이 맥의 진짜 홈이 아니라 시험 파일만 든 폴더가 되게(issue #1202)
+os.environ["HOME"] = str(work / "home")
 SERVER = Path(__file__).resolve().parent.parent / "server"
 sys.path[:0] = [str(SERVER), str(SERVER / "tests")]
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+import struct  # noqa: E402
 import time  # noqa: E402
+import zlib  # noqa: E402
 
 import uvicorn  # noqa: E402
 import cc_fixtures  # noqa: E402
@@ -61,8 +65,25 @@ _dots = {"size": [304, 70],"desc": "붙어 있는 작은 점 둘과 네모 하�
     {"op": kind, **at, "fill": color, "label": name, "click": {"type": "sheet", "title": name, "body": [{"type": "text", "text": f"{name} 시트"}]}}
     for kind, at, color, name in (("circle", {"cx": 60, "cy": 30, "r": 5}, "chart_1", "왼쪽 점"), ("circle", {"cx": 76, "cy": 30, "r": 5}, "chart_2", "오른쪽 점"),
                                   ("rect", {"x": 220, "y": 24, "w": 12, "h": 12}, "chart_3", "작은 네모"))]}
+_photos = {"images": [{"url": f"https://www.gstatic.com/webp/gallery/{i}.jpg"} for i in (1, 2)]}  # 누르면 사진 크게 보기(issue #1202)
 FIGURES = ["\n\n".join([block({"template": "canvas", "data": figs.ROOM}), *_figs[:4]]),
-           "\n\n".join([*_figs[4:], block({"template": "canvas", "data": _dots})])]
+           "\n\n".join([*_figs[4:], block({"template": "canvas", "data": _dots})]),
+           block({"template": "gallery", "data": _photos})]
+
+
+def fill_home(home: Path) -> None:
+    """서재·파일 메뉴의 시험 파일(issue #1202): 글 하나(문단 60개)와 그림 네 장짜리 만화 폴더. moonlet://files → [홈]."""
+    (home / "만화").mkdir(parents=True, exist_ok=True)
+    (home / "시험 글.txt").write_text("\n".join(f"{i}번째 문단. 등대의 불이 꺼지자 바다는 조용해졌다. 노인은 성냥을 찾아 주머니를 더듬었다." for i in range(1, 61)))
+    w, h = 600, 900
+    for i, rgb in enumerate([(230, 230, 230), (250, 220, 200), (200, 230, 250), (210, 240, 210)], 1):
+        raw = zlib.compress((b"\0" + bytes(rgb) * w) * h)
+        chunks = ((b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)), (b"IDAT", raw), (b"IEND", b""))
+        (home / "만화" / f"{i:02}.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"".join(
+            struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d)) for k, d in chunks))
+
+
+fill_home(work / "home")
 
 
 class ShotEngine(FakeEngine):
