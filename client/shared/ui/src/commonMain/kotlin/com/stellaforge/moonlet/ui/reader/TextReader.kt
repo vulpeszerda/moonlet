@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
+import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import com.stellaforge.moonlet.ui.common.appSafeInsets
+import com.stellaforge.moonlet.ui.novel.needsLightInk
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,7 +34,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,6 +126,12 @@ internal fun TextReader(
     val density = LocalDensity.current
     val style = TextStyle(color = fg, fontSize = prefs.size.sp, lineHeight = (prefs.size * prefs.line).sp, fontFamily = prefs.family)
     val scope = rememberCoroutineScope()
+    // 창 위끝의 실제 바탕(막대를 열면 앱 바탕) → Windows 창 버튼 색
+    val desktop = LocalDesktopViewer.current
+    if (desktop != null) {
+        SideEffect { desktop.darkBackdrop = needsLightInk(if (bars) c.bg else bg) }
+        DisposableEffect(desktop) { onDispose { desktop.darkBackdrop = null } }
+    }
 
     fun save(change: (ReadingRecord) -> ReadingRecord) {
         rec = change(rec)
@@ -133,7 +143,9 @@ internal fun TextReader(
     Box(Modifier.fillMaxSize().background(bg).readerInput(input, prefs.scroll, blocked = sheet != null || find.open, bars).testTag("text-reader")) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = STATUS_HEIGHT)) {
             val wPx = with(density) { (minOf(maxWidth, BODY_MAX) - Space.XL * 2).roundToPx() }
-            val hPx = with(density) { (maxHeight - Space.LG * 2).roundToPx() }
+            // 글은 데스크톱 제목 줄(창 버튼) 아래에서 시작한다. 바탕은 창 위끝까지. 휴대폰은 0 — 상태 표시줄까지 피하는 appSafeInsets를 쓰지 않는다
+            val title = with(density) { LocalExtraInsets.current.getTop(density).toDp() }
+            val hPx = with(density) { (maxHeight - title - Space.LG * 2).roundToPx() }
             val pager = remember(text, wPx, hPx, style) { TextPager(text, measurer, style, wPx, hPx) }
             // 글씨·창 크기가 바뀌면 같은 글자가 든 쪽으로 맞춘다
             LaunchedEffect(pager) { trail.clear(); if (!prefs.scroll) pos = pager.pageContaining(pos) }
@@ -154,10 +166,12 @@ internal fun TextReader(
             val forward = { if (end < text.length) { trail += pos; pos = end } }
             // 다시 그리기 전에 잇달아 온 키는 버린다 — [end]가 아직 앞 쪽의 것이라 쪽을 건너뛴다
             if (!prefs.scroll) input.Handle { d -> if (pos == shown) { if (d > 0) forward() else back() } }
-            if (prefs.scroll) ScrollBody(text, style, pos, jump, input, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
-            // 넘겨 온 쪽 처음을 기억해 두고 뒤로 가면 그 자리로(되짚어 재면 줄바꿈이 몇 글자 어긋날 수 있다)
-            else PageBody(text.substring(pos, end).trimEnd('\n'), style, word,
-                onPrev = back, onNext = forward, onBars = { bars = !bars })
+            Box(Modifier.fillMaxSize().padding(top = title)) {
+                if (prefs.scroll) ScrollBody(text, style, pos, jump, input, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
+                // 넘겨 온 쪽 처음을 기억해 두고 뒤로 가면 그 자리로(되짚어 재면 줄바꿈이 몇 글자 어긋날 수 있다)
+                else PageBody(text.substring(pos, end).trimEnd('\n'), style, word,
+                    onPrev = back, onNext = forward, onBars = { bars = !bars })
+            }
             if (bars) Bars(name, ui, rec, prefs, find, hits, onClose = onClose, onSearch = { find.open = true; find.focusAsks++ },
                 onBookmark = {
                     val inPage = rec.bookmarks.filter { it in pos until maxOf(end, pos + 1) }
