@@ -56,6 +56,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -273,12 +274,19 @@ private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, inpu
     // 바깥(찾기·진행 막대)에서 자리를 옮기면 그 줄로. 굴려서 바뀐 [pos]에는 맞추지 않는다 — 한 박자 늦은 자리로 되돌아가 구르기가 끊긴다
     LaunchedEffect(jump) { val i = indexOf(pos); if (i != list.firstVisibleItemIndex) list.scrollToItem(i) }
     LaunchedEffect(list, starts) { snapshotFlow { list.firstVisibleItemIndex }.collect { if (starts.isNotEmpty()) onPos(starts[it]) } }
+    val even = style.evenLines()
     BoxWithConstraints(Modifier.fillMaxSize().pointerInputTaps(null, null, onBars)) {
         LazyColumn(Modifier.fillMaxSize().testTag("text-scroll"), state = list, contentPadding = scrollPadding(maxWidth)) {
-            itemsIndexed(lines) { _, line -> Text(line.marked(word), style = style) }
+            itemsIndexed(lines) { _, line -> Text(line.marked(word), style = even) }
         }
     }
 }
+
+/**
+ * 스크롤 본문의 글 모양: 문단마다 Text가 따로라, 첫 줄 위·마지막 줄 아래 여백을 자르면(기본값) 문단 사이가 줄 사이보다 좁아진다(#1198).
+ * 쪽 넘김에는 쓰지 않는다 — 쪽 나누기([TextPager])가 달라진다.
+ */
+internal fun TextStyle.evenLines() = copy(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Proportional, LineHeightStyle.Trim.None))
 
 @Composable
 internal fun String.marked(word: String, bold: Int = 0): AnnotatedString =
