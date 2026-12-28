@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,17 +21,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.stellaforge.moonlet.core.chat.ChatItem
 import com.stellaforge.moonlet.core.chat.DocBlock
 import com.stellaforge.moonlet.core.chat.TextRun
+import com.stellaforge.moonlet.ui.common.FullScreenDialog
+import com.stellaforge.moonlet.ui.common.SystemBarColors
+import com.stellaforge.moonlet.ui.common.systemBarInsets
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.sdui.composerLinks
@@ -90,11 +93,13 @@ internal fun List<DocBlock>.plainText(): String {
 @Composable
 internal fun ImageViewer(url: String, name: String, onOriginal: () -> Unit, onDismiss: () -> Unit) {
     com.stellaforge.moonlet.ui.common.CoversWeb()
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    FullScreenDialog(onDismiss) {
+        val scrim = MaterialTheme.colorScheme.scrim
+        SystemBarColors(scrim, scrim)
         var scale by remember { mutableStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
         Box(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim).testTag("image-viewer")
+            Modifier.fillMaxSize().background(scrim).testTag("image-viewer")
                 .pointerInput(Unit) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         scale = (scale * zoom).coerceIn(1f, 5f)
@@ -108,9 +113,11 @@ internal fun ImageViewer(url: String, name: String, onOriginal: () -> Unit, onDi
                     })
                 },
         ) {
+            // 바탕은 화면 끝까지, 사진·버튼은 시스템 바 안쪽(issue #1202). 키운 사진도 시스템 바 자리로 넘어가지 않게 자른다
             AsyncImage(url, contentDescription = name, contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
-            Row(Modifier.align(Alignment.TopEnd).padding(Space.SM), horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(systemBarInsets).clipToBounds()
+                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y })
+            Row(Modifier.align(Alignment.TopEnd).windowInsetsPadding(systemBarInsets).padding(Space.SM), horizontalArrangement = Arrangement.spacedBy(Space.SM)) {
                 Surface(shape = CircleShape, color = MoonletTheme.colors.surfaceRaised, contentColor = MoonletTheme.colors.text) {
                     MoonletButton("원본", onOriginal, variant = ButtonVariant.TEXT)
                 }

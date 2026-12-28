@@ -12,7 +12,8 @@
 #                !xy:<x>:<y> = 그 좌표(1080×2400 화면 픽셀) 누르기 — 덤프에 안 잡히는 바텀시트 안 칩
 #                !swipe:<x1>:<y1>:<x2>:<y2>:<ms> = 그 좌표로 끌기(바텀시트 머리를 위·아래로, DV-1566)
 #                !font:<배율> · !dpi:<밀도> = 기기 글자 크기·화면 폭(dp) 바꾸기(그다음 장면에도 남는다)
-#                !hold:<n> = 첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
+#                !rotate:<0|1> · !nav:<3|0> · !night:<yes|no> = 가로 화면 · 버튼 세 개짜리 내비게이션 바 · 다크 모드(그다음 장면에도 남는다)
+#                !hold:<n> =첫 입력칸 줄의 화면 폭 n% 자리를 길게 누르기(붙여넣기 메뉴, DV-614)
 #     --ime      다 누른 뒤 화면의 첫 입력칸을 눌러 키보드를 열고 찍는다
 #     --dark     다크 모드로 찍는다
 #     --anim     애니메이션 배율을 끄지 않는다(기본은 0 — 화면 전환·키보드 움직임을 !rec로 녹화해 볼 때, LEADER-974)
@@ -198,6 +199,11 @@ for spec in "$@"; do
                 '!type:'*) a shell input text "${t#!type:}"; sleep 1 ;;  # 포커스된 칸에 글 치기(ASCII)
                 '!font:'*) a shell settings put system font_scale "${t#!font:}"; sleep 3 ;;  # 기기 글자 크기(1.3 = 130%, LEADER-1092)
                 '!dpi:'*) a shell wm density "${t#!dpi:}"; sleep 4 ;;  # 화면 폭 바꾸기: 1080px ÷ (n/160) — 480이면 360dp, 720이면 240dp(LEADER-1092)
+                '!rotate:'*)  # 0 = 세로 · 1 = 가로(issue #1202)
+                    a shell settings put system accelerometer_rotation 0; a shell settings put system user_rotation "${t#!rotate:}"; sleep 4 ;;
+                '!nav:'*)  # 3 = 버튼 세 개짜리 내비게이션 바 · 0 = 제스처 막대(issue #1202)
+                    a shell cmd overlay enable-exclusive --category "com.android.internal.systemui.navbar.$([ "${t#!nav:}" = 3 ] && echo threebutton || echo gestural)"; sleep 4 ;;
+                '!night:'*) a shell cmd uimode night "${t#!night:}" >/dev/null; sleep 3 ;;  # yes·no — 앱 테마를 중간에 바꾸기(issue #1202)
                 '!wait:'*) sleep "${t#!wait:}" ;;  # n초 기다리기(답이 흘러 들어오는 중을 찍기, LEADER-643)
                 '!rec:'*)  # 지금부터 n초 화면 녹화 → <이름>.mp4(스크롤 애니메이션 확인, LEADER-681)
                     a shell screenrecord --time-limit "${t#!rec:}" /sdcard/shot-rec.mp4 & REC=$!; sleep 1 ;;

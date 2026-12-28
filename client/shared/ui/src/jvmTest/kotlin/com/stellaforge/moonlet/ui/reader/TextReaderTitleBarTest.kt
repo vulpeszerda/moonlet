@@ -73,6 +73,23 @@ class TextReaderTitleBarTest {
         }
     }
 
+    /** 휴대폰 시스템 바(위·아래)와 가로 화면의 옆 자리(issue #1202): 바탕은 네 끝까지, 글·맨 아래 줄은 그만큼 작은 창과 똑같이 그 안쪽에. */
+    @Test
+    fun paperFillsTheSystemBarsAndTheTextStaysInside() {
+        val (left, top, right, bottom) = listOf(40, 48, 20, 24)
+        for (scroll in listOf(false, true)) {
+            val prefs = prefs("paper", scroll)
+            val paper = prefs.colors(dark = false).second
+            val x = Bitmap.makeFromImage(shot(W, H, 0, prefs))
+            val s = scene(W + left + right, H + top + bottom, 0, prefs, insets = WindowInsets(left.dp, top.dp, right.dp, bottom.dp))
+            val y = Bitmap.makeFromImage(try { frames(s, 10); clock += 16_000_000L; s.render(clock) } finally { s.close() })
+            for (row in 0 until y.height) for (col in 0 until y.width) {
+                val inside = col - left in 0 until W && row - top in 0 until H
+                assertEquals(if (inside) Color(x.getColor(col - left, row - top)) else paper, Color(y.getColor(col, row)), "scroll=$scroll $col,$row")
+            }
+        }
+    }
+
     @Test
     fun windowButtonsFollowTheRealBackdrop() {
         // 읽는 중: 본문 바탕 · 앱 따라가기: 앱 테마
@@ -128,11 +145,11 @@ class TextReaderTitleBarTest {
 
     private fun scene(
         w: Int, h: Int, title: Int, prefs: TextPrefs, mode: ThemeMode = ThemeMode.LIGHT, desktop: DesktopViewer = DesktopViewer(),
-        buttons: String? = null, onRecord: (ReadingRecord) -> Unit = {}, open: () -> Boolean = { true },
+        buttons: String? = null, insets: WindowInsets = WindowInsets(top = title.dp), onRecord: (ReadingRecord) -> Unit = {}, open: () -> Boolean = { true },
     ) = ImageComposeScene(w, h, Density(1f)) {
         MoonletTheme(mode, 1f) {
             Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
-                CompositionLocalProvider(LocalExtraInsets provides WindowInsets(top = title.dp), LocalDesktopViewer provides desktop) {
+                CompositionLocalProvider(LocalExtraInsets provides insets,LocalDesktopViewer provides desktop) {
                     Box(Modifier.fillMaxSize()) {
                         if (open()) TextReader("등대.txt", text, ENC_UTF8, ENC_UTF8,
                             ReadingRecord("local", "이 PC", "/글/등대.txt", 1000, "등대.txt", KIND_TEXT, "/", pos = 0, total = text.length),

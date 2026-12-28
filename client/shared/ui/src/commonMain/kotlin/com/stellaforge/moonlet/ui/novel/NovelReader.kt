@@ -68,7 +68,9 @@ import com.stellaforge.moonlet.ui.chat.ChatFind
 import com.stellaforge.moonlet.ui.chat.FindBar
 import com.stellaforge.moonlet.ui.chat.findWord
 import com.stellaforge.moonlet.ui.common.LocalExtraInsets
+import com.stellaforge.moonlet.ui.common.SystemBarColors
 import com.stellaforge.moonlet.ui.common.appSafeInsets
+import com.stellaforge.moonlet.ui.common.systemBarInsets
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -139,6 +141,7 @@ internal fun NovelReader(
     var sheet by remember { mutableStateOf(initialSheet) }
     val find = remember { ChatFind() }
     SideEffect { onBackdrop(if (bars) chromeBg else bg) }
+    SystemBarColors(top = if (bars) chromeBg else bg, bottom = bg)
     LaunchedEffect(book.picks) { if (book.picks > 0) { sheet = null; bars = false; find.close() } }
     // 찾기 칸 밖에 포커스가 있어도 Esc는 창보다 찾기를 먼저 닫는다
     if (windowed) NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), isBackEnabled = find.open, onBackCompleted = { find.close() })
@@ -161,8 +164,12 @@ internal fun NovelReader(
     LaunchedEffect(at, book.ended, chapter) { delay(SAVE_AFTER_MS); book.saveLater() }
 
     Box(Modifier.fillMaxSize().background(bg).readerInput(input, prefs.scroll, blocked = sheet != null || find.open, bars).testTag("novel-reader")) {
-        Box(Modifier.fillMaxSize().padding(bottom = STATUS_HEIGHT)) {
-            Box(Modifier.fillMaxSize().then(if (windowed) Modifier.windowInsetsPadding(LocalExtraInsets.current.only(WindowInsetsSides.Top)) else Modifier)) {
+        // 바탕은 화면 끝까지, 글·막대 버튼은 시스템 바 안쪽(issue #1202). 위 막대는 상태 표시줄 자리까지 제 색으로 칠한다
+        val safe = systemBarInsets
+        val sides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        Box(Modifier.fillMaxSize().windowInsetsPadding(safe.only(WindowInsetsSides.Bottom)).padding(bottom = STATUS_HEIGHT)) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(safe.only(sides))
+                .then(if (windowed) Modifier.windowInsetsPadding(LocalExtraInsets.current.only(WindowInsetsSides.Top)) else Modifier)) {
                 if (prefs.scroll) {
                     if (chapter == null) Waiting(book, at.n, style, input, retry) { bars = !bars }
                     else key(book.jump) { ScrollPane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars } }
@@ -171,11 +178,11 @@ internal fun NovelReader(
             if (bars) NovelBars(book, work.title, marked = book.marksHere().any { it.second in seen.from until maxOf(seen.to, seen.from + 1) },
                 onClose = onClose, onSearch = { find.open = true; find.focusAsks++ }, onBookmark = { book.toggleMark(seen.from, seen.to) },
                 onSheet = { sheet = it }, windowed = windowed)
-            if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(appSafeInsets.only(WindowInsetsSides.Top))
+            if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(appSafeInsets.only(sides))
                 .padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD).widthIn(max = BODY_MAX), placeholder = "이 화에서 찾기")
         }
         // 맨 아래 한 줄: "24화 바다 안개" · "3% · 14:03"
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = Inset.PAGE).testTag("novel-status"),
+        Row(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = Inset.PAGE).testTag("novel-status"),
             verticalAlignment = Alignment.CenterVertically) {
             val muted = if (contrastRatio(fg, bg) > 7) fg.copy(alpha = 0.72f) else fg
             Text(book.label(at.n), style = type.labelSmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -418,7 +425,7 @@ private fun NovelBars(book: NovelBook, title: String, marked: Boolean, onClose: 
                 Icon(MoonletIcons.MoreVert, contentDescription = "더 보기", tint = c.text)
             }
         }
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.bg).padding(horizontal = Inset.PAGE, vertical = Space.SM)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.bg).windowInsetsPadding(systemBarInsets.only(WindowInsetsSides.Horizontal)).padding(horizontal = Inset.PAGE, vertical = Space.SM)
             .testTag("novel-bottombar")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${book.label(at.n)} · ${book.percent}%", style = type.labelMedium, color = c.text, modifier = Modifier.weight(1f), maxLines = 1,
