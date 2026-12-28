@@ -84,6 +84,7 @@ import com.stellaforge.moonlet.ui.reader.TextPager
 import com.stellaforge.moonlet.ui.reader.TextPrefs
 import com.stellaforge.moonlet.ui.reader.ViewSheet
 import com.stellaforge.moonlet.ui.reader.epochMillis
+import com.stellaforge.moonlet.ui.reader.evenLines
 import com.stellaforge.moonlet.ui.reader.findOffsets
 import com.stellaforge.moonlet.ui.reader.marked
 import com.stellaforge.moonlet.ui.reader.pointerInputTaps
@@ -323,12 +324,13 @@ private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, input: R
             }
         }
     }
+    val even = style.evenLines()
     BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(hand).pointerInputTaps(null, null, onBars)) {
         LazyColumn(Modifier.fillMaxSize().testTag("novel-scroll"), state = list, contentPadding = scrollPadding(maxWidth)) {
             items(lines, key = { it.key }, contentType = { it.text == null }) { l ->
-                if (l.text == null) Seam(book, l.chapter, style)
-                else if (l.pos < l.chapter.ownTitle) Text(l.text.trim().marked(word), style = titleStyle(style), modifier = Modifier.fillMaxWidth())
-                else Text(l.text.marked(word), style = style)
+                if (l.text == null) Seam(book, l.chapter, even)
+                else if (l.pos < l.chapter.ownTitle) Text(l.text.trim().marked(word), style = titleStyle(even), modifier = Modifier.fillMaxWidth())
+                else Text(l.text.marked(word), style = even)
             }
             item(key = TAIL_KEY) { lines.lastOrNull()?.let { Tail(book, it.chapter.n, style, Modifier.padding(top = Space.XL, bottom = Space.XXL)) } }
         }

@@ -380,6 +380,12 @@ class NovelReaderTest {
             "novel-read-page" to { shot(24, 0, scroll = false) },
             "novel-read-app" to { shot(24, 0, scroll = false, theme = null) }, // 색을 고른 적 없는 기본값(앱 따라가기)
             "novel-read-seam" to { shot(23, 88, scroll = true) },
+            // 두 줄 이상 문단이 빈 줄 없이 이어지는 소설 — 문단 사이도 줄 간격과 같다(#1198)
+            "novel-read-scroll-dense" to {
+                val dense = Fake(1).also { f -> f.edited[1] = f.body(1).replace("\n\n", "\n") }
+                val book = book(dense);
+                { NovelReader(book, prefs(true).also { p -> p.theme("paper") }, {}, now = { 1_795_200_000_000L }) }
+            },
             "novel-read-bars" to { shot(23, 41, scroll = true, bars = true) },
             "novel-read-end" to { shot(70, 90, scroll = true) },
             "novel-read-failed" to { shot(23, 90, scroll = true, broken = setOf(24)) },

@@ -74,6 +74,7 @@ class ReaderSnapshotTest {
     private val novel = (1..30).joinToString("\n") { i ->
         "제${i}회\n" + "그는 오래된 골목을 지나 강가로 걸었다. 바람이 차가웠고, 멀리서 종소리가 들렸다. 어제의 약속을 떠올리며 발걸음을 재촉했다.\n".repeat(12)
     }
+    private val talk = "\"어디 가세요?\"\n\"강가에요.\"\n\"이 추운 날에요?\"\n그는 웃기만 했다.\n".repeat(20)
     private val txt = ReadingRecord("server", "맥미니", "/Users/stella/책/달빛 소설.txt", 2_100_000, "달빛 소설.txt", KIND_TEXT, pos = 0, total = novel.length)
     private val cbz = ReadingRecord("server", "맥미니", "/Users/stella/만화/원피스 01권.cbz", 48_000_000, "원피스 01권.cbz", KIND_COMIC, pos = 0, total = 4)
 
@@ -228,6 +229,10 @@ class ReaderSnapshotTest {
             "reader-text-black" to text("black"),
             "reader-text-bars" to text("paper", bars = true),
             "reader-text-scroll" to text("white", scroll = true),
+            // 한 줄짜리 문단이 이어지는 글(대화) — 문단 사이도 줄 간격과 같다(#1198)
+            "reader-text-scroll-lines" to {
+                TextReader("대화.txt", talk, ENC_UTF8, ENC_UTF8, txt.copy(total = talk.length), textPrefs("white", scroll = true), {}, {}, {}, {}, now = { now })
+            },
             "reader-text-view" to text("white", sheet = TextSheet.VIEW),
             "reader-text-more" to text("white", sheet = TextSheet.MORE),
             "reader-comic" to { ComicReader("원피스 01권.cbz", pages, cbz, comicPrefs(), "원피스 02권.cbz", {}, {}, {}, {}, cache = remember { cache() }) },
