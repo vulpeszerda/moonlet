@@ -3,7 +3,6 @@ package com.stellaforge.moonlet.ui.reader
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,9 +31,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import com.stellaforge.moonlet.ui.theme.Space
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -187,7 +183,3 @@ internal fun rememberKeyScroll(list: LazyListState, style: TextStyle, scale: () 
     val linePx = with(LocalDensity.current) { style.lineHeight.toPx() }
     return remember(list, linePx) { KeyScroll(list, scope, linePx, scale, view) }
 }
-
-/** 스크롤 본문의 여백: 목록은 창 폭 전체라 넓은 창의 양옆 빈 곳에서도 휠이 먹고, 글만 [BODY_MAX] 안에 가운데로 둔다. */
-internal fun scrollPadding(width: Dp): PaddingValues =
-    PaddingValues(horizontal = Space.XL + ((width - BODY_MAX) / 2).coerceAtLeast(0.dp), vertical = Space.LG)
