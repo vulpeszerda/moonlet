@@ -70,17 +70,33 @@ internal class ChatFind {
     /** 찾기 칸에 포커스를 달라는 횟수 — ⌘/Ctrl+F(LEADER-724 4)가 올린다. 이미 열려 있어도 칸으로 간다. */
     var focusAsks by mutableStateOf(0)
 
+    /** 낱말을 고른 횟수. 글 읽기 화면은 이것이 바뀔 때마다 그 줄로 간다 — 하나뿐인 낱말을 다시 골라도(issue #1209). */
+    var picks by mutableStateOf(0)
+        private set
+
+    fun pick(key: String?) {
+        at = key
+        picks++
+    }
+
     fun close() {
         open = false
         query = ""
         at = null
     }
 
-    /** 맞은 줄 [hits] 안에서 [dir](-1 앞 · +1 뒤)만큼 옮긴다. 끝에 닿으면 반대 끝으로 돈다. */
-    fun step(hits: List<String>, dir: Int) {
+    /**
+     * 맞은 줄 [hits] 안에서 [dir](-1 앞 · +1 뒤)만큼 옮긴다. 끝에 닿으면 반대 끝으로 돈다.
+     * 고른 줄이 없으면 맨 끝 줄로, [next](읽는 자리 뒤의 첫 줄 번호)가 있으면 거기(뒤)나 그 앞 줄(앞)로.
+     */
+    fun step(hits: List<String>, dir: Int, next: Int? = null) {
         if (hits.isEmpty()) return
         val i = hits.indexOf(at)
-        at = hits[if (i < 0) hits.lastIndex else (i + dir).mod(hits.size)]
+        pick(hits[when {
+            i >= 0 -> (i + dir).mod(hits.size)
+            next == null -> hits.lastIndex
+            else -> (if (dir > 0) next else next - 1).mod(hits.size)
+        }])
     }
 }
 
@@ -155,9 +171,16 @@ internal fun String.found(): AnnotatedString = AnnotatedString(this).found()
  * 키보드: Enter = 앞(더 오래된 줄), Shift+Enter = 뒤, Esc = 닫기.
  * 닫기를 시작하면(칸이 흐려지며 올라가는 동안, issue #603) 글칸 포커스를 풀어 키보드를 내리고, 글·키·버튼을 받지 않는다.
  * 사라지는 중에 다시 열면 그대로 이어 글칸으로 간다.
+ *
+ * 대화는 최근 것부터 거슬러 찾지만 글은 앞에서 뒤로 읽는다(issue #1209, UP-463): [next](읽는 자리 뒤의 첫 맞은 줄 번호)를 주면
+ * Enter = 뒤, Shift+Enter = 앞, 휴대폰 키보드의 검색 키 = 고른 낱말에 머물고 키보드만 내림.
  */
 @Composable
-internal fun FindBar(find: ChatFind, hits: List<String>, modifier: Modifier = Modifier, placeholder: String = "대화에서 찾기") {
+internal fun FindBar(
+    find: ChatFind, hits: List<String>, modifier: Modifier = Modifier, placeholder: String = "대화에서 찾기", next: (() -> Int)? = null,
+) {
+    val enter = if (next == null) -1 else 1
+    fun step(dir: Int) = find.step(hits, dir, next?.invoke())
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
     val shape = RoundedCornerShape(Radius.LG)
@@ -192,7 +215,7 @@ internal fun FindBar(find: ChatFind, hits: List<String>, modifier: Modifier = Mo
                         if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (it.key) {
                             Key.Escape -> find.close()
-                            Key.Enter, Key.NumPadEnter -> find.step(hits, if (it.isShiftPressed) 1 else -1)
+                            Key.Enter, Key.NumPadEnter -> step(if (it.isShiftPressed) -enter else enter)
                             else -> return@onPreviewKeyEvent false
                         }
                         true
@@ -201,7 +224,7 @@ internal fun FindBar(find: ChatFind, hits: List<String>, modifier: Modifier = Mo
                 cursorBrush = SolidColor(c.accent),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { go { find.step(hits, -1) } }),
+                keyboardActions = KeyboardActions(onSearch = { go { if (next == null) step(-1) else keyboard?.hide() } }),
                 decorationBox = { inner ->
                     Box {
                         if (find.query.isEmpty()) Text(placeholder, style = textStyle, color = c.textMuted, maxLines = 1)
@@ -215,10 +238,10 @@ internal fun FindBar(find: ChatFind, hits: List<String>, modifier: Modifier = Mo
                     modifier = Modifier.testTag("find-count"))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.NONE)) {
-                IconButton(onClick = { go { find.step(hits, -1) } }, enabled = hits.isNotEmpty(), modifier = Modifier.testTag("find-prev")) {
+                IconButton(onClick = { go { step(-1) } }, enabled = hits.isNotEmpty(), modifier = Modifier.testTag("find-prev")) {
                     Icon(MoonletIcons.ArrowUp, contentDescription = "앞에서 찾기", modifier = Modifier.size(IconSize.M))
                 }
-                IconButton(onClick = { go { find.step(hits, 1) } }, enabled = hits.isNotEmpty(), modifier = Modifier.testTag("find-next")) {
+                IconButton(onClick = { go { step(1) } }, enabled = hits.isNotEmpty(), modifier = Modifier.testTag("find-next")) {
                     Icon(MoonletIcons.ArrowDown, contentDescription = "뒤에서 찾기", modifier = Modifier.size(IconSize.M))
                 }
                 IconButton(onClick = { go(find::close) }, modifier = Modifier.testTag("find-close")) {

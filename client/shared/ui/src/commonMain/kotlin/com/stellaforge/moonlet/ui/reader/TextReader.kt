@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -50,8 +51,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -62,6 +67,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.stellaforge.moonlet.ui.chat.ChatFind
@@ -110,6 +116,7 @@ internal fun TextReader(
     now: () -> Long = ::epochMillis,
     /** 위 막대 [노바](UX-397) — 읽는 위치와 지금 쪽 앞뒤 글을 넘긴다. null이면 버튼 없음(끌어다 놓은 파일). */
     onNova: ((String) -> Unit)? = null,
+    find: ChatFind = remember { ChatFind() },
 ) {
     val c = MoonletTheme.colors
     val type = MaterialTheme.typography
@@ -123,7 +130,7 @@ internal fun TextReader(
     val input = remember { ReaderInput() }
     var rec by remember(record.key) { mutableStateOf(record) }
     var shownPct by remember { mutableStateOf(0) }
-    val find = remember { ChatFind() }
+    val spot = remember(find) { FindSpot(find) }
     val word = findWord(find.query)
     val hits = remember(text, word) { findOffsets(text, word).map { it.toString() } }
     val heads = remember(text) { chapterHeads(text) }
@@ -159,11 +166,16 @@ internal fun TextReader(
             val hPx = with(density) { (maxHeight - title - Space.LG * 2).roundToPx() }
             val pager = remember(text, wPx, hPx, style) { TextPager(text, measurer, style, wPx, hPx) }
             // 글씨·창 크기가 바뀌면 같은 글자가 든 쪽으로 맞춘다
-            LaunchedEffect(pager) { trail.clear(); if (!prefs.scroll) pos = pager.pageContaining(pos) }
+            LaunchedEffect(pager) { trail.clear(); if (!prefs.scroll) pos = pager.pageContaining(spot.from(jump) ?: pos) }
             val end = remember(pager, pos) { if (prefs.scroll) pos else pager.pageEnd(pos) }
             // 찾은 자리를 고르면 그 쪽으로
-            LaunchedEffect(find.at) { find.at?.toIntOrNull()?.let { moveTo(if (prefs.scroll) it else pager.pageContaining(it)) } }
-            LaunchedEffect(word) { if (word.isNotEmpty()) find.at = hits.firstOrNull { it.toInt() >= pos } ?: hits.firstOrNull() }
+            LaunchedEffect(find.picks) {
+                find.at?.toIntOrNull()?.let { moveTo(if (prefs.scroll) it else pager.pageContaining(it)); spot.found(it, jump) }
+            }
+            // 이어 치면 지금 찾은 자리부터 뒤로, 처음이면 읽는 자리부터
+            val nextOf = { nextHit(hits.map { it.toInt() }, spot.from(jump) ?: pos) }
+            LaunchedEffect(word) { if (find.open) find.pick(if (word.isEmpty()) null else hits.getOrNull(nextOf()) ?: hits.firstOrNull()) }
+            LaunchedEffect(find.open) { if (!find.open) spot.leave() }
             // 읽는 자리를 기록(손을 멈추고 0.4초 뒤에)
             LaunchedEffect(pos, end) {
                 delay(400)
@@ -173,15 +185,22 @@ internal fun TextReader(
             val ui = TextUi(pos, end, text.length, heads, now)
             androidx.compose.runtime.SideEffect { shownPct = ui.pct }
             val shown = pos
-            val back = { if (pos > 0) pos = trail.removeLastOrNull()?.takeIf { it < pos } ?: pager.pageStartBefore(pos) }
-            val forward = { if (end < text.length) { trail += pos; pos = end } }
+            val back = { spot.leave(); if (pos > 0) pos = trail.removeLastOrNull()?.takeIf { it < pos } ?: pager.pageStartBefore(pos) }
+            val forward = { spot.leave(); if (end < text.length) { trail += pos; pos = end } }
             // 다시 그리기 전에 잇달아 온 키는 버린다 — [end]가 아직 앞 쪽의 것이라 쪽을 건너뛴다
             if (!prefs.scroll) input.Handle { d -> if (pos == shown) { if (d > 0) forward() else back() } }
-            Box(Modifier.fillMaxSize().windowInsetsPadding(safe.only(sides))) {
-                if (prefs.scroll) ScrollBody(text, style, pos, jump, input, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
+            Box(Modifier.fillMaxSize().windowInsetsPadding(safe.only(sides)).then(spot.bodyEdge)) {
+                if (prefs.scroll) ScrollBody(text, style, pos, jump, spot, input, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
                 // 넘겨 온 쪽 처음을 기억해 두고 뒤로 가면 그 자리로(되짚어 재면 줄바꿈이 몇 글자 어긋날 수 있다)
-                else PageBody(text.substring(pos, end).trimEnd('\n'), style, word,
-                    onPrev = back, onNext = forward, onBars = { bars = !bars })
+                else {
+                    val page = text.substring(pos, end).trimEnd('\n')
+                    // 찾은 줄이 [FindSpot.top]에 오게 이 쪽을 민다. 쪽 나누기는 그대로
+                    val found = spot.shown(jump)?.let { it.pos - pos }?.takeIf { it in 0 until end - pos }
+                    val top = spot.top(density)
+                    val line = remember(page, found, style, wPx) { found?.let { lineTop(measurer, AnnotatedString(page), style, wPx, it) } }
+                    PageBody(page, style, word, onPrev = back, onNext = forward, onBars = { bars = !bars },
+                        shift = if (line == null || top == null) 0 else top - with(density) { Space.LG.roundToPx() } - line)
+                }
             }
             if (bars) Bars(name, ui, rec, prefs, find, hits, onClose = onClose, onSearch = { find.open = true; find.focusAsks++ },
                 onBookmark = {
@@ -194,7 +213,7 @@ internal fun TextReader(
                 onSeek = { f -> moveTo((f * text.length).toInt().let { if (prefs.scroll) pager.paragraphStart(it) else pager.pageContaining(it) }) })
             if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(safe.only(sides))
                 .padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD)
-                .widthIn(max = BODY_MAX), placeholder = "이 글에서 찾기")
+                .widthIn(max = BODY_MAX).then(spot.barEdge), placeholder = "이 글에서 찾기", next = nextOf)
         }
         // 맨 아래 한 줄: 파일 이름 · "34% · 14:03"
         Row(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = Inset.PAGE).testTag("text-status"),
@@ -251,8 +270,9 @@ private class TextUi(val pos: Int, val end: Int, val length: Int, val heads: Lis
     val head: String get() = listOfNotNull(chapterAt(heads, pos), "$pct%").joinToString(" · ")
 }
 
+/** [shift]: 쪽을 이만큼(px) 아래로 밀어 그린다(찾은 줄 맞추기). */
 @Composable
-internal fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -> Unit, onNext: () -> Unit, onBars: () -> Unit, bold: Int = 0) {
+internal fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -> Unit, onNext: () -> Unit, onBars: () -> Unit, bold: Int = 0, shift: Int = 0) {
     var drag by remember { mutableStateOf(0f) }
     val swipe = with(LocalDensity.current) { 48.dp.toPx() }
     Box(
@@ -263,13 +283,17 @@ internal fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(Modifier.widthIn(max = BODY_MAX).fillMaxSize().padding(horizontal = Space.XL, vertical = Space.LG).clipToBounds()) {
-            Text(page.marked(word, bold), style = style)
+            Text(page.marked(word, bold), style = style, modifier = Modifier.offset { IntOffset(0, shift) })
         }
     }
 }
 
 @Composable
-private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, input: ReaderInput, onPos: (Int) -> Unit, onBars: () -> Unit, word: String) {
+private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, spot: FindSpot, input: ReaderInput, onPos: (Int) -> Unit, onBars: () -> Unit, word: String) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer(cacheSize = 8)
+    val edge = with(density) { Space.LG.roundToPx() }
+    val top = spot.top(density)
     val lines = remember(text) { text.split('\n') }
     val starts = remember(text) { IntArray(lines.size).also { var at = 0; lines.forEachIndexed { i, l -> it[i] = at; at += l.length + 1 } } }
     // 자리 p가 든 줄(시작 ≤ p인 마지막 줄). IntArray.binarySearch는 공용(common) 표준 라이브러리에 없다(wasm 컴파일).
@@ -278,15 +302,40 @@ private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, inpu
         while (lo <= hi) { val mid = (lo + hi) ushr 1; if (starts[mid] <= p) { ans = mid; lo = mid + 1 } else hi = mid - 1 }
         return ans.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
     }
-    val list = rememberLazyListState(indexOf(pos))
+    val list = rememberLazyListState(indexOf(pos), remember { if (top == null) 0 else top - edge })
+    // 찾아서 온 자리: 굴리기 전까지는 (화면 맨 위가 아니라) 찾은 낱말의 문단이 읽는 자리다
+    var held by remember { mutableStateOf(false) }
+    val hand = remember(spot) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y != 0f) { held = false; spot.leave() }
+                return Offset.Zero
+            }
+        }
+    }
     val keys = rememberKeyScroll(list, style)
-    input.Handle(line = keys::line, page = keys::page)
+    input.Handle(line = { held = false; keys.line(it) }, page = { held = false; keys.page(it) })
     // 바깥(찾기·진행 막대)에서 자리를 옮기면 그 줄로. 굴려서 바뀐 [pos]에는 맞추지 않는다 — 한 박자 늦은 자리로 되돌아가 구르기가 끊긴다
-    LaunchedEffect(jump) { val i = indexOf(pos); if (i != list.firstVisibleItemIndex) list.scrollToItem(i) }
-    LaunchedEffect(list, starts) { snapshotFlow { list.firstVisibleItemIndex }.collect { if (starts.isNotEmpty()) onPos(starts[it]) } }
+    LaunchedEffect(jump) {
+        if (spot.shown(jump) != null) return@LaunchedEffect // 찾은 줄은 [AimAtFound]가 맞춘다
+        held = false
+        val i = indexOf(pos)
+        if (i != (list.topItem(edge)?.index ?: list.firstVisibleItemIndex)) list.scrollToItem(i, if (top == null) 0 else top - edge)
+    }
+    LaunchedEffect(list, starts) {
+        snapshotFlow { if (held) null else list.topItem(edge)?.index ?: list.firstVisibleItemIndex }.collect { if (it != null && starts.isNotEmpty()) onPos(starts[it]) }
+    }
     val even = style.evenLines()
-    BoxWithConstraints(Modifier.fillMaxSize().pointerInputTaps(null, null, onBars)) {
-        LazyColumn(Modifier.fillMaxSize().testTag("text-scroll"), state = list, contentPadding = scrollPadding(maxWidth)) {
+    BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(hand).pointerInputTaps(null, null, onBars)) {
+        val padding = findPadding(list, maxWidth, maxHeight, top)
+        val found = spot.shown(jump)
+        AimAtFound(list, found, maxWidth, top) { width ->
+            val i = indexOf(found?.pos ?: 0)
+            held = true
+            onPos(starts[i])
+            i to lineTop(measurer, AnnotatedString(lines[i]), even, width, (found?.pos ?: 0) - starts[i])
+        }
+        LazyColumn(Modifier.fillMaxSize().testTag("text-scroll"), state = list, contentPadding = padding) {
             itemsIndexed(lines) { _, line -> Text(line.marked(word), style = even) }
         }
     }

@@ -52,6 +52,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -75,8 +76,10 @@ import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
 import com.stellaforge.moonlet.ui.files.stampText
+import com.stellaforge.moonlet.ui.reader.AimAtFound
 import com.stellaforge.moonlet.ui.reader.BAR_HEIGHT
 import com.stellaforge.moonlet.ui.reader.BODY_MAX
+import com.stellaforge.moonlet.ui.reader.FindSpot
 import com.stellaforge.moonlet.ui.reader.Loading
 import com.stellaforge.moonlet.ui.reader.LocalDesktopViewer
 import com.stellaforge.moonlet.ui.reader.PageBody
@@ -87,12 +90,16 @@ import com.stellaforge.moonlet.ui.reader.TextPrefs
 import com.stellaforge.moonlet.ui.reader.ViewSheet
 import com.stellaforge.moonlet.ui.reader.epochMillis
 import com.stellaforge.moonlet.ui.reader.evenLines
+import com.stellaforge.moonlet.ui.reader.boldHead
 import com.stellaforge.moonlet.ui.reader.findOffsets
+import com.stellaforge.moonlet.ui.reader.findPadding
+import com.stellaforge.moonlet.ui.reader.lineTop
 import com.stellaforge.moonlet.ui.reader.marked
+import com.stellaforge.moonlet.ui.reader.nextHit
 import com.stellaforge.moonlet.ui.reader.pointerInputTaps
 import com.stellaforge.moonlet.ui.reader.readerInput
 import com.stellaforge.moonlet.ui.reader.rememberKeyScroll
-import com.stellaforge.moonlet.ui.reader.scrollPadding
+import com.stellaforge.moonlet.ui.reader.topItem
 import com.stellaforge.moonlet.ui.sdui.BottomSheet
 import com.stellaforge.moonlet.ui.sdui.SheetFrame
 import com.stellaforge.moonlet.ui.theme.Inset
@@ -126,6 +133,7 @@ internal fun NovelReader(
     now: () -> Long = ::epochMillis,
     windowed: Boolean = false,
     onBackdrop: (Color) -> Unit = {},
+    find: ChatFind = remember { ChatFind() },
 ) {
     LaunchedEffect(book) { book.open() }
     val work = book.info
@@ -139,7 +147,7 @@ internal fun NovelReader(
     val (fg, bg) = prefs.colors(MoonletTheme.colors.isDark)
     var bars by remember { mutableStateOf(initialBars) }
     var sheet by remember { mutableStateOf(initialSheet) }
-    val find = remember { ChatFind() }
+    val spot = remember(find) { FindSpot(find) }
     SideEffect { onBackdrop(if (bars) chromeBg else bg) }
     SystemBarColors(top = if (bars) chromeBg else bg, bottom = bg)
     LaunchedEffect(book.picks) { if (book.picks > 0) { sheet = null; bars = false; find.close() } }
@@ -154,11 +162,14 @@ internal fun NovelReader(
     var seen by remember { mutableStateOf(Seen(0, 0)) }
     // 찾기는 지금 화 안에서. 화가 바뀌면 다른 key가 되게 화 번호를 붙인다
     val hits = remember(chapter, word) { chapter?.let { c -> findOffsets(c.body, word).map { "${c.n}:$it" } }.orEmpty() }
-    LaunchedEffect(find.at) {
+    LaunchedEffect(find.picks) {
         val (n, pos) = find.at?.split(':')?.map { it.toInt() } ?: return@LaunchedEffect
-        if (n == book.at.n) book.go(NovelPlace(n, pos))
+        if (n == book.at.n) { book.go(NovelPlace(n, pos)); spot.found(pos, book.jump) }
     }
-    LaunchedEffect(word) { if (word.isNotEmpty()) find.at = hits.firstOrNull { it.substringAfter(':').toInt() >= book.at.pos } ?: hits.firstOrNull() }
+    // 이어 치면 지금 찾은 자리부터 뒤로, 처음이면 읽는 자리부터
+    val nextOf = { nextHit(hits.map { it.substringAfter(':').toInt() }, spot.from(book.jump) ?: book.at.pos) }
+    LaunchedEffect(word) { if (find.open) find.pick(if (word.isEmpty()) null else hits.getOrNull(nextOf()) ?: hits.firstOrNull()) }
+    LaunchedEffect(find.open) { if (!find.open) spot.leave() }
     LaunchedEffect(at, chapter) { book.loadNear() }
     // 읽다 멈추면 자리를 저장한다(닫을 때는 화면이 한 번 더)
     LaunchedEffect(at, book.ended, chapter) { delay(SAVE_AFTER_MS); book.saveLater() }
@@ -169,17 +180,17 @@ internal fun NovelReader(
         val sides = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
         Box(Modifier.fillMaxSize().windowInsetsPadding(safe.only(WindowInsetsSides.Bottom)).padding(bottom = STATUS_HEIGHT)) {
             Box(Modifier.fillMaxSize().windowInsetsPadding(safe.only(sides))
-                .then(if (windowed) Modifier.windowInsetsPadding(LocalExtraInsets.current.only(WindowInsetsSides.Top)) else Modifier)) {
+                .then(if (windowed) Modifier.windowInsetsPadding(LocalExtraInsets.current.only(WindowInsetsSides.Top)) else Modifier).then(spot.bodyEdge)) {
                 if (prefs.scroll) {
                     if (chapter == null) Waiting(book, at.n, style, input, retry) { bars = !bars }
-                    else key(book.jump) { ScrollPane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars } }
-                } else PagePane(book, style, word, input, retry, onSeen = { seen = it }) { bars = !bars }
+                    else key(book.jump) { ScrollPane(book, style, word, spot, input, retry, onSeen = { seen = it }) { bars = !bars } }
+                } else PagePane(book, style, word, spot, input, retry, onSeen = { seen = it }) { bars = !bars }
             }
             if (bars) NovelBars(book, work.title, marked = book.marksHere().any { it.second in seen.from until maxOf(seen.to, seen.from + 1) },
                 onClose = onClose, onSearch = { find.open = true; find.focusAsks++ }, onBookmark = { book.toggleMark(seen.from, seen.to) },
                 onSheet = { sheet = it }, windowed = windowed)
             if (find.open) FindBar(find, hits, Modifier.align(Alignment.TopCenter).windowInsetsPadding(appSafeInsets.only(sides))
-                .padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD).widthIn(max = BODY_MAX), placeholder = "이 화에서 찾기")
+                .padding(top = BAR_HEIGHT + Space.SM).padding(horizontal = Space.MD).widthIn(max = BODY_MAX).then(spot.barEdge), placeholder = "이 화에서 찾기", next = nextOf)
         }
         // 맨 아래 한 줄: "24화 바다 안개" · "3% · 14:03"
         Row(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(safe.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).fillMaxWidth().height(STATUS_HEIGHT).padding(horizontal = Inset.PAGE).testTag("novel-status"),
@@ -214,7 +225,7 @@ private class Retry(private val book: NovelBook) {
 
 @Composable
 private fun PagePane(
-    book: NovelBook, style: TextStyle, word: String, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit,
+    book: NovelBook, style: TextStyle, word: String, spot: FindSpot, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val measurer = rememberTextMeasurer(cacheSize = 8)
     val density = LocalDensity.current
@@ -228,7 +239,8 @@ private fun PagePane(
     // 글씨·창 크기가 바뀌거나 건너뛰면 그 글자가 든 쪽으로 맞춘다. 쪽을 넘긴 자리는 이미 쪽 처음이라 다시 맞추지 않는다
     LaunchedEffect(wPx, hPx, style, book.jump) {
         trail.clear()
-        if (pager != null && chapter != null && book.at.edge == Edge.NONE) book.align(chapter.toBody(pager.pageContaining(chapter.toPage(book.at.pos))))
+        if (pager != null && chapter != null && book.at.edge == Edge.NONE)
+            book.align(chapter.toBody(pager.pageContaining(chapter.toPage(spot.from(book.jump) ?: book.at.pos))))
     }
     // 다음 화를 기다리던 자리: 받으면 바로 넘어간다
     val next = book.next(at.n)
@@ -237,6 +249,7 @@ private fun PagePane(
     if (pager == null || chapter == null) return@BoxWithConstraints Waiting(book, at.n, style, input, retry, onBars)
 
     val back = {
+        spot.leave()
         val last = trail.removeLastOrNull()
         when {
             last != null -> book.turn(last)
@@ -261,9 +274,15 @@ private fun PagePane(
     val last = next == null && end >= pager.length
     LaunchedEffect(at, last) { book.lastPage(last) }
     LaunchedEffect(last, at.n) { if (last) book.refresh() }
-    val forward = { trail += At(at.n, chapter.toBody(start)); if (end < pager.length) book.turn(At(at.n, chapter.toBody(end))) else book.advance() }
+    val forward = { spot.leave(); trail += At(at.n, chapter.toBody(start)); if (end < pager.length) book.turn(At(at.n, chapter.toBody(end))) else book.advance() }
     input.Handle { d -> if (fresh()) { if (d > 0) forward() else back() } }
-    PageBody(chapter.page.substring(start, end).trimEnd('\n'), style, word, onPrev = back, onNext = forward, onBars = onBars, bold = chapter.bold - start)
+    val page = chapter.page.substring(start, end).trimEnd('\n')
+    // 찾은 줄이 [FindSpot.top]에 오게 이 쪽을 민다. 쪽 나누기는 그대로
+    val found = spot.shown(book.jump)?.let { it.pos + chapter.head.length - start }?.takeIf { it in 0 until end - start }
+    val top = spot.top(density)
+    val line = remember(page, found, style, wPx) { found?.let { lineTop(measurer, boldHead(page, chapter.bold - start), style, wPx, it) } }
+    val shift = if (line == null || top == null) 0 else top - with(density) { Space.LG.roundToPx() } - line
+    PageBody(page, style, word, onPrev = back, onNext = forward, onBars = onBars, bold = chapter.bold - start, shift = shift)
 }
 
 // ---- 스크롤 ----
@@ -274,7 +293,13 @@ private class Line(val key: String, val chapter: Chapter, val pos: Int, val text
 private const val TAIL_KEY = "tail"
 
 @Composable
-private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit) {
+private fun ScrollPane(
+    book: NovelBook, style: TextStyle, word: String, spot: FindSpot, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer(cacheSize = 8)
+    val edge = with(density) { Space.LG.roundToPx() }
+    val top = spot.top(density)
     // 기준 화에서 앞뒤로 끊기지 않고 받아 둔 화를 모두 잇는다. 앞에 화가 붙어도 목록이 key로 보던 줄을 지킨다
     val lines by remember(book) {
         derivedStateOf {
@@ -293,9 +318,11 @@ private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, input: R
             at.pos <= 0 -> lines.indexOfFirst { it.chapter.n == at.n }
             else -> lines.indexOfLast { it.chapter.n == at.n && it.pos <= at.pos }
         }.coerceAtLeast(0)
-    })
+    }, remember { if (top == null) 0 else top - edge }) // 찾는 동안 위 여백이 커져 있어도 건너뛴 자리는 화면 맨 위
     // 사람이 굴린 뒤에만 자리로 친다 — 처음 그릴 때나 다음 화가 붙을 때 목록이 스스로 맞춘 것은 세지 않는다
     var moved by remember { mutableStateOf(false) }
+    // 찾아서 온 자리: 굴리기 전까지는 (화면 맨 위가 아니라) 찾은 낱말의 문단이 읽는 자리다
+    val held = remember { spot.shown(book.jump)?.let { f -> lines.lastOrNull { it.chapter.n == book.at.n && it.pos <= f.pos }?.pos } }
     // 데스크톱: 받은 데까지의 끝에서 더 가려 하면 못 받은 화를 다시 받는다
     fun push(dir: Int) {
         if (dir > 0 && !list.canScrollForward) retry.ask(lines.lastOrNull()?.let { book.next(it.chapter.n) })
@@ -305,7 +332,7 @@ private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, input: R
     val hand = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y != 0f) { moved = true; if (desktop) push(if (available.y < 0) 1 else -1) }
+                if (available.y != 0f) { moved = true; spot.leave(); if (desktop) push(if (available.y < 0) 1 else -1) }
                 return Offset.Zero
             }
         }
@@ -316,14 +343,14 @@ private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, input: R
     LaunchedEffect(list) {
         snapshotFlow {
             val shown = list.layoutInfo.visibleItemsInfo
-            Triple(shown.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String, shown.lastOrNull()?.key == TAIL_KEY, moved)
+            Triple(list.topItem(edge)?.key as? String, shown.lastOrNull()?.key == TAIL_KEY, moved)
         }.collect { (top, tail, byHand) ->
             val end = tail && book.next(lines.lastOrNull()?.chapter?.n ?: 0) == null
             if (top == null) return@collect
             // 글이 다 올라가 끝 안내만 보이면 마지막 화의 마지막 줄로 친다
             val (n, pos) = if (top == TAIL_KEY) (lines.lastOrNull() ?: return@collect).let { it.chapter.n to it.pos }
                 else top.split(':').let { (a, b) -> a.toInt() to (b.toIntOrNull() ?: 0) }
-            onSeen(Seen(pos, pos))
+            (if (byHand) pos else held ?: pos).let { onSeen(Seen(it, it)) }
             if (byHand) {
                 val lastN = lines.last().chapter.n
                 // 짧은 마지막 화는 앞 화가 위에 걸친 채 끝까지 보일 수 있다 — 끝이 보이면 마지막 화를 읽은 것이다
@@ -333,7 +360,18 @@ private fun ScrollPane(book: NovelBook, style: TextStyle, word: String, input: R
     }
     val even = style.evenLines()
     BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(hand).pointerInputTaps(null, null, onBars)) {
-        LazyColumn(Modifier.fillMaxSize().testTag("novel-scroll"), state = list, contentPadding = scrollPadding(maxWidth)) {
+        val padding = findPadding(list, maxWidth, maxHeight, top)
+        val found = spot.shown(book.jump)
+        AimAtFound(list, found, maxWidth, top) { width ->
+            val i = lines.indexOfLast { it.chapter.n == book.at.n && it.text != null && it.pos <= (found?.pos ?: 0) }
+            val l = lines.getOrNull(i) ?: return@AimAtFound null
+            val raw = l.text.orEmpty()
+            val at = (found?.pos ?: 0) - l.pos
+            // 그리는 것과 같은 글로 잰다 — 제 제목 줄은 앞뒤 빈칸을 떼고 굵게 그린다
+            i to if (l.pos < l.chapter.ownTitle) lineTop(measurer, AnnotatedString(raw.trim()), titleStyle(even), width, at - (raw.length - raw.trimStart().length))
+                else lineTop(measurer, AnnotatedString(raw), even, width, at)
+        }
+        LazyColumn(Modifier.fillMaxSize().testTag("novel-scroll"), state = list, contentPadding = padding) {
             items(lines, key = { it.key }, contentType = { it.text == null }) { l ->
                 if (l.text == null) Seam(book, l.chapter, even)
                 else if (l.pos < l.chapter.ownTitle) Text(l.text.trim().marked(word), style = titleStyle(even), modifier = Modifier.fillMaxWidth())
