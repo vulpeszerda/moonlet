@@ -103,9 +103,13 @@ def _target(ctx: UiContext) -> tuple[Alert | None, str]:
 
 
 def _form(ctx: UiContext, a: Alert | None, symbol: str) -> dict[str, str]:
+    """받은 폼 또는 든 마지막 입력. 고치기는 적던 화면(s.DRAFT)에서만 든 값을 쓴다 — 새로 열면 저장된 값(LEADER-1562)."""
     key = (ctx.user.id, f"#{a.id}" if a else symbol)
-    kept = _FORMS.get(key) or ({"kind": a.kind, "value": format(a.value.normalize(), "f")} if a else {"kind": "above", "value": ""})
+    kept = _FORMS.get(key) if a is None or ctx.params.get(s.DRAFT) else None
+    kept = kept or ({"kind": a.kind, "value": format(a.value.normalize(), "f")} if a else {"kind": "above", "value": ""})
     if ctx.form:
+        if a:
+            ctx.params[s.DRAFT] = "1"
         kind = ctx.form.get("kind")
         kept = {"kind": kind if kind in KINDS else kept["kind"], "value": s._clean_number(ctx.form.get("value", kept["value"]))}
         _FORMS.put(key, kept)

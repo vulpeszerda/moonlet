@@ -124,6 +124,9 @@ _NOTICES = _Memo()  # (사람, "confirm", 주문) 또는 (사람, "device", 기�
 _NEXT = _Memo()  # (사람, 주문) → (이어진 새 주문, "moved" | "again") — 같은 화면이 새 확인으로 바뀐다
 _PERIODS = _Memo()  # (사람, 종목) → 고른 차트 기간(PERIODS) — 다시 그려도(갱신 알림) 남게
 _MODS = _Memo()  # (사람, "modify", 토스 주문) → {"price", "high_for"} — 주문 입력 화면 정정 모드(UP-401 안 A)
+# 저장된 값을 고치는 화면(가격 정정 · 알림 고치기)의 params 표시: 이 화면에서 적던 중이다. 앱은 액션이 돌려준 화면의 params로 그 화면을 다시 받으니
+# (탭·배경에서 돌아옴, 재연결) 적던 값이 남고, 새로 연 화면엔 이 표시가 없어 저장된 값으로 시작한다(LEADER-1562).
+DRAFT = "draft"
 _TASKS: set[asyncio.Task] = set()
 
 
@@ -1123,10 +1126,11 @@ def modifiable(o: dict[str, Any]) -> bool:
 
 
 def _modify_form(ctx: UiContext) -> dict[str, Any]:
-    """정정 모드의 새 가격 — 받은 폼 또는 든 마지막 입력(없으면 None = 지금 주문 가격)."""
+    """정정 모드의 새 가격 — 받은 폼 또는 적던 화면(DRAFT)에 든 마지막 입력(없으면 None = 지금 주문 가격)."""
     key = (ctx.user.id, "modify", str(ctx.params.get("modify") or ""))
-    kept = _MODS.get(key) or {"price": None, "high_for": None}
+    kept = (_MODS.get(key) if ctx.params.get(DRAFT) else None) or {"price": None, "high_for": None}
     if ctx.form:
+        ctx.params[DRAFT] = "1"
         kept = {"price": _clean_number(ctx.form.get("price")), "high_for": kept["high_for"]}
         _MODS.put(key, kept)
     return kept
@@ -1316,7 +1320,7 @@ def draft_modify(ctx: UiContext):
         _MODS.put(key, st | {"high_for": st["price"] if high else None})
         ctx.form = {}
         return _modify_screen(ctx, None if high else e.message)
-    _MODS.drop(key)
+    _MODS.put(key, st | {"high_for": None})  # 확인 화면에서 ← 로 와도 적던 화면이면 남게(주문 입력과 같다)
     _tell(ctx, o)
     return [navigate(CONFIRM, id=o.id, via=VIA)]
 
