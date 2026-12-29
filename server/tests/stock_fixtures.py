@@ -420,6 +420,7 @@ def fill_stock(app, user_id):
     stock.alerts.make(user_id, "ALFA", "day_move", "5")
     fired = stock.alerts.make(user_id, "000002", "above", "110000")
     stock.alerts._fire(user_id, fired, NOW)
+    stock.alerts.make(user_id, "000004", "below", "42000")  # 손절가에 닿은 줄(지금 41,850, #1205)
     return {f"{{stock-{k}}}": str(v) for k, v in ids.items()}, broker
 
 

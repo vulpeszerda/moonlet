@@ -3,6 +3,7 @@
 
 from datetime import UTC, date, datetime
 
+import httpx
 import pytest
 from test_messaging import auth, client, push  # noqa: F401
 from test_stock import me  # noqa: F401
@@ -121,6 +122,26 @@ def test_make_list_toggle_and_delete_on_screens(svc, page, tap, me):  # noqa: F8
     assert not svc.alerts.get(me, a.id).enabled
     tap("stock/alerts/edit", "delete", params={"id": str(a.id)})
     assert svc.alerts.list(me) == []
+
+
+def supportings(p):
+    return [n["supporting"] for n in walk(p["body"]) if n.get("type") == "list_item"]
+
+
+def test_list_does_not_say_passed_when_price_is_unknown(svc, toss, page, me):  # noqa: F811
+    svc.alerts.make(me, "000001", "above", "80000")
+    svc.alerts.make(me, "000001", "below", "70000")
+    svc.alerts._fire(me, svc.alerts.make(me, "000001", "above", "78000"), 1)
+    toss.override["/api/v1/prices"] = lambda r: httpx.Response(500, json={})
+    assert sorted(supportings(page("stock/alerts"))) == sorted(["지금 못 받음", "손절가 · 지금 못 받음", "지금 못 받음 · 울려서 꺼졌어요"])
+
+
+def test_stop_loss_line_shows_what_is_left(svc, page, me):  # noqa: F811
+    svc.alerts.make(me, "000001", "below", "70000")  # 지금 78,500
+    svc.alerts.make(me, "000001", "below", "78500")  # 같으면 닿은 것
+    svc.alerts._fire(me, svc.alerts.make(me, "000001", "below", "79000"), 1)
+    assert sorted(supportings(page("stock/alerts"))) == sorted(
+        ["손절가 · 지금 78,500 · 10.8% 남음", "손절가 · 지금 78,500 · 아래예요", "손절가 · 지금 78,500 · 울려서 꺼졌어요"])
 
 
 def test_value_that_would_fire_now_is_told_not_blocked(svc, tap, me):  # noqa: F811

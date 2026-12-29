@@ -38,16 +38,16 @@ def _today_rate(last: Decimal | None, was: Decimal | None) -> Decimal | None:
 
 
 def _supporting(a: Alert, last: Decimal | None, was: Decimal | None) -> str:
-    now = t.number(last, a.currency)
+    fired = " · 울려서 꺼졌어요" if not a.enabled and a.fired_ms else ""
     if a.kind == "day_move":
-        line = f"오늘 {t.percent(_today_rate(last, was)) or t.NOT_GOT}"
-    elif a.kind == "below":
-        line = f"손절가 · 지금 {now}"
-    elif last is not None and last < a.value:
-        line = f"지금 {now} · {t.percent((a.value - last) / last).lstrip('+')} 남음"
-    else:
-        line = f"지금 {now} · 넘었어요"
-    return line + (" · 울려서 꺼졌어요" if not a.enabled and a.fired_ms else "")
+        return f"오늘 {t.percent(_today_rate(last, was)) or t.NOT_GOT}{fired}"
+    below = a.kind == "below"
+    line = f"{'손절가 · ' if below else ''}지금 {t.number(last, a.currency)}"
+    if last is None or (below and fired):  # 값을 모르면 넘었는지도 모른다 · 꺼진 손절가 줄은 두 줄을 넘지 않게 더 붙이지 않는다(#1205)
+        return line + fired
+    if last > a.value if below else last < a.value:
+        return f"{line} · {t.percent(abs(a.value - last) / last).lstrip('+')} 남음{fired}"
+    return f"{line} · {'아래예요' if below else '넘었어요'}{fired}"
 
 
 @ui_screen(s.ALERTS)
