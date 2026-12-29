@@ -56,7 +56,8 @@ def test_menu_only_for_owner_apps_with_the_reader(client, owner):
     new = menu(owner, "46")
     assert (new["novel"]["title"], new["novel"]["group"], new["novel"]["icon"]) == ("소설", "media", "auto_stories")
     order = list(new)
-    assert order.index("novel") == order.index("roleplay") + 1
+    assert order.index("novel") == order.index("studio") - 1  # 미디어 묶음 첫 줄(집주인 결정 UP-466)
+    assert next(k for k, m in new.items() if m["group"] == "media") == "novel"
     assert "novel" not in menu(owner, "45")
     client.post("/api/admin/members", json={"email": "kid@example.com", "role_key": "captain"}, headers=owner)
     assert "novel" not in menu(login(client, "kid@example.com"), "46")
