@@ -17,6 +17,7 @@ from moonlet_server.ui.nodes import (
     avatar, button, card, checkbox, chips, column, count, empty_state, list_group, list_item, navigate, row, screen, section, sheet,
     status, text,
 )
+import httpx
 from sqlalchemy import select
 
 from moonlet_server import agent_usage, cc_view, claude_quota, claude_token, secret_store, tools
@@ -422,6 +423,7 @@ SNAPSHOTS = [
     # 주식 2차(LEADER-1354 6·8·10번, UX-430): 정정 모드 · 가격 알림 목록·만들기·고치기 · 일정(그달 · 알림이 연 날)
     ("stock-order-modify", "stock/order", {"symbol": "000001", "side": "buy", "modify": "TOSS-OPEN"}),
     ("stock-alerts", "stock/alerts", {}),
+    ("stock-alerts-noprice", "stock/alerts", {}),  # 시세를 못 받은 목록(#1205)
     ("stock-alerts-new", "stock/alerts/edit", {"symbol": "000001"}),
     ("stock-alerts-edit", "stock/alerts/edit", {"id": "{stock-alert}"}),
     # 일정 타임라인(LEADER-1432, UX-460): 오늘부터 · 알림이 연 날부터 · ⋮ "달력으로 보기"가 여는 달력
@@ -1071,6 +1073,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 home_people_scene(name), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext(), \
+                mock.patch.dict(broker.override, {"/api/v1/prices": lambda r: httpx.Response(500, json={})}) if name == "stock-alerts-noprice" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "trade_history", lambda u: (broker.trades + PNL_TRADES_BY_SCENE[name], True)) if name in PNL_TRADES_BY_SCENE else contextlib.nullcontext():
             broker.held = STOCK_HELD.get(name, HOLDINGS)
             broker.power["KRW"] = STOCK_POWER.get(name, "1240000")
