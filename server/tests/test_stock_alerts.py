@@ -151,6 +151,54 @@ def test_value_that_would_fire_now_is_told_not_blocked(svc, tap, me):  # noqa: F
     assert len(svc.alerts.list(me)) == 1
 
 
+def inputs(p):
+    return {n["id"]: n["value"] for n in walk(p["body"]) if n.get("type") in ("text_field", "chips")}
+
+
+def test_edit_opens_with_saved_values_but_keeps_what_is_being_typed(svc, page, tap, me):  # noqa: F811
+    """저장 안 한 입력이 다음에 열 때 저장된 값처럼 보이지 않는다(LEADER-1562). 연 채로 다시 받으면(앱으로 돌아옴) 적던 값 그대로."""
+    a = svc.alerts.make(me, "000001", "above", "80000")
+    b = svc.alerts.make(me, "000001", "day_move", "5")
+    for alert, saved, typed in ((a, {"kind": "above", "value": "80000"}, {"kind": "below", "value": "70000"}),
+                                (b, {"kind": "day_move", "value": "5"}, {"kind": "above", "value": "90000"})):
+        opened = page("stock/alerts/edit", id=alert.id)
+        assert inputs(opened) == saved
+        p = rendered(tap("stock/alerts/edit", "preview", params=opened["params"], form=typed))
+        assert inputs(p) == typed
+        assert inputs(page("stock/alerts/edit", **p["params"])) == typed  # 연 채로 다시 받음 — 앱은 받은 화면의 params로 부른다
+        assert inputs(page("stock/alerts/edit", id=alert.id)) == saved  # 나갔다 새로 엶
+
+
+def test_refused_save_keeps_what_was_typed(svc, page, tap, me):  # noqa: F811
+    a = svc.alerts.make(me, "000001", "above", "80000")
+    typed = {"kind": "day_move", "value": "31"}
+    p = rendered(tap("stock/alerts/edit", "save", params={"id": str(a.id)}, form=typed))
+    assert inputs(p) == typed
+    assert inputs(page("stock/alerts/edit", **p["params"])) == typed
+    assert inputs(page("stock/alerts/edit", id=a.id)) == {"kind": "above", "value": "80000"}
+
+
+def test_refused_modify_price_does_not_come_back_as_order_price(svc, toss, phone, page, tap):
+    """주문 가격 정정도 같다 — 거절된 새 가격은 그 화면에만 남고, 새로 열면 지금 주문 가격."""
+    toss.add_mock()
+    at = {"symbol": "000001", "side": "buy", "modify": "TOSS-OPEN"}
+    p = rendered(tap("stock/order", "draft_modify", params=at, form={"price": "abc"}))
+    assert inputs(p) == {"price": "abc"}
+    assert inputs(page("stock/order", **p["params"])) == {"price": "abc"}
+    assert inputs(page("stock/order", **at)) == {"price": "77000"}
+
+
+def test_high_value_modify_passes_after_check_and_price_stays_on_back(svc, toss, phone, page, tap):
+    toss.add_mock(quantity="2000")
+    at = {"symbol": "000001", "side": "buy", "modify": "TOSS-OPEN"}
+    p = rendered(tap("stock/order", "draft_modify", params=at, form={"price": "76500"}))
+    assert "1억원 이상 주문이에요." in shown(p)
+    out = tap("stock/order", "draft_modify", params=p["params"], form={"price": "76500", "high": True})
+    assert [e["route"] for e in out if e["type"] == "navigate"] == ["stock/confirm"]
+    assert inputs(page("stock/order", **p["params"])) == {"price": "76500"}  # 확인 화면에서 ←
+    assert inputs(page("stock/order", **at)) == {"price": "77000"}  # 새로 엶
+
+
 @pytest.mark.parametrize("kind,value", [("above", "abc"), ("day_move", "31"), ("above", "78000.5"), ("nope", "1")])
 def test_bad_values_are_refused(svc, me, kind, value):  # noqa: F811
     with pytest.raises(StockError):
