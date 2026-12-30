@@ -112,6 +112,7 @@ def test_make_list_toggle_and_delete_on_screens(svc, page, tap, me):  # noqa: F8
     p = page("stock/alerts/edit", symbol="000001")
     assert [o["label"] for n in walk(p["body"]) if n.get("type") == "chips" for o in n["options"]] == ["목표가 이상", "손절가 이하", "하루 등락률"]
     assert "지금 78,500원" in shown(p)
+    assert "알림 지우기" not in buttons(p)  # 새로 만들 때는 지울 것이 없다
     out = tap("stock/alerts/edit", "save", params={"symbol": "000001"}, form={"kind": "above", "value": "80,000"})
     assert [e["type"] for e in out] == ["toast", "back", "back"]
     [a] = svc.alerts.list(me)
@@ -120,6 +121,9 @@ def test_make_list_toggle_and_delete_on_screens(svc, page, tap, me):  # noqa: F8
     assert "가나전자 80,000원 이상" in shown(lst) and "지금 78,500 · 1.9% 남음" in shown(lst)
     tap("stock/alerts", "toggle", form={f"on_{a.id}": False}, id=a.id)
     assert not svc.alerts.get(me, a.id).enabled
+    [b] = [n for n in walk(page("stock/alerts/edit", id=a.id)["body"]) if n.get("label") == "알림 지우기"]
+    assert (b["variant"], b["width"]) == ("danger", "fill")
+    assert (b["action"]["name"], b["action"]["confirm"], b["action"]["confirm_label"]) == ("delete", "이 알림을 지울까요?", "지우기")  # 지우기 전에 한 번 묻는다(#1218)
     tap("stock/alerts/edit", "delete", params={"id": str(a.id)})
     assert svc.alerts.list(me) == []
 

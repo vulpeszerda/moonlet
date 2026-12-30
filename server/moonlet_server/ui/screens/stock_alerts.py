@@ -153,7 +153,7 @@ def _edit(ctx: UiContext, error: str | None = None) -> dict:
         s._muted("손절가 알림은 알림만 와요. 자동으로 팔지 않아요." if st["kind"] == "below" else None, "body_small") if st["kind"] == "below" else None,
     ]
     if a:
-        body.append(button("알림 지우기", call("delete"), variant="text", width="fill"))
+        body.append(button("알림 지우기", call("delete", confirm="이 알림을 지울까요?", confirm_label="지우기"), variant="danger", width="fill"))
     return screen("알림 고치기" if a else "알림 만들기", *body, bg=s.BG, max_width=s.FORM_WIDTH)
 
 
