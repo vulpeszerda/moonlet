@@ -111,22 +111,40 @@ class ReaderNovaTest {
     fun shortLastPageKeepsTheTotalPageCount() {
         val body = "그는 오래된 골목을 지나 강가로 걸었다. 바람이 차가웠다.\n".repeat(150)
         val text = body + "끝에서 둘째 줄.\n마지막 줄."
-        fun count(pos: Int): Pair<Int, Int> {
-            var seen: String? = null
-            val s = scene(ThemeMode.LIGHT) {
-                TextReader("a.txt", text, ENC_UTF8, ENC_UTF8, txt.copy(pos = pos, total = text.length), TextPrefs(PropertiesSettings(Properties())),
-                    onRecord = {}, onEncoding = {}, onInfo = {}, onClose = {}, initialBars = true, onNova = { seen = it })
-            }
-            try { save(s, if (pos == 0) "reader-text-first-page" else "reader-text-last-page"); tap(s, W - 4 - 48 - 24f, 32f) } finally { s.close() }
-            val (n, all) = assertNotNull(Regex("쪽 (\\d+)/(\\d+)").find(assertNotNull(seen))).destructured
-            return n.toInt() to all.toInt()
-        }
-        val first = count(0)
-        val last = count(body.length)
+        val first = count(text, 0, "reader-text-first-page")
+        val last = count(text, body.length, "reader-text-last-page")
         assertEquals(1, first.first)
         assertTrue(first.second > 5, "여러 쪽짜리 글 $first")
         assertTrue(kotlin.math.abs(last.second - first.second) <= 1, "첫 쪽 $first ↔ 마지막 쪽 $last")
         assertTrue(last.first >= last.second - 1, "마지막 쪽 번호는 끝 둘레 $last")
+    }
+
+    /** 스크롤 보기의 쪽수도 쪽 보기와 비슷하다 — 글자 수가 아니다(issue #1215: 6,001 / 48,000). */
+    @Test
+    fun scrollShowsPageCountLikePageView() {
+        val line = "그는 오래된 골목을 지나 강가로 걸었다. 바람이 차가웠다.\n"
+        val text = line.repeat(150)
+        for ((name, pos) in listOf("first" to 0, "middle" to line.length * 75, "last" to line.length * 149)) {
+            val page = count(text, pos, "reader-text-$name-of-pages")
+            val scroll = count(text, pos, "reader-text-scroll-$name", scroll = true)
+            assertTrue(page.second > 5, "여러 쪽짜리 글 $page")
+            assertTrue(kotlin.math.abs(scroll.second - page.second) <= 1, "$name: 전체 — 쪽 $page ↔ 스크롤 $scroll")
+            // 스크롤은 끝까지 굴려도 화면 맨 위 줄이 자리라 한 쪽쯤 앞이다
+            assertTrue(kotlin.math.abs(scroll.first - page.first) <= 1, "$name: 번호 — 쪽 $page ↔ 스크롤 $scroll")
+        }
+    }
+
+    /** [pos]에서 연 글 읽기가 노바에 넘기는 쪽 n/N(아래 막대와 같은 값). */
+    private fun count(text: String, pos: Int, shot: String, scroll: Boolean = false): Pair<Int, Int> {
+        var seen: String? = null
+        val prefs = TextPrefs(PropertiesSettings(Properties())).also { it.scroll(scroll) }
+        val s = scene(ThemeMode.LIGHT) {
+            TextReader("a.txt", text, ENC_UTF8, ENC_UTF8, txt.copy(pos = pos, total = text.length), prefs,
+                onRecord = {}, onEncoding = {}, onInfo = {}, onClose = {}, initialBars = true, onNova = { seen = it })
+        }
+        try { save(s, shot); tap(s, W - 4 - 48 - 24f, 32f) } finally { s.close() }
+        val (n, all) = assertNotNull(Regex("쪽 (\\d+)/(\\d+)").find(assertNotNull(seen))).destructured
+        return n.toInt() to all.toInt()
     }
 
     @Test
