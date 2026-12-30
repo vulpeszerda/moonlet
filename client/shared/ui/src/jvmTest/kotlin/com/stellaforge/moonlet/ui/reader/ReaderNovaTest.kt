@@ -106,6 +106,29 @@ class ReaderNovaTest {
         }
     }
 
+    /** 끝 두 줄만 남은 마지막 쪽에서도 전체 쪽수가 첫 쪽에서 보던 값 둘레다(issue #1213: 7쪽 → 76쪽). */
+    @Test
+    fun shortLastPageKeepsTheTotalPageCount() {
+        val body = "그는 오래된 골목을 지나 강가로 걸었다. 바람이 차가웠다.\n".repeat(150)
+        val text = body + "끝에서 둘째 줄.\n마지막 줄."
+        fun count(pos: Int): Pair<Int, Int> {
+            var seen: String? = null
+            val s = scene(ThemeMode.LIGHT) {
+                TextReader("a.txt", text, ENC_UTF8, ENC_UTF8, txt.copy(pos = pos, total = text.length), TextPrefs(PropertiesSettings(Properties())),
+                    onRecord = {}, onEncoding = {}, onInfo = {}, onClose = {}, initialBars = true, onNova = { seen = it })
+            }
+            try { save(s, if (pos == 0) "reader-text-first-page" else "reader-text-last-page"); tap(s, W - 4 - 48 - 24f, 32f) } finally { s.close() }
+            val (n, all) = assertNotNull(Regex("쪽 (\\d+)/(\\d+)").find(assertNotNull(seen))).destructured
+            return n.toInt() to all.toInt()
+        }
+        val first = count(0)
+        val last = count(body.length)
+        assertEquals(1, first.first)
+        assertTrue(first.second > 5, "여러 쪽짜리 글 $first")
+        assertTrue(kotlin.math.abs(last.second - first.second) <= 1, "첫 쪽 $first ↔ 마지막 쪽 $last")
+        assertTrue(last.first >= last.second - 1, "마지막 쪽 번호는 끝 둘레 $last")
+    }
+
     @Test
     fun comicBarHasNovaLeftOfMenuAndHandsPageNumber() {
         var seen: String? = null

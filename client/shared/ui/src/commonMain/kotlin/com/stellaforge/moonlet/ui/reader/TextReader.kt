@@ -182,7 +182,8 @@ internal fun TextReader(
                 val last = !prefs.scroll && end >= text.length
                 save { it.copy(pos = pos, total = text.length, finished = it.finished || last) }
             }
-            val ui = TextUi(pos, end, text.length, heads, now)
+            val perPage = remember(pager, pos, end) { if (prefs.scroll) end - pos else pager.charsPerPage(pos, end) }
+            val ui = TextUi(pos, end, text.length, perPage.coerceAtLeast(1), heads, now)
             androidx.compose.runtime.SideEffect { shownPct = ui.pct }
             val shown = pos
             val back = { spot.leave(); if (pos > 0) pos = trail.removeLastOrNull()?.takeIf { it < pos } ?: pager.pageStartBefore(pos) }
@@ -261,10 +262,9 @@ internal fun textNova(text: String, pos: Int, end: Int, at: String, budget: Int 
 private fun textNova(text: String, pos: Int, end: Int, ui: TextUi) =
     textNova(text, pos, end, listOfNotNull(chapterAt(ui.heads, pos), "쪽 ${ui.page}/${ui.pages}", "${ui.pct}%").joinToString(" · "))
 
-/** 막대 아래쪽 글: "제1회 · 34%" + "1,204 / 3,540". 쪽 수는 이 쪽 글자 수로 어림한다(글 전체를 재지 않는다). */
-private class TextUi(val pos: Int, val end: Int, val length: Int, val heads: List<Pair<Int, String>>, val now: () -> Long) {
+/** 막대 아래쪽 글: "제1회 · 34%" + "1,204 / 3,540". 쪽 수는 한 쪽 글자 수 [perPage]로 어림한다(글 전체를 재지 않는다). */
+private class TextUi(val pos: Int, val end: Int, val length: Int, val perPage: Int, val heads: List<Pair<Int, String>>, val now: () -> Long) {
     val pct: Int get() = if (length == 0) 100 else (end.coerceAtLeast(pos) * 100L / length).toInt()
-    val perPage: Int get() = (end - pos).coerceAtLeast(1)
     val page: Int get() = pos / perPage + 1
     val pages: Int get() = maxOf(page, (length + perPage - 1) / perPage)
     val head: String get() = listOfNotNull(chapterAt(heads, pos), "$pct%").joinToString(" · ")
