@@ -79,6 +79,7 @@ import com.stellaforge.moonlet.ui.files.stampText
 import com.stellaforge.moonlet.ui.reader.AimAtFound
 import com.stellaforge.moonlet.ui.reader.BAR_HEIGHT
 import com.stellaforge.moonlet.ui.reader.BODY_MAX
+import com.stellaforge.moonlet.ui.reader.FindPaint
 import com.stellaforge.moonlet.ui.reader.FindSpot
 import com.stellaforge.moonlet.ui.reader.Loading
 import com.stellaforge.moonlet.ui.reader.LocalDesktopViewer
@@ -162,6 +163,8 @@ internal fun NovelReader(
     var seen by remember { mutableStateOf(Seen(0, 0)) }
     // 찾기는 지금 화 안에서. 화가 바뀌면 다른 key가 되게 화 번호를 붙인다
     val hits = remember(chapter, word) { chapter?.let { c -> findOffsets(c.body, word).map { "${c.n}:$it" } }.orEmpty() }
+    // 다른 화로 넘어가면 고른 낱말은 [hits]에 없다 — 모두 노랑
+    val paint = FindPaint(word, find.at?.takeIf { it in hits }?.substringAfter(':')?.toInt(), fg, bg)
     LaunchedEffect(find.picks) {
         val (n, pos) = find.at?.split(':')?.map { it.toInt() } ?: return@LaunchedEffect
         if (n == book.at.n) { book.go(NovelPlace(n, pos)); spot.found(pos, book.jump) }
@@ -183,8 +186,8 @@ internal fun NovelReader(
                 .then(if (windowed) Modifier.windowInsetsPadding(LocalExtraInsets.current.only(WindowInsetsSides.Top)) else Modifier).then(spot.bodyEdge)) {
                 if (prefs.scroll) {
                     if (chapter == null) Waiting(book, at.n, style, input, retry) { bars = !bars }
-                    else key(book.jump) { ScrollPane(book, style, word, spot, input, retry, onSeen = { seen = it }) { bars = !bars } }
-                } else PagePane(book, style, word, spot, input, retry, onSeen = { seen = it }) { bars = !bars }
+                    else key(book.jump) { ScrollPane(book, style, paint, spot, input, retry, onSeen = { seen = it }) { bars = !bars } }
+                } else PagePane(book, style, paint, spot, input, retry, onSeen = { seen = it }) { bars = !bars }
             }
             if (bars) NovelBars(book, work.title, marked = book.marksHere().any { it.second in seen.from until maxOf(seen.to, seen.from + 1) },
                 onClose = onClose, onSearch = { find.open = true; find.focusAsks++ }, onBookmark = { book.toggleMark(seen.from, seen.to) },
@@ -225,7 +228,7 @@ private class Retry(private val book: NovelBook) {
 
 @Composable
 private fun PagePane(
-    book: NovelBook, style: TextStyle, word: String, spot: FindSpot, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit,
+    book: NovelBook, style: TextStyle, paint: FindPaint, spot: FindSpot, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val measurer = rememberTextMeasurer(cacheSize = 8)
     val density = LocalDensity.current
@@ -262,7 +265,7 @@ private fun PagePane(
     fun fresh() = book.at == at
     if (at.edge == Edge.TAIL) {
         input.Handle { d -> if (fresh()) { if (d > 0) retry.ask(next) else back() } }
-        PageBody("", style, "", onPrev = back, onNext = { if (next != null) book.load(next, force = true) }, onBars = onBars)
+        PageBody("", style, null, onPrev = back, onNext = { if (next != null) book.load(next, force = true) }, onBars = onBars)
         Box(Modifier.fillMaxSize().padding(horizontal = Space.XL), contentAlignment = Alignment.Center) { Tail(book, at.n, style) }
         LaunchedEffect(Unit) { onSeen(Seen(chapter.body.length, chapter.body.length)) }
         return@BoxWithConstraints
@@ -282,7 +285,7 @@ private fun PagePane(
     val top = spot.top(density)
     val line = remember(page, found, style, wPx) { found?.let { lineTop(measurer, boldHead(page, chapter.bold - start), style, wPx, it) } }
     val shift = if (line == null || top == null) 0 else top - with(density) { Space.LG.roundToPx() } - line
-    PageBody(page, style, word, onPrev = back, onNext = forward, onBars = onBars, bold = chapter.bold - start, shift = shift)
+    PageBody(page, style, paint, onPrev = back, onNext = forward, onBars = onBars, start = start - chapter.head.length, bold = chapter.bold - start, shift = shift)
 }
 
 // ---- 스크롤 ----
@@ -294,7 +297,7 @@ private const val TAIL_KEY = "tail"
 
 @Composable
 private fun ScrollPane(
-    book: NovelBook, style: TextStyle, word: String, spot: FindSpot, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit,
+    book: NovelBook, style: TextStyle, paint: FindPaint, spot: FindSpot, input: ReaderInput, retry: Retry, onSeen: (Seen) -> Unit, onBars: () -> Unit,
 ) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(cacheSize = 8)
@@ -373,9 +376,11 @@ private fun ScrollPane(
         }
         LazyColumn(Modifier.fillMaxSize().testTag("novel-scroll"), state = list, contentPadding = padding) {
             items(lines, key = { it.key }, contentType = { it.text == null }) { l ->
+                // 앞뒤 화도 함께 보인다 — 지금 낱말은 지금 화에만
+                val mine = if (l.chapter.n == book.at.n) paint else paint.copy(at = null)
                 if (l.text == null) Seam(book, l.chapter, even)
-                else if (l.pos < l.chapter.ownTitle) Text(l.text.trim().marked(word), style = titleStyle(even), modifier = Modifier.fillMaxWidth())
-                else Text(l.text.marked(word), style = even)
+                else if (l.pos < l.chapter.ownTitle) Text(l.text.trim().marked(mine, l.pos + l.text.length - l.text.trimStart().length), style = titleStyle(even), modifier = Modifier.fillMaxWidth())
+                else Text(l.text.marked(mine, l.pos), style = even)
             }
             item(key = TAIL_KEY) { lines.lastOrNull()?.let { Tail(book, it.chapter.n, style, Modifier.padding(top = Space.XL, bottom = Space.XXL)) } }
         }

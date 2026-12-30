@@ -5,29 +5,36 @@ import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.stellaforge.moonlet.ui.chat.ChatFind
+import com.stellaforge.moonlet.ui.chat.markWord
+import com.stellaforge.moonlet.ui.novel.needsLightInk
+import com.stellaforge.moonlet.ui.theme.ReaderColors
 import com.stellaforge.moonlet.ui.theme.Space
 import kotlin.math.roundToInt
 
 /*
  * 글 읽기 화면의 찾기(issue #1209, UP-462): 고른 낱말이 든 줄의 위끝을 늘 찾기 칸 아래끝 + 16dp에 둔다 — 막대·키보드에 가리지 않고,
- * 칠한 색이 모두 같아도 자리로 지금 낱말을 안다. 소설([com.stellaforge.moonlet.ui.novel.NovelReader])과 서재 글([TextReader])이 함께 쓴다.
+ * 지금 낱말은 색을 뒤집어([FindPaint]) 한 줄에 같은 낱말이 둘이어도 안다. 소설([com.stellaforge.moonlet.ui.novel.NovelReader])과 서재 글([TextReader])이 함께 쓴다.
  */
 
 /** 찾아 간 낱말: 글 안 위치 [pos], 그때의 건너뛴 횟수 [jump]. 고를 때마다 새로 만든다 — 같은 낱말을 다시 골라도 그 자리로 온다. */
@@ -62,6 +69,28 @@ internal class FindSpot(private val find: ChatFind) {
     /** 본문이 놓이는 상자에 붙인다. */
     val bodyEdge: Modifier = Modifier.onGloballyPositioned { body = it.positionInRoot().y }
 }
+
+/**
+ * 찾은 낱말 칠하기(issue #1217): [word]는 모두 노랑, [at](글 전체에서 센 자리)의 지금 낱말만 본문 글자색 [ink]·바탕색 [paper]를 맞바꾼다.
+ * 지금 낱말이 없으면("0/5") [at]은 null. 손으로 굴려도 남는다([FindSpot.shown]과 다르다).
+ */
+@Immutable
+internal data class FindPaint(val word: String, val at: Int?, val ink: Color, val paper: Color) {
+    /** 글의 [start]번째 글자부터인 조각 [text]를 칠한다. 앞 [bold]자는 굵게. */
+    fun paint(text: String, start: Int, bold: Int): AnnotatedString {
+        val yellow = if (needsLightInk(paper)) ReaderColors.FIND_DARK else ReaderColors.FIND
+        val all = markWord(boldHead(text, bold), word, SpanStyle(background = yellow))
+        val from = ((at ?: return all) - start).coerceAtLeast(0)
+        val to = (at - start + word.length).coerceAtMost(text.length)
+        if (from >= to) return all
+        return buildAnnotatedString { append(all); addStyle(SpanStyle(color = paper, background = ink), from, to) }
+    }
+}
+
+/** 이 조각(글의 [start]번째 글자부터)을 [find]대로 칠한 글. 찾는 중이 아니면(null이거나 빈 낱말) 굵게만. */
+@Composable
+internal fun String.marked(find: FindPaint?, start: Int = 0, bold: Int = 0): AnnotatedString =
+    if (find == null || find.word.isEmpty()) boldHead(this, bold) else remember(this, find, start, bold) { find.paint(this, start, bold) }
 
 /** 찾은 자리 [hits](글 순서) 가운데 [from]부터의 첫 번째. 뒤에 없으면 [hits]의 크기. */
 internal fun nextHit(hits: List<Int>, from: Int): Int = hits.indexOfFirst { it >= from }.let { if (it < 0) hits.size else it }

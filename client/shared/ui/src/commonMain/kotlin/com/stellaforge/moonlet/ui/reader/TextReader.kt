@@ -61,7 +61,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -73,7 +72,6 @@ import androidx.compose.ui.unit.sp
 import com.stellaforge.moonlet.ui.chat.ChatFind
 import com.stellaforge.moonlet.ui.chat.FindBar
 import com.stellaforge.moonlet.ui.chat.findWord
-import com.stellaforge.moonlet.ui.chat.markWord
 import com.stellaforge.moonlet.ui.components.ButtonVariant
 import com.stellaforge.moonlet.ui.components.ListRow
 import com.stellaforge.moonlet.ui.components.MoonletButton
@@ -133,6 +131,7 @@ internal fun TextReader(
     val spot = remember(find) { FindSpot(find) }
     val word = findWord(find.query)
     val hits = remember(text, word) { findOffsets(text, word).map { it.toString() } }
+    val paint = FindPaint(word, find.at?.takeIf { it in hits }?.toInt(), fg, bg)
     val heads = remember(text) { chapterHeads(text) }
     val measurer = rememberTextMeasurer(cacheSize = 8)
     val density = LocalDensity.current
@@ -193,7 +192,7 @@ internal fun TextReader(
             // 다시 그리기 전에 잇달아 온 키는 버린다 — [end]가 아직 앞 쪽의 것이라 쪽을 건너뛴다
             if (!prefs.scroll) input.Handle { d -> if (pos == shown) { if (d > 0) forward() else back() } }
             Box(Modifier.fillMaxSize().windowInsetsPadding(safe.only(sides)).then(spot.bodyEdge)) {
-                if (prefs.scroll) ScrollBody(text, style, pos, jump, spot, input, onPos = { pos = it }, onBars = { bars = !bars }, word = word)
+                if (prefs.scroll) ScrollBody(text, style, pos, jump, spot, input, onPos = { pos = it }, onBars = { bars = !bars }, paint = paint)
                 // 넘겨 온 쪽 처음을 기억해 두고 뒤로 가면 그 자리로(되짚어 재면 줄바꿈이 몇 글자 어긋날 수 있다)
                 else {
                     val page = text.substring(pos, end).trimEnd('\n')
@@ -201,7 +200,7 @@ internal fun TextReader(
                     val found = spot.shown(jump)?.let { it.pos - pos }?.takeIf { it in 0 until end - pos }
                     val top = spot.top(density)
                     val line = remember(page, found, style, wPx) { found?.let { lineTop(measurer, AnnotatedString(page), style, wPx, it) } }
-                    PageBody(page, style, word, onPrev = back, onNext = forward, onBars = { bars = !bars },
+                    PageBody(page, style, paint, start = pos, onPrev = back, onNext = forward, onBars = { bars = !bars },
                         shift = if (line == null || top == null) 0 else top - with(density) { Space.LG.roundToPx() } - line)
                 }
             }
@@ -272,9 +271,9 @@ private class TextUi(val pos: Int, val end: Int, val length: Int, val perPage: I
     val head: String get() = listOfNotNull(chapterAt(heads, pos), "$pct%").joinToString(" · ")
 }
 
-/** [shift]: 쪽을 이만큼(px) 아래로 밀어 그린다(찾은 줄 맞추기). */
+/** [start]: [paint]가 세는 글에서 이 쪽의 처음. [shift]: 쪽을 이만큼(px) 아래로 밀어 그린다(찾은 줄 맞추기). */
 @Composable
-internal fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -> Unit, onNext: () -> Unit, onBars: () -> Unit, bold: Int = 0, shift: Int = 0) {
+internal fun PageBody(page: String, style: TextStyle, paint: FindPaint?, onPrev: () -> Unit, onNext: () -> Unit, onBars: () -> Unit, start: Int = 0, bold: Int = 0, shift: Int = 0) {
     var drag by remember { mutableStateOf(0f) }
     val swipe = with(LocalDensity.current) { 48.dp.toPx() }
     Box(
@@ -285,13 +284,13 @@ internal fun PageBody(page: String, style: TextStyle, word: String, onPrev: () -
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(Modifier.widthIn(max = BODY_MAX).fillMaxSize().padding(horizontal = Space.XL, vertical = Space.LG).clipToBounds()) {
-            Text(page.marked(word, bold), style = style, modifier = Modifier.offset { IntOffset(0, shift) })
+            Text(page.marked(paint, start, bold), style = style, modifier = Modifier.offset { IntOffset(0, shift) })
         }
     }
 }
 
 @Composable
-private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, spot: FindSpot, input: ReaderInput, onPos: (Int) -> Unit, onBars: () -> Unit, word: String) {
+private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, spot: FindSpot, input: ReaderInput, onPos: (Int) -> Unit, onBars: () -> Unit, paint: FindPaint) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(cacheSize = 8)
     val edge = with(density) { Space.LG.roundToPx() }
@@ -338,7 +337,7 @@ private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, spot
             i to lineTop(measurer, AnnotatedString(lines[i]), even, width, (found?.pos ?: 0) - starts[i])
         }
         LazyColumn(Modifier.fillMaxSize().testTag("text-scroll"), state = list, contentPadding = padding) {
-            itemsIndexed(lines) { _, line -> Text(line.marked(word), style = even) }
+            itemsIndexed(lines) { i, line -> Text(line.marked(paint, starts[i]), style = even) }
         }
     }
 }
@@ -348,10 +347,6 @@ private fun ScrollBody(text: String, style: TextStyle, pos: Int, jump: Int, spot
  * 쪽 넘김에는 쓰지 않는다 — 쪽 나누기([TextPager])가 달라진다.
  */
 internal fun TextStyle.evenLines() = copy(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Proportional, LineHeightStyle.Trim.None))
-
-@Composable
-internal fun String.marked(word: String, bold: Int = 0): AnnotatedString =
-    if (word.isEmpty()) boldHead(this, bold) else remember(this, word, bold) { markWord(boldHead(this, bold), word, SpanStyle(background = ReaderColors.FIND)) }
 
 @Composable
 private fun Bars(

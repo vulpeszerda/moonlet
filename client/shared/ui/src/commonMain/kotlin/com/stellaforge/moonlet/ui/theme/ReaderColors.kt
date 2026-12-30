@@ -33,8 +33,9 @@ object ReaderColors {
     val COMIC_TEXT = Color(0xFF9AA0A6)
     val COMIC_BAR_TEXT = Color(0xFFE8EAED)
 
-    /** 찾은 글 바탕(본문 네 가지 색 어디서나 보이는 노랑 반투명). */
+    /** 찾은 글 바탕(반투명 노랑). 어두운 본문에는 옅은 [FIND_DARK] — 밝은 글자가 읽히게(issue #1217). 지금 고른 낱말은 본문 두 색을 맞바꾼다. */
     val FIND = Color(0x80FFC107)
+    val FIND_DARK = Color(0x40FFC107)
 }
 
 /** WCAG 대비비(1~21). */
