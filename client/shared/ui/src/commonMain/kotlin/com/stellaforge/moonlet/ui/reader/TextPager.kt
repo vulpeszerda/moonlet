@@ -59,6 +59,10 @@ internal class TextPager(
         }
     }
 
+    /** 전체 쪽수를 어림할 한 쪽의 글자 수. 마지막 쪽은 몇 줄만 남을 수 있어 바로 앞 쪽의 것을 쓴다(issue #1213). */
+    fun charsPerPage(start: Int, end: Int): Int =
+        if (end >= text.length && start > 0) maxOf(end - start, start - pageStartBefore(start)) else end - start
+
     /** [offset] 글자가 든 쪽의 처음 — 문단 처음부터 쪽을 넘겨 찾는다(찾기·진행 막대). */
     fun pageContaining(offset: Int): Int {
         var s = paragraphStart(offset.coerceIn(0, text.length))

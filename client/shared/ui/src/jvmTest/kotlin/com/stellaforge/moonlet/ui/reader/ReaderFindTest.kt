@@ -199,6 +199,8 @@ class ReaderFindTest {
     fun bookmarkSticksToTheFoundParagraph() = each(from = start(10), scrolls = listOf(true)) {
         open(); type("나침반")
         Thread.sleep(500); frames(s, 4)
+        // 저장은 실제 시계로 0.4초 뒤다 — 전체 묶음처럼 바쁘면 늦으니 5초까지 기다린다
+        if (!novel) for (i in 1..50) { if (rec.pos == start(20)) break; Thread.sleep(100); frames(s, 4) }
         if (!novel) assertEquals(start(20), rec.pos, name)
         tap(s, Offset(W - 72f, 32f))
         assertEquals(listOf(start(20)), if (novel) book.marks.map { it.pos } else rec.bookmarks, name)
