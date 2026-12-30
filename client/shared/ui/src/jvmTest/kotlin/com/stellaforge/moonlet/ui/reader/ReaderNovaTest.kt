@@ -17,6 +17,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import com.russhwolf.settings.PropertiesSettings
 import com.stellaforge.moonlet.core.settings.ThemeMode
+import com.stellaforge.moonlet.ui.chat.ChatFind
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
@@ -131,6 +132,39 @@ class ReaderNovaTest {
             assertTrue(kotlin.math.abs(scroll.second - page.second) <= 1, "$name: 전체 — 쪽 $page ↔ 스크롤 $scroll")
             // 스크롤은 끝까지 굴려도 화면 맨 위 줄이 자리라 한 쪽쯤 앞이다
             assertTrue(kotlin.math.abs(scroll.first - page.first) <= 1, "$name: 번호 — 쪽 $page ↔ 스크롤 $scroll")
+        }
+    }
+
+    /** 스크롤 보기: 같은 문단의 다음·이전 낱말을 찾아가면 자리가 그대로이니 쪽수도 그대로다. 짧은 줄 · 화면보다 긴 문단 · 글 끝 문단. */
+    @Test
+    fun scrollKeepsPageCountWhileFindingInTheSameParagraph() {
+        val line = "그는 오래된 골목을 지나 강가로 걸었다. 바람이 차가웠다."
+        val twice = "우산 옆에 우산이 있다. $line"
+        val lines = "$line\n".repeat(400) // 낱말 사이 몇 글자 차이도 쪽수에 드러날 만큼 긴 글
+        val far = "우산을 폈다. " + "$line ".repeat(30) + "우산을 접었다. $line"
+        for ((name, text) in listOf("짧은 줄" to "$lines$twice\n$lines", "긴 문단" to "$lines$far\n$lines", "끝 문단" to "$lines$lines$twice")) {
+            val hits = findOffsets(text, "우산").map { "$it" }
+            assertEquals(2, hits.size, name)
+            val find = ChatFind()
+            var seen: String? = null
+            val s = scene(ThemeMode.LIGHT) {
+                TextReader("a.txt", text, ENC_UTF8, ENC_UTF8, txt.copy(pos = 0, total = text.length),
+                    TextPrefs(PropertiesSettings(Properties())).also { it.scroll(true) },
+                    onRecord = {}, onEncoding = {}, onInfo = {}, onClose = {}, initialBars = true, onNova = { seen = it }, find = find)
+            }
+            try {
+                fun place(): String { seen = null; tap(s, W - 4 - 48 - 24f, 32f); return assertNotNull(seen, name).lineSequence().first() }
+                find.open = true; find.focusAsks++; frames(s, 8)
+                find.query = "우산"; frames(s, 12)
+                assertEquals(hits[0], find.at, name)
+                val first = place()
+                find.step(hits, 1); frames(s, 12)
+                assertEquals(hits[1], find.at, name)
+                assertEquals(first, place(), "$name ↓")
+                find.step(hits, -1); frames(s, 12)
+                assertEquals(hits[0], find.at, name)
+                assertEquals(first, place(), "$name ↑")
+            } finally { s.close() }
         }
     }
 
