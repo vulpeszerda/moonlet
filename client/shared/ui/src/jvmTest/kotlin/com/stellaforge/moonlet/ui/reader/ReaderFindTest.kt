@@ -10,6 +10,9 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -20,6 +23,7 @@ import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.russhwolf.settings.PropertiesSettings
 import com.stellaforge.moonlet.core.novel.NovelEpisode
@@ -36,6 +40,7 @@ import com.stellaforge.moonlet.ui.common.LocalExtraInsets
 import com.stellaforge.moonlet.ui.novel.NovelBook
 import com.stellaforge.moonlet.ui.novel.NovelReader
 import com.stellaforge.moonlet.ui.theme.MoonletTheme
+import com.stellaforge.moonlet.ui.theme.ReaderColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -55,13 +60,14 @@ import kotlin.test.assertTrue
 class ReaderFindTest {
     private val filler = "바다는 조용해졌다. 노인은 성냥을 찾아 주머니를 더듬었다."
 
-    /** 60문단. 첫 줄 "가락지", 9·11·13에 등대·등불·등대, 20은 화면보다 긴 문단(끝쪽에 나침반 둘), 마지막 줄 "하모니카". */
+    /** 60문단. 첫 줄 "가락지", 9·11·13에 등대·등불·등대, 20은 화면보다 긴 문단(끝쪽에 나침반 둘), 30은 한 줄에 우산 둘, 마지막 줄 "하모니카". */
     private val paras = (0..60).map { i ->
         when (i) {
             0 -> "가락지를 잃은 날이었다. $filler"
             9, 13 -> "등대가 보였다. $filler"
             11 -> "등불이 흔들렸다. $filler"
             20 -> (1..30).joinToString(" ") { filler } + " 나침반을 꺼냈다. " + filler + " " + filler + " 다시 나침반을 넣었다. " + filler
+            30 -> "우산 옆에 우산이 있다. $filler"
             60 -> "$filler 마지막에 하모니카"
             else -> "$i 번째 문단. $filler"
         }
@@ -69,21 +75,21 @@ class ReaderFindTest {
     private val text = paras.joinToString("\n")
     private fun start(i: Int) = paras.take(i).sumOf { it.length + 1 }
 
-    private inner class Source(val place: NovelPlace) : NovelSource {
+    private inner class Source(val place: NovelPlace, val body: String) : NovelSource {
         override suspend fun work(id: String) = NovelWork(id, "등대", (1..2).map { NovelEpisode(it, "편지") }, place, place.pos > 0, emptyList(), emptyList())
-        override suspend fun text(id: String, n: Int) = NovelText(n, "편지", text)
+        override suspend fun text(id: String, n: Int) = NovelText(n, "편지", body)
         override suspend fun savePlace(id: String, body: NovelPlaceBody) {}
         override suspend fun mark(id: String, body: NovelMarkBody) = listOf(NovelPlace(body.n, body.pos, body.snip, body.len))
     }
 
     /** 읽기 화면 하나를 띄운 시험대. */
-    private inner class Stage(val novel: Boolean, val scroll: Boolean, from: Int = 0, val title: Int = 0) {
+    private inner class Stage(val novel: Boolean, val scroll: Boolean, from: Int = 0, val title: Int = 0, val theme: String = "white", val body: String = text) {
         val find = ChatFind()
-        val book = NovelBook(Source(NovelPlace(1, from, "", text.length)), "abc", null, now, now)
-        var rec = ReadingRecord("local", "이 PC", "/글/등대.txt", 1000, "등대.txt", KIND_TEXT, "/", pos = from, total = text.length)
+        val book = NovelBook(Source(NovelPlace(1, from, "", body.length), body), "abc", null, now, now)
+        var rec = ReadingRecord("local", "이 PC", "/글/등대.txt", 1000, "등대.txt", KIND_TEXT, "/", pos = from, total = body.length)
         var hides = 0
         var ime: ((ImeAction) -> Unit)? = null
-        private val prefs = TextPrefs(PropertiesSettings(Properties())).also { it.scroll(scroll); it.theme("white") }
+        private val prefs = TextPrefs(PropertiesSettings(Properties())).also { it.scroll(scroll); it.theme(theme) }
         private val keyboard = object : SoftwareKeyboardController {
             override fun show() {}
             override fun hide() { hides++ }
@@ -94,7 +100,7 @@ class ReaderFindTest {
                     ImeSpy({ ime = it }) {
                         Surface(Modifier.fillMaxSize(), color = MoonletTheme.colors.bg) {
                             if (novel) NovelReader(book, prefs, {}, initialBars = true, now = { 0L }, windowed = title > 0, find = find)
-                            else TextReader("등대.txt", text, ENC_UTF8, ENC_UTF8, rec, prefs, { rec = it }, {}, {}, {}, initialBars = true, now = { 0L }, find = find)
+                            else TextReader("등대.txt", body, ENC_UTF8, ENC_UTF8, rec, prefs, { rec = it }, {}, {}, {}, initialBars = true, now = { 0L }, find = find)
                         }
                     }
                 }
@@ -104,6 +110,12 @@ class ReaderFindTest {
         fun open() { find.open = true; find.focusAsks++; frames(s, 8) }
         fun type(q: String) { find.query = q; frames(s, 8) }
         fun shot(): Image { frames(s, 2); clock += 16_000_000L; return s.render(clock) }
+        private val colors = ReaderColors.THEMES.first { it.key == theme }
+
+        /** 지금 낱말(뒤집힌 색)과 나머지 낱말(노랑)이 칠해진 곳의 왼쪽 위. */
+        fun now() = boxes(shot(), colors.text)
+        fun others() = boxes(shot(), (if (theme in listOf("dark", "black")) ReaderColors.FIND_DARK else ReaderColors.FIND).compositeOver(colors.bg))
+        fun step(dir: Int) { find.step(findOffsets(body, find.query).map { if (novel) "1:$it" else "$it" }, dir); frames(s, 8) }
         fun at() = find.at!!.substringAfter(':').toInt()
         fun key(k: Key, shift: Boolean = false) {
             for (t in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) s.sendKeyEvent(KeyEvent(k, t, isShiftPressed = shift))
@@ -184,6 +196,79 @@ class ReaderFindTest {
         assertContentEquals(second, pixels(shot(), 200, 600), "$name 넘긴 쪽은 제자리")
     }
 
+    // ---- 지금 낱말의 색(issue #1217) ----
+
+    /** 한 줄에 같은 낱말이 둘: ↓를 누르면 줄은 그대로, 뒤집힌 색만 옮겨 간다. 실제로 그려진 색을 본문 색 네 가지로 본다. */
+    @Test
+    fun invertedColorMovesToTheNextWordOnTheSameLine() {
+        for (theme in ReaderColors.THEMES) for (novel in listOf(false, true)) for (scroll in listOf(true, false)) {
+            val stage = Stage(novel, scroll, start(29), theme = theme.key)
+            try {
+                with(stage) {
+                    val why = "$name ${theme.label}"
+                    frames(s, 12); open(); type("우산")
+                    val first = now().single(); val second = others().single()
+                    assertTrue(first.y == second.y && first.x < second.x, "$why $first $second")
+                    step(1)
+                    assertEquals(second, now().single(), "$why 둘째로")
+                    assertEquals(first, others().single(), "$why 첫째는 노랑")
+                    find.close(); frames(s, 8)
+                    assertEquals(0, now().size + others().size, "$why 닫으면 없다")
+                }
+            } finally { stage.s.close() }
+        }
+    }
+
+    /** 쪽을 넘겼다 돌아와도 숫자가 가리키는 낱말은 뒤집힌 색이다. */
+    @Test
+    fun invertedColorStaysAfterTurningThePage() {
+        // 화면보다 긴 문단의 가운데 — 쪽이 제자리로 돌아와도 찾기 칸에 가리지 않는다
+        val body = "$filler ".repeat(5) + "우산 옆에 우산이 있다." + " $filler".repeat(40)
+        for (novel in listOf(false, true)) {
+            val stage = Stage(novel, scroll = false, body = body)
+            try {
+                with(stage) {
+                    frames(s, 12); open(); type("우산"); step(1)
+                    val x = now().single().x
+                    tap(s, Offset(330f, 400f)); assertEquals(0, now().size, name)
+                    tap(s, Offset(30f, 400f)); assertEquals(x, now().single().x, name)
+                    assertEquals(1, others().size, name)
+                }
+            } finally { stage.s.close() }
+        }
+    }
+
+    /** 본문 첫 줄이 화 제목(앞 빈칸을 떼고 가운데에 그린다)이어도 자리가 맞는다. */
+    @Test
+    fun invertedColorFitsTheOwnTitleLine() {
+        for (scroll in listOf(true, false)) {
+            val stage = Stage(novel = true, scroll, body = "  1화 우산 옆 우산\n\n$filler")
+            try {
+                with(stage) {
+                    frames(s, 12); open(); type("우산")
+                    val first = now().single(); val second = others().first()
+                    assertTrue(first.y == second.y && first.x < second.x, "$name $first $second")
+                    step(1); assertEquals(second, now().single(), name)
+                }
+            } finally { stage.s.close() }
+        }
+    }
+
+    /** 소설 스크롤에서 앞뒤 화가 함께 보이면 지금 화의 낱말만 뒤집힌다. */
+    @Test
+    fun otherChaptersStayYellow() {
+        val stage = Stage(novel = true, scroll = true, body = "등대가 보였다.")
+        try {
+            with(stage) {
+                frames(s, 12); open(); type("등대"); frames(s, 12)
+                val here = now().single(); val next = others().single()
+                assertTrue(here.y < next.y, "$here $next")
+                find.at = "3:0"; frames(s, 8)
+                assertEquals(0 to 2, now().size to others().size, "고른 낱말이 없으면 모두 노랑")
+            }
+        } finally { stage.s.close() }
+    }
+
     // ---- 읽는 자리 ----
 
     @Test
@@ -261,6 +346,18 @@ class ReaderFindTest {
                     .writeBytes(shot().encodeToData(EncodedImageFormat.PNG)!!.bytes)
             }
         }
+        // 한 줄에 같은 낱말이 둘: 본문 색 네 가지로 ↓ 앞(1)·뒤(2)
+        for (theme in ReaderColors.THEMES) for (novel in listOf(false, true)) {
+            val stage = Stage(novel, scroll = true, start(29), theme = theme.key)
+            try {
+                frames(stage.s, 12); stage.open(); stage.type("우산")
+                for (n in 1..2) {
+                    File(out, "reader-find-twice-${if (novel) "novel" else "text"}-${theme.key}-$n.phone.png")
+                        .writeBytes(stage.shot().encodeToData(EncodedImageFormat.PNG)!!.bytes)
+                    stage.step(1)
+                }
+            } finally { stage.s.close() }
+        }
     }
 
     // ---- 도구 ----
@@ -274,12 +371,20 @@ class ReaderFindTest {
     private fun ImeSpy(got: ((ImeAction) -> Unit) -> Unit, content: @Composable () -> Unit) =
         InterceptPlatformTextInput({ request: PlatformTextInputMethodRequest, _ -> request.onImeAction?.let(got); awaitCancellation() }, content)
 
-    /** 노랗게 칠한 줄들의 위끝(y). 찾기 칸 아래만 본다. */
-    private fun marks(image: Image): List<Int> {
-        val b = Bitmap.makeFromImage(image)
-        val rows = (0 until image.height).filter { y -> (0 until image.width).count { x -> b.getColor(x, y).let { c ->
-            abs((c shr 16 and 255) - 255) < 6 && abs((c shr 8 and 255) - 224) < 6 && abs((c and 255) - 131) < 6 } } >= 8 }
-        return rows.filter { it - 1 !in rows }
+    /** 흰 바탕에서 지금 낱말(뒤집힌 색)이 든 줄의 위끝(y). */
+    private fun marks(image: Image): List<Int> = boxes(image, ReaderColors.THEMES.first { it.key == "white" }.text).map { it.y }
+
+    /** [color]로 칠한 낱말들의 왼쪽 위. 글자 획과 가르려고, 위 변이 끊김 없고 그 아래 12×18px의 45%가 그 색인 곳만 센다. 한 낱말은 한 번만. */
+    private fun boxes(image: Image, color: Color): List<IntOffset> {
+        val want = color.toArgb(); val px = pixels(image); val w = image.width
+        fun same(a: Int, b: Int) = listOf(16, 8, 0).all { abs((a shr it and 255) - (b shr it and 255)) < 6 }
+        val hit = BooleanArray(px.size) { same(px[it], want) }
+        val out = ArrayList<IntOffset>()
+        for (y in 0..image.height - 18) for (x in 0..w - 12) {
+            if (!hit[y * w + x] || out.any { y - it.y < 28 && abs(x - it.x) < 60 }) continue
+            if ((0 until 12).all { hit[y * w + x + it] } && (0 until 12 * 18).count { hit[(y + it / 12) * w + x + it % 12] } > 12 * 18 * 0.45) out += IntOffset(x, y)
+        }
+        return out
     }
 
     private fun pixels(image: Image, top: Int = 0, bottom: Int = image.height): IntArray {
