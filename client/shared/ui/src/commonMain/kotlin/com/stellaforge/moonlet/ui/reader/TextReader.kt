@@ -182,7 +182,9 @@ internal fun TextReader(
                 val last = !prefs.scroll && end >= text.length
                 save { it.copy(pos = pos, total = text.length, finished = it.finished || last) }
             }
-            val perPage = remember(pager, pos, end) { if (prefs.scroll) end - pos else pager.charsPerPage(pos, end) }
+            // 스크롤에는 쪽이 없어 쪽 보기였다면의 한 쪽으로 어림한다. 구를 때마다 재지 않고 열 때·건너뛸 때만(issue #1215)
+            val perPage = if (prefs.scroll) remember(pager, jump) { pager.charsPerPage(pos, pager.pageEnd(pos)) }
+                else remember(pager, pos, end) { pager.charsPerPage(pos, end) }
             val ui = TextUi(pos, end, text.length, perPage.coerceAtLeast(1), heads, now)
             androidx.compose.runtime.SideEffect { shownPct = ui.pct }
             val shown = pos
