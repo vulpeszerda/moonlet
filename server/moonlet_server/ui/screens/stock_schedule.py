@@ -30,20 +30,10 @@ CAL_TITLE = "일정 달력"
 CALENDAR = "calendar"  # params view — ⋮ "달력으로 보기"가 여는 달력 화면
 EMPTY = "앞으로 석 달 동안 일정이 없어요"
 HINT = "날을 누르면 그날 일정이 아래에 나와요."
-_VIEW = s._Memo()  # (사람,) → (해, 달, 고른 날)
 
 
 def _today(ctx: UiContext) -> date:
     return s._now(ctx).date()
-
-
-def _origin(ctx: UiContext) -> tuple:
-    return str(ctx.params.get("day") or ""), str(ctx.params.get("month") or "")
-
-
-def _keep(ctx: UiContext, y: int, m: int, d: date) -> None:
-    """고른 달·날을 든다 — 이 화면을 연 params와 함께(앱은 화면 params를 그대로 두고 다시 부른다. 다른 params로 열면 그 params가 이긴다)."""
-    _VIEW.put((ctx.user.id,), (y, m, d, _origin(ctx)))
 
 
 def _first(today: date, y: int, m: int) -> date:
@@ -51,11 +41,9 @@ def _first(today: date, y: int, m: int) -> date:
 
 
 def _pick(ctx: UiContext) -> tuple[int, int, date]:
-    """보일 달과 고른 날 — 같은 params로 연 화면에서 고른 것 → params(알림에서 열면 day) → 이번 달·오늘."""
+    """보일 달과 고른 날 — params의 day·month(오늘 고른 것 또는 링크) → 이번 달·오늘."""
+    s.read_pick(ctx, "day", "month")
     today = _today(ctx)
-    kept = _VIEW.get((ctx.user.id,))
-    if kept and kept[3] == _origin(ctx):
-        return kept[0], kept[1], kept[2]
     y, m, d = today.year, today.month, today
     try:
         if day := ctx.params.get("day"):
@@ -66,7 +54,6 @@ def _pick(ctx: UiContext) -> tuple[int, int, date]:
             d = _first(today, y, m)
     except ValueError:
         y, m, d = today.year, today.month, today
-    _keep(ctx, y, m, d)
     return y, m, d
 
 
@@ -202,19 +189,18 @@ def pick_day(ctx: UiContext) -> dict:
         sch.month_of(f"{d.year}-{d.month}", _today(ctx))
     except ValueError:
         raise UiError("잘못된 날짜예요") from None
-    _keep(ctx, d.year, d.month, d)
+    s.keep_pick(ctx, day=d.isoformat(), month=None)
     return _page(ctx)
 
 
 @ui_action(s.SCHEDULE, "month")
 @s._plain
 def pick_month(ctx: UiContext) -> dict:
-    today = _today(ctx)
     try:
-        y, m = sch.month_of(ctx.arg("to"), today)
+        y, m = sch.month_of(ctx.arg("to"), _today(ctx))
     except ValueError as e:
         raise UiError(str(e)) from None
-    _keep(ctx, y, m, _first(today, y, m))
+    s.keep_pick(ctx, day=None, month=f"{y}-{m:02d}")
     return _page(ctx)
 
 

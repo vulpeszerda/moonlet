@@ -21,7 +21,6 @@ from . import stock_text as t
 
 TITLE = "올해 손익"
 YEAR_WORDS = ("올해", "작년", "재작년")  # 칩은 올해 + 매도가 있는 지난 두 해까지
-_PICKS = s._Memo()  # (사람,) → 고른 해
 
 
 def _signed_won(value: Any) -> str:
@@ -37,14 +36,12 @@ def _years(this_year: int, sold: set[int]) -> list[int]:
 def _pick(ctx: UiContext, years: list[int], sold: set[int]) -> int:
     # 고른 해가 없으면 매도가 있는 가장 최근 해 — 새해(1~5월 신고 철)엔 빈 올해 대신 작년이 먼저 보인다(#1139)
     first = next((y for y in years if y in sold), years[0])
-    want = ctx.form.get("year") or ctx.params.get("year") or _PICKS.get((ctx.user.id,))
+    s.read_pick(ctx, "year")
     try:
-        y = int(want)
+        y = int(ctx.params.get("year"))
     except (TypeError, ValueError):
         y = first
-    y = y if y in years else first
-    _PICKS.put((ctx.user.id,), y)
-    return y
+    return y if y in years else first
 
 
 def _summary(r: dict[str, Any], this_year: int) -> Node:
@@ -117,4 +114,5 @@ def pnl_screen(ctx: UiContext) -> dict:
 @ui_action(s.PNL, "pick")
 @s._plain
 def pnl_pick(ctx: UiContext) -> dict:
+    s.keep_pick(ctx, year=ctx.text("year") or None)
     return pnl_screen(ctx)

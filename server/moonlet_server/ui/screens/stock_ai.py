@@ -25,7 +25,6 @@ from . import stock as s
 from . import stock_text as t
 
 TITLE = "AI 리포트"
-_DAYS = s._Memo()  # (사람, 화면, 종목) → 고른 날 — 갱신 알림으로 다시 그려도 남게
 
 
 def _short(day: str, today: str) -> str:
@@ -46,8 +45,10 @@ def _muted(value: str, style: str = "body_medium") -> Node:
     return text(value, style=style, color="text_muted")
 
 
-def _day(ctx: UiContext, key: tuple, choices: list[str]) -> str:
-    want = ctx.form.get("day") or ctx.params.get("day") or _DAYS.get(key)
+def _day(ctx: UiContext, choices: list[str]) -> str:
+    """보일 날 — 오늘 고른 날 또는 링크의 날(params day), 없으면 맨 앞(오늘·가장 최근 토론)."""
+    s.read_pick(ctx, "day")
+    want = ctx.params.get("day")
     return want if want in choices else choices[0]
 
 
@@ -131,8 +132,7 @@ def report_view(ctx: UiContext) -> dict:
     if not have:
         return screen(TITLE, empty_state("auto_awesome", "첫 찬반 토론은 다음 장 시작 전에 와요"), _watch_row(count), bg=s.BG)
     days = list(dict.fromkeys([today, *have]))[:ai.KEEP_DAYS + 1]
-    day = _day(ctx, (me, ai.REPORT, ""), days)
-    _DAYS.put((me, ai.REPORT, ""), day)
+    day = _day(ctx, days)
     body: list[Node | None] = [chips("day", [(d, _short(d, today)) for d in days], day, action=call("day"), style="scroll")]
     body += _brief_block(ai.report(db, me, "brief", "", "", day), day, today, now)
     body += _debate_block(ctx, "KR", day, today, now)
@@ -150,6 +150,7 @@ def report_screen(ctx: UiContext) -> dict:
 @ui_action(ai.REPORT, "day")
 @s._plain
 def pick_day(ctx: UiContext) -> dict:
+    s.keep_pick(ctx, day=ctx.text("day") or None)
     return report_view(ctx)
 
 
@@ -178,8 +179,7 @@ def one_view(ctx: UiContext) -> dict:
     if not rows:
         return screen("찬반 토론", empty_state("auto_awesome", "이 종목의 찬반 토론이 아직 없어요"), bg=s.BG)
     days = [r.day for r in rows]
-    day = _day(ctx, (me, ai.REPORT_ONE, symbol), days)
-    _DAYS.put((me, ai.REPORT_ONE, symbol), day)
+    day = _day(ctx, days)
     b = ai._load(next(r for r in rows if r.day == day)) or {}
     name = b.get("name") or symbol
     body: list[Node | None] = []
@@ -206,6 +206,7 @@ def one_screen(ctx: UiContext) -> dict:
 @ui_action(ai.REPORT_ONE, "day")
 @s._plain
 def one_day(ctx: UiContext) -> dict:
+    s.keep_pick(ctx, day=ctx.text("day") or None)
     return one_view(ctx)
 
 

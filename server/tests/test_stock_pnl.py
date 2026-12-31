@@ -2,6 +2,7 @@
 가짜 토스로만 돈다 — 실주문 없음. 숫자·환율은 모두 지어낸 값이다."""
 
 import json
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import httpx
@@ -208,8 +209,22 @@ def test_pnl_screen_year_chip_and_empty(svc, me, page, tap, toss):  # noqa: F811
     assert "해외 종목별" not in text_ and "마바금융" in text_
     assert stock_nova.run(svc, me, "realized_pnl", {"year": "2025"})["domestic"]["realized_krw"] == "10000"
     assert q["title"] == "작년 손익"  # 제목은 고른 해를 따른다(#1139)
-    assert page("stock/pnl")["title"] == "작년 손익"  # 기억된 선택도 그대로
+    assert page("stock/pnl", **q["params"])["title"] == "작년 손익"  # 다시 그려도 고른 해 그대로(앱은 받은 params로 다시 부른다)
+    assert page("stock/pnl")["title"] == "올해 손익"  # 새로 열면 기본값
     assert page("stock/pnl", year="2026")["title"] == "올해 손익"
+
+
+def test_pnl_screen_moves_to_the_new_year_after_its_first_sale(svc, page, tap, toss, clock):  # noqa: F811
+    # 작년이 기본이던 화면이 새해 첫 매도 뒤에도 작년으로 열리지 않는다. 앞선 날 고른 해도 버린다(LEADER-1588)
+    toss.trades = toss.trades + PNL_TRADES
+    clock[0] = int(datetime(2027, 1, 4, 3, tzinfo=UTC).timestamp() * 1000)
+    opened, picked = page("stock/pnl"), rendered(tap("stock/pnl", "pick", form={"year": "2026"}))
+    assert opened["title"] == picked["title"] == "작년 손익"
+    toss.trades = toss.trades + [tx("SELL", "000001", "1", "90000", "2027-01-05", currency="KRW")]
+    svc._memo.clear()  # 거래내역은 10분 동안 든다
+    clock[0] += 2 * 86_400_000
+    for params in ({}, opened["params"], picked["params"]):
+        assert page("stock/pnl", **params)["title"] == "올해 손익"
 
 
 def test_pnl_screen_opens_on_the_latest_year_with_sales(svc, page, toss):  # noqa: F811

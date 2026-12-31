@@ -14,7 +14,7 @@ from moonlet_server.stock import StockService
 from moonlet_server.stock.errors import APPROVAL_MESSAGES
 from moonlet_server.stock.models import StockApprover, StockListing, StockMandate, StockOrder
 from moonlet_server.ui.screens import stock as stock_ui
-from moonlet_server.ui.screens import stock_alerts, stock_market, stock_pnl, stock_schedule
+from moonlet_server.ui.screens import stock_alerts, stock_market
 
 from test_stock import ID, KEK, SECRET
 from test_stock_orders import FakeBroker, error, result, session
@@ -301,7 +301,7 @@ class ScreenBroker(FakeBroker):
 
 def clear_memory():
     for memo in (stock_ui._FORMS, stock_ui._FINDS, stock_ui._HELD, stock_ui._PICKS, stock_ui._NOTICES, stock_ui._NEXT, stock_ui._PERIODS,
-                 stock_market._PICKS, stock_market._PAGES, stock_pnl._PICKS, stock_ui._MODS, stock_alerts._FORMS, stock_schedule._VIEW):
+                 stock_market._PICKS, stock_market._PAGES, stock_ui._MODS, stock_alerts._FORMS):
         memo.clear()
 
 

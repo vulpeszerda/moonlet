@@ -127,6 +127,7 @@ _MODS = _Memo()  # (사람, "modify", 토스 주문) → {"price", "high_for"} �
 # 저장된 값을 고치는 화면(가격 정정 · 알림 고치기)의 params 표시: 이 화면에서 적던 중이다. 앱은 액션이 돌려준 화면의 params로 그 화면을 다시 받으니
 # (탭·배경에서 돌아옴, 재연결) 적던 값이 남고, 새로 연 화면엔 이 표시가 없어 저장된 값으로 시작한다(LEADER-1562).
 DRAFT = "draft"
+PICKED_ON = "picked_on"  # 화면 params: 날·달·해를 사람이 고른 날짜(keep_pick·read_pick)
 _TASKS: set[asyncio.Task] = set()
 
 
@@ -139,6 +140,23 @@ def _stock(ctx: UiContext):
 
 def _now(ctx: UiContext) -> datetime:
     return t.at_ms(_stock(ctx).now_ms())
+
+
+def keep_pick(ctx: UiContext, **values: str | None) -> None:
+    """사람이 고른 날·달·해를 화면 params에 싣는다(None이면 그 값을 뺀다). 앱은 받은 화면의 params로 다시 부르므로 갱신 알림으로 다시 그려도
+    고른 것이 남고, 메뉴로 새로 열면 params가 없어 기본값이다. 고른 날짜(PICKED_ON)도 함께 — 날이 바뀌면 read_pick이 버린다(LEADER-1588)."""
+    for k, v in ({PICKED_ON: _now(ctx).date().isoformat()} | values).items():
+        if v is None:
+            ctx.params.pop(k, None)
+        else:
+            ctx.params[k] = v
+
+
+def read_pick(ctx: UiContext, *keys: str) -> None:
+    """앞선 날에 고른 것이면 params에서 버린다. 링크가 준 값(PICKED_ON 없음 — 알림·목록 줄)은 날이 바뀌어도 그대로."""
+    if ctx.params.get(PICKED_ON, today := _now(ctx).date().isoformat()) != today:
+        for k in (PICKED_ON, *keys):
+            ctx.params.pop(k, None)
 
 
 def _origin(ctx: UiContext) -> Origin:
