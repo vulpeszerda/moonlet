@@ -20,14 +20,26 @@ from moonlet_server.people.dates import KST
 from test_api import OWNER, client, login  # noqa: F401  (fixture 재사용)
 from test_home_re import BODIES, fake_api, items, save, screen, texts
 
-# 오늘 낮 12시 — 실제 시각을 쓰면 밤 11시 50분 뒤에는 'NOW + 10분'이 다음 날이 된다(issue #1170)
-NOW = datetime.now(KST).replace(hour=12, minute=0, second=0, microsecond=0)
+# 고정한 날 낮 12시 — 실제 시각을 쓰면 밤 11시 50분 뒤에는 'NOW + 10분'이 다음 날이 되고(issue #1170),
+# 12월 31일에는 다음 날이 새해라 보유세 기준연도가 바뀐다(issue #1227)
+NOW = datetime(2026, 6, 15, 12, tzinfo=KST)
 
 
 @pytest.fixture(autouse=True)
 def _fresh_results():
     from moonlet_server.ui.screens import calc as calc_ui
     calc_ui._RESULTS.clear()
+
+
+def save_on(monkeypatch, now: datetime) -> None:
+    """대장 저장(save)이 세금을 계산하는 '오늘'을 now의 날로."""
+    from moonlet_server.ui.screens import home_re as home_ui
+    monkeypatch.setattr(home_ui, "today_kst", lambda: now.date())
+
+
+@pytest.fixture(autouse=True)
+def _saved_on_now(monkeypatch):
+    save_on(monkeypatch, NOW)
 
 
 def reformed(minus_won: int):
@@ -126,6 +138,27 @@ def test_same_amount_marks_unreflected_then_next_day_change_notifies(client):  #
     page = page_of(client, owner)
     assert not any("계산 반영 전" in (t or "") for t in texts(page))
     assert "바뀐 정책" in [n.get("title") for n in page["body"] if n["type"] == "section"]
+
+
+def test_new_year_base_change_is_not_a_reform(client, monkeypatch):  # noqa: F811
+    """해가 바뀌면 기준연도가 달라 견주지 않는다 — 연도 차이를 '세법 개정'으로 알리지 않는다(issue #1227)."""
+    last_day = datetime(2026, 12, 31, 12, tzinfo=KST)
+    save_on(monkeypatch, last_day)
+    db = client.app.state.db
+    owner = login(client, OWNER)
+    with fake_api():
+        save(client, owner)
+    add_issue(db, "종부세 공제 개정안 통과", "https://mk.example/newyear")
+    with fake_api():
+        assert policy.tick(db, Ask(), last_day).recomputed == 1
+    with reformed(120_000), fake_api():  # 1월 1일: 금액이 달라도 알리지 않는다
+        done = policy.tick(db, Ask(), last_day + timedelta(days=1))
+    assert done.recomputed == 1 and done.tells == []
+    with db.open() as s:
+        assert [c.state for c in s.query(HomePolicyCheck)] == ["same"]
+    with reformed(240_000), fake_api():  # 1월 2일: 같은 기준연도끼리는 다시 견준다
+        done = policy.tick(db, Ask(), last_day + timedelta(days=2))
+    assert [t.title for t in done.tells] == ["세법 개정 반영 — 우리 집 세금 −12만원"]
 
 
 def test_daily_cap_defers_to_next_day(client, monkeypatch):  # noqa: F811
