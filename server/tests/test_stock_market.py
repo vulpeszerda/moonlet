@@ -1,5 +1,7 @@
 """주식 메뉴 개편(LEADER-1142, 화면 UX-335, 결정 UP-345 A·UP-346 (가)·UP-347 모두·UP-348 (가)). 가짜 토스·가짜 바깥 자료원으로만 돈다."""
 
+from datetime import UTC, datetime
+
 import httpx
 from test_messaging import auth, client, push  # noqa: F401
 from test_stock import me  # noqa: F401
@@ -175,6 +177,16 @@ def test_dart_key_from_the_vault_shows_filings_and_earnings(svc, toss, page):
     key_seen = [r for r in toss.seen if r.url.host == "opendart.fss.or.kr"]
     assert key_seen and all(r.url.params["crtfc_key"] == "fake-dart-key-0123456789" for r in key_seen)
     assert all("fake-dart" not in str(r.url) for r in toss.seen if r.url.host != "opendart.fss.or.kr")  # 키는 DART에만
+
+
+def test_kr_earnings_in_january_come_from_last_years_third_quarter(svc, toss, page):
+    """연초에는 올해 보고서도 작년 사업보고서도 없다 — 이미 나온 작년 3분기 실적을 보인다(issue #1229)."""
+    store.put("DART_API_KEY", "fake-dart-key-0123456789", "DART", "mac-cli")
+    svc.info._now = lambda: datetime(2027, 1, 2, 1, 0, tzinfo=UTC)
+    p = page("stock/item", symbol="000001")
+    assert "2026년 3분기 실적" in shown(p) and "매출 3,124억 (+8.8%)" in shown(p)
+    asked = [(r.url.params["bsns_year"], r.url.params["reprt_code"]) for r in toss.seen if r.url.path == "/api/fnlttSinglAcnt.json"]
+    assert asked == [("2027", "11014"), ("2027", "11012"), ("2027", "11013"), ("2026", "11011"), ("2026", "11014")]
 
 
 def test_outside_sources_send_no_personal_header(svc, toss, page):
