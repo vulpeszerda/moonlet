@@ -403,6 +403,27 @@ def test_report_empty_then_full(client, agent, svc, page, me, clock):  # noqa: F
     assert "새 장이 없어 보내지 않은 날이에요" in shown(page("stock/report", day=MON.isoformat()))
 
 
+@pytest.mark.parametrize("state", [None, "running", "done"])
+def test_report_puts_us_debate_first_once_it_exists(client, agent, svc, page, me, clock, state):  # noqa: F811
+    """미장 토론이 있는 날(도는 중·끝남)은 미장이 맨 위, 없으면 아침 정리부터. 지난 날을 골라도 같고 관심 종목 줄은 늘 맨 아래(#1224)."""
+    run_starts(agent, agent.tick(at(WED, 8, 1)))
+    agent.tick(at(WED, 9, 1))
+    if state == "done":
+        run_starts(agent, agent.tick(at(WED, 22, 1)))
+    elif state == "running":
+        ai.put(svc._db, me, "debate", "US", "", WED.isoformat(), {"state": "running", "symbols": [["ALFA", "알파"], ["BETA", "베타"]]})
+    us, rest = ["미장 찬반 토론"], ["아침 정리", "국장 찬반 토론"]
+    want = us + rest if state else rest + us
+    for now in (at(WED, 22, 5), at(THU, 12)):
+        clock[0] = int(now.timestamp() * 1000)
+        p = page("stock/report", day=WED.isoformat())
+        assert p["body"][0]["type"] == "chips" and p["body"][0]["value"] == WED.isoformat()
+        text_ = shown(p)
+        assert sorted(us + rest, key=text_.index) == want
+        assert "관심 종목 0/10" in shown({"body": p["body"][-1:]})
+        assert ("토론 중이에요 · 0/2종목" in text_) == (state == "running")
+
+
 def test_report_one_shows_changes_verdict_and_sources(client, agent, svc, page, me):  # noqa: F811
     run_starts(agent, agent.tick(at(WED, 8, 1)))
     p = page("stock/report/one", symbol="000001", day=WED.isoformat())
