@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from pathlib import Path
 
 import cc_fixtures as fx
@@ -351,9 +352,11 @@ def since(client, headers, sid, seq, have=None):
     return client.get(f"/api/cc/sessions/{sid}", params=params, headers=headers).json()
 
 
-def test_have_sends_only_lines_whose_fingerprint_changed(client):
+def test_have_sends_only_lines_whose_fingerprint_changed(client, monkeypatch):
     """앱이 가진 줄의 지문 h를 have로 주면 지금 턴 줄도 같은 것은 same — 내용이 오는 줄은 새 key거나 내용이 바뀐 줄뿐이다
     (LEADER-880). 합치면 전체와 같고, have 없는 옛 앱(since만)은 지금처럼 지금 턴을 통째로 받는다."""
+    label, start = ui_cc.time_label, time.time()
+    monkeypatch.setattr(ui_cc, "time_label", lambda at, now=None: label(at, start))  # 도는 사이 자정을 넘겨도 시각 줄이 그대로(#1231)
     owner = login(client, OWNER)
     fake = client.app.state.cc = FakeEngine()
     every = fake.events

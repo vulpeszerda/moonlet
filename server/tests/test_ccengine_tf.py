@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from moonlet_server.ccengine import hook
+from moonlet_server.ccengine import hook, tflink
 from moonlet_server.ccengine.gate import tf_shell_send
 from types import SimpleNamespace
 
@@ -379,7 +379,9 @@ def test_notify_batches_into_one_wake_turn(eng, repo, tmp_path):
     assert [e for e in eng.events(sid) if e["kind"] == "user"][-1]["data"]["text"] == "#text 시작"  # 말풍선을 만들지 않는다
 
 
-def test_wake_gap_and_caps(cfg, tmp_path):
+def test_wake_gap_and_caps(cfg, tmp_path, monkeypatch):
+    today = tflink._day_start(time.time())
+    monkeypatch.setattr(tflink, "_day_start", lambda now: today)  # 도는 몇 초 사이 자정을 넘겨도 하루 한도를 이어 센다(#1231)
     cfg.wake_gap, cfg.wake_per_session, cfg.wake_total = 1.5, 2, 3
     eng = EngineRunner(cfg)
     try:
