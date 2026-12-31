@@ -173,7 +173,7 @@ def stock_scene(app, name: str, ids: dict[str, str]):
 
 
 # 주식 AI 리포트 장면(LEADER-1356, UX-431): 장면 → 넣을 것("full" 리포트 · 관심 종목 수). 장면이 끝나면 지운다 — 다른 주식 장면 그림은 그대로
-STOCK_AI = {"stock-report": "full", "stock-report-empty": 0, "stock-report-one": "full", "stock-item-debate": "full",
+STOCK_AI = {"stock-report": "full", "stock-report-no-us": "no-us", "stock-report-empty": 0, "stock-report-one": "full", "stock-item-debate": "full",
             "stock-watch-0": 0, "stock-watch-4": 4, "stock-watch-10": 10}
 _WATCH = ("000009", "000005", "000006", "000007", "000008", "000010", "000011", "000012", "005930", "AAPL")
 _NEWS = "https://news.example.com/"
@@ -201,7 +201,7 @@ def stock_ai_scene(app, name: str, user_id: int):
     db, stock, day = app.state.db, app.state.stock, "2026-11-25"
     for s in _WATCH[:want if isinstance(want, int) else 4]:
         ai.watch_add(stock, user_id, s, "screen")
-    if want == "full":
+    if want in ("full", "no-us"):  # no-us = 미장 토론이 아직 없는 낮(#1224 — 아침 정리가 맨 위)
         ai.put(db, user_id, "debate", "KR", "", "2026-11-24", {"state": "done", "symbols": [["000001", "가나전자"]]})
         ai.put(db, user_id, "debate", "KR", "000001", "2026-11-24", _debate("가나전자", "sell", "어제는 실적이 약해 팔자 쪽이 앞섰어요", ["첫 토론이에요"]))
         ai.put(db, user_id, "brief", "", "", "2026-11-23", {"state": "skipped"})
@@ -217,6 +217,8 @@ def stock_ai_scene(app, name: str, user_id: int):
                    "마바금융 지켜보기 — 양쪽 근거가 비슷해요"]})
         heads = {"KR": [["000001", "가나전자"], ["000002", "다라바이오"], ["000004", "마바금융"], ["000009", "사아중공업"]],
                  "US": [["ALFA", "알파"], ["BETA", "베타"]]}
+        if want == "no-us":
+            del heads["US"]
         for market, symbols in heads.items():
             ai.put(db, user_id, "debate", market, "", day, {"state": "done", "symbols": symbols, "pushed": True})
         ai.put(db, user_id, "debate", "KR", "000001", day, _debate("가나전자", "buy", "수주가 늘고 외국인이 사서 사자 쪽 근거가 앞서요",
@@ -224,8 +226,9 @@ def stock_ai_scene(app, name: str, user_id: int):
         ai.put(db, user_id, "debate", "KR", "000002", day, _debate("다라바이오", "sell", "임상 발표가 미뤄져 팔자 쪽이 앞서요", ["첫 토론이에요"]))
         ai.put(db, user_id, "debate", "KR", "000004", day, _debate("마바금융", "hold", "양쪽 근거가 비슷해요", ["첫 토론이에요"]))
         ai.put(db, user_id, "debate", "KR", "000009", day, {"name": "사아중공업", "error": "AI 사용량 한도"})
-        ai.put(db, user_id, "debate", "US", "ALFA", day, _debate("알파", "buy", "실적이 예상보다 좋아 사자 쪽이 앞서요", ["첫 토론이에요"]))
-        ai.put(db, user_id, "debate", "US", "BETA", day, _debate("베타", "hold", "가이던스가 최신 자료가 아니라 지켜봐요", ["첫 토론이에요"]))
+        if want == "full":
+            ai.put(db, user_id, "debate", "US", "ALFA", day, _debate("알파", "buy", "실적이 예상보다 좋아 사자 쪽이 앞서요", ["첫 토론이에요"]))
+            ai.put(db, user_id, "debate", "US", "BETA", day, _debate("베타", "hold", "가이던스가 최신 자료가 아니라 지켜봐요", ["첫 토론이에요"]))
     try:
         yield
     finally:
@@ -414,6 +417,7 @@ SNAPSHOTS = [
     # 주식 AI 리포트(LEADER-1356, UX-431 — UP-405 A · UP-406 A · UP-407 나): 리포트(날짜 칩 · 아침 정리 · 국장 결론 셋 다 + 못 한 종목 · 미장 · 관심 줄) ·
     # 리포트 없음 · 토론 상세 · 관심 종목 0·4·10개 · 종목 화면 찬반 토론 카드. 데이터는 STOCK_AI(stock_ai_scene)
     ("stock-report", "stock/report", {}),
+    ("stock-report-no-us", "stock/report", {}),
     ("stock-report-empty", "stock/report", {}),
     ("stock-report-one", "stock/report/one", {"symbol": "000001", "day": "2026-11-25"}),
     ("stock-watch-0", "stock/watch", {}),

@@ -1,6 +1,7 @@
 """주식 AI 리포트 화면(집주인 지시 LEADER-1356, 설계 UX-431, 결정 UP-405 A · UP-406 A · UP-407 나). 전부 SDUI — 앱 배포 없음.
 
   stock/report      AI 리포트 — 날짜 칩 · 아침 정리 · 국장 찬반 토론 · 미장 찬반 토론 · 관심 종목 n/10 줄  (주식 ⋮ › AI 리포트)
+                    미장 토론이 있는 날은 미장 찬반 토론이 날짜 칩 바로 아래(#1224)
   stock/report/one  토론 상세(symbol, day) — 어제와 달라진 점 · 결론 · 사자 쪽 근거 · 팔자 쪽 근거(출처 링크) · 이 종목의 지난 30일 칩
   stock/watch       관심 종목 n/10 — ＋ 종목 찾아 넣기(종목 찾기 화면 pick=watch) · 줄마다 ✕ 빼기(확인 없이)
   stock/item        토론 대상 종목이면 '내 보유' 카드 아래에 "찬반 토론 · 12/15" 카드(item_card)
@@ -134,9 +135,10 @@ def report_view(ctx: UiContext) -> dict:
     days = list(dict.fromkeys([today, *have]))[:ai.KEEP_DAYS + 1]
     day = _day(ctx, days)
     body: list[Node | None] = [chips("day", [(d, _short(d, today)) for d in days], day, action=call("day"), style="scroll")]
-    body += _brief_block(ai.report(db, me, "brief", "", "", day), day, today, now)
-    body += _debate_block(ctx, "KR", day, today, now)
-    body += _debate_block(ctx, "US", day, today, now)
+    morning = _brief_block(ai.report(db, me, "brief", "", "", day), day, today, now) + _debate_block(ctx, "KR", day, today, now)
+    us = _debate_block(ctx, "US", day, today, now)
+    # 미장 토론이 나온 날은 그것이 맨 위 — 밤에 미장 알림을 누르면 방금 나온 결론이 바로 보이게(#1224)
+    body += us + morning if ai.report(db, me, "debate", "US", "", day) is not None else morning + us
     body.append(_watch_row(count))
     return screen(TITLE, *body, bg=s.BG, topics=[ai.REPORT])
 
