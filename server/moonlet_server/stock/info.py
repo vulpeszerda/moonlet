@@ -349,7 +349,8 @@ class StockInfo:
 
     def _kr_earnings(self, key: str, corp: str) -> Earnings | None:
         year = (self._now() + timedelta(hours=9)).year
-        for y, code in [(year, "11014"), (year, "11012"), (year, "11013"), (year - 1, "11011")]:
+        # 연초에는 올해 보고서도 작년 사업보고서(보통 3월)도 아직 없다 — 작년 3분기까지 본다(issue #1229)
+        for y, code in [(year, "11014"), (year, "11012"), (year, "11013"), (year - 1, "11011"), (year - 1, "11014")]:
             got = self._report(key, corp, y, code)
             if not isinstance(got, str):
                 return Earnings(f"{y}년 {REPORTS[code]}", "KRW", got["revenue"], got["operating"], got["net"])

@@ -213,7 +213,8 @@ class ScreenBroker(FakeBroker):
         self.override["/api/fnlttSinglAcnt.json"] = lambda r: httpx.Response(200, json={"status": "000", "list": [
             {"fs_div": "CFS", "sj_div": "IS", "account_nm": n, "thstrm_amount": a, "frmtrm_amount": b}
             for n, a, b in (("매출액", "312,400,000,000", "287,100,000,000"), ("영업이익", "28,700,000,000", "31,200,000,000"),
-                            ("당기순이익", "21,300,000,000", "19,800,000,000"))]} if r.url.params["reprt_code"] == "11014" else {"status": "013"})
+                            ("당기순이익", "21,300,000,000", "19,800,000,000"))]}
+            if (r.url.params["bsns_year"], r.url.params["reprt_code"]) == ("2026", "11014") else {"status": "013"})
         self.override["/files/company_tickers.json"] = lambda r: httpx.Response(200, json={"0": {"cik_str": 1111, "ticker": "ALFA", "title": "Alfa"}})
         # SEC XBRL 3개월 값 — 기간(start~end)으로 달력 분기를 정한다(issue #996)
         q26, q25 = ("2026-06-28", "2026-09-26", "2026-10-30", "CY2026Q3"), ("2025-06-29", "2025-09-27", "2025-10-31", "CY2025Q3")
@@ -309,6 +310,7 @@ def make_stock(app, broker, clock, **kw):
     """도는 앱에 가짜 토스를 끼운다."""
     settings = app.state.settings.model_copy(update={"stock_key": KEK, "dev_auth": False})
     app.state.stock = StockService(settings, app.state.db, broker.transport, now_ms=lambda: clock[0], sleep=lambda s: None, **kw)
+    app.state.stock.info._now = lambda: datetime.fromtimestamp(clock[0] / 1000, UTC)  # 실적의 '올해'가 시험을 돌린 날에 기대지 않게(issue #1229)
     return app.state.stock
 
 
