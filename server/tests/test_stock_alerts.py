@@ -379,6 +379,28 @@ def test_pick_a_day_on_the_calendar(svc, kr_days, page, tap):
     assert c["month"] == "2027-01"
 
 
+def test_calendar_pick_stays_on_redraw_but_not_the_next_day(svc, kr_days, page, tap, clock):  # noqa: F811
+    """고른 날·달은 같은 날 다시 그리면 남고, 새로 열거나 날이 바뀌면 오늘(LEADER-1588)."""
+    def at(p):
+        [c] = [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]
+        return c["month"], c.get("selected")
+
+    def go(**params):
+        return at(page("stock/schedule", version=CALENDAR_RENDERER, **params))
+
+    cal = {"view": "calendar"}
+    opened = page("stock/schedule", version=CALENDAR_RENDERER, **cal)
+    moved = rendered(tap("stock/schedule", "month", params=opened["params"], to="2026-12", version=CALENDAR_RENDERER))
+    day = rendered(tap("stock/schedule", "day", params=moved["params"], form={"day": "2026-12-25"}, version=CALENDAR_RENDERER))
+    again = rendered(tap("stock/schedule", "month", params=day["params"], to="2027-01", version=CALENDAR_RENDERER))
+    want = [("2026-11", "2026-11-25"), ("2026-12", "2026-12-01"), ("2026-12", "2026-12-25"), ("2027-01", "2027-01-01")]
+    pages = [opened, moved, day, again]
+    assert [at(p) for p in pages] == want and [go(**p["params"]) for p in pages] == want
+    assert go(**cal) == want[0]
+    clock[0] += 86_400_000
+    assert {go(**p["params"]) for p in pages} == {("2026-11", "2026-11-26")}
+
+
 def test_old_renderer_calendar_gets_a_dated_list(svc, kr_days, page):
     p = page("stock/schedule", version=CALENDAR_RENDERER - 1, view="calendar", month="2026-12")
     assert p["title"] == "일정 달력" and not [n for n in walk(p["body"]) if n.get("type") == "month_calendar"]

@@ -21,7 +21,7 @@ from test_ccengine import cfg  # noqa: F401  (fixture 재사용)
 from test_messaging import auth, client, push  # noqa: F401
 from test_stock import me  # noqa: F401
 from test_stock_nova import _local
-from test_stock_screens import _fresh, clock, desk, page, shown, svc, tap, toss  # noqa: F401
+from test_stock_screens import _fresh, clock, desk, page, rendered, shown, svc, tap, toss  # noqa: F401
 from test_ui import walk
 
 from moonlet_server import nova_packs
@@ -412,6 +412,41 @@ def test_report_one_shows_changes_verdict_and_sources(client, agent, svc, page, 
     links = [n["click"]["url"] for n in walk(p["body"]) if isinstance(n.get("click"), dict) and n["click"].get("type") == "open_url"]
     assert links == ["https://news.example.com/0"]
     assert "날짜 모름 · 링크 없는 자료" in text_
+
+
+def _picked(p) -> str:
+    return [n for n in walk(p["body"]) if n.get("type") == "chips"][0]["value"]
+
+
+@pytest.mark.parametrize("route, params", [("stock/report", {}), ("stock/report/one", {"symbol": "000001"})])
+def test_picked_day_stays_on_redraw_but_not_the_next_day(svc, page, tap, me, clock, route, params):  # noqa: F811
+    """사람이 고른 날만 그날 안에서 남는다. 새로 열거나 날이 바뀌면 오늘·가장 최근 토론(LEADER-1588)."""
+    def put(d):
+        ai.put(svc._db, me, "debate", "KR", "", d.isoformat(), {"state": "done", "symbols": [["000001", "가나전자"]]})
+        ai.put(svc._db, me, "debate", "KR", "000001", d.isoformat(), {"name": "가나전자", "verdict": "buy", "line": "근거"})
+
+    def go(**kw):
+        return _picked(page(route, **kw))
+
+    mon, tue, wed, thu = (d.isoformat() for d in (MON, TUE, WED, THU))
+    put(MON)
+    put(TUE)
+    clock[0] = int(at(WED, 7).timestamp() * 1000)
+    first = page(route, **params)
+    assert _picked(first) == (wed if route == ai.REPORT else tue)
+    put(WED)  # 같은 날 새 토론이 오면 기본값으로 연 화면도, 새로 연 화면도 그것
+    assert go(**first["params"]) == go(**params) == wed
+    # 알림으로 들어와 다른 날을 고른 뒤 저절로 다시 그려져도 고른 날(알림의 날로 돌아가지 않는다)
+    alert = params | {"day": wed}
+    pick = rendered(tap(route, "day", params=alert, form={"day": mon}))
+    assert _picked(pick) == mon and go(**pick["params"]) == mon
+    assert go(**alert) == wed and go(**params) == wed  # 알림·메뉴로 새로 열면 고른 날이 남지 않는다
+    today = rendered(tap(route, "day", params=pick["params"], form={"day": wed}))
+    put(THU)
+    clock[0] = int(at(THU, 9).timestamp() * 1000)
+    for p in (first, pick, today):  # 어제 화면이 남아 있다 다시 그려져도
+        assert go(**p["params"]) == thu
+    assert go(**params) == thu and go(**alert) == wed  # 링크가 준 날은 날이 바뀌어도 그날
 
 
 @pytest.mark.parametrize("n", [0, 4, 10])
