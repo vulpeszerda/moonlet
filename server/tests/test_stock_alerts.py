@@ -148,6 +148,28 @@ def test_stop_loss_line_shows_what_is_left(svc, page, me):  # noqa: F811
         ["손절가 · 지금 78,500 · 10.8% 남음", "손절가 · 지금 78,500 · 아래예요", "손절가 · 지금 78,500 · 울려서 꺼졌어요"])
 
 
+def test_day_move_line_says_the_real_date(svc, toss, page, clock, me):  # noqa: F811
+    """하루 등락은 시세 날짜(한국)를 적는다 — 쉬는 날 지난 거래일 등락을 '오늘'이라고 하지 않는다(issue #1235)."""
+    svc.alerts.make(me, "000001", "day_move", "5")
+    svc.alerts._fire(me, off := svc.alerts.make(me, "000001", "day_move", "3"), 1)
+    svc.alerts.switch(me, off.id, False)
+
+    def lines(*want):
+        svc._memo.clear()
+        assert sorted(supportings(page("stock/alerts"))) == sorted([*want, *(f"{x} · 울려서 꺼졌어요" for x in want)])
+
+    lines("오늘 +1.6%")  # 시세 2026-11-25, 지금도 그날
+    today = clock[0]
+    for now, want in ((datetime(2026, 11, 28, 1, 0, tzinfo=UTC), "11월 25일 +1.6%"), (datetime(2027, 1, 2, 1, 0, tzinfo=UTC), "2026. 11. 25 +1.6%")):
+        clock[0] = int(now.timestamp() * 1000)
+        lines(want)
+    clock[0] = today
+    toss.override["/api/v1/prices"] = lambda r: httpx.Response(200, json={"result": [{"symbol": "000001", "lastPrice": "78500", "currency": "KRW"}]})
+    lines("+1.6%")  # 시세 시각을 못 받음
+    toss.override["/api/v1/candles"] = lambda r: httpx.Response(500, json={})
+    lines("오늘 못 받음")  # 전 거래일 종가를 못 받음
+
+
 def test_value_that_would_fire_now_is_told_not_blocked(svc, tap, me):  # noqa: F811
     p = rendered(tap("stock/alerts/edit", "preview", params={"symbol": "000001"}, form={"kind": "above", "value": "70000"}))
     assert "목표가가 지금 가격보다 낮아요" in shown(p)
