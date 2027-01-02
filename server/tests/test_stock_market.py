@@ -48,7 +48,7 @@ def test_item_layout_order(svc, toss, page):
     assert line["kind"] == "line" and line["series"][0]["color"] == "info"  # 어제 113,900 → 112,400 내림 = 파랑
     assert len(line["labels"]) == 60 and line["labels"][0] == "9:01" and line["labels"][-1] == "14:31"  # 1분봉 331개를 60점으로(끝 점은 남김)
     assert line["series"][0]["values"][-1] == 112400.0
-    assert "어제 종가 113,900" in text_
+    assert "전 거래일 종가 113,900" in text_ and "\n오늘 오후 2:31 기준\n" in text_
     [chip] = nodes(p, "chips")
     assert [o["label"] for o in chip["options"]] == ["1일", "1개월", "3개월", "1년"] and chip["value"] == "1d" and chip["action"]["name"] == "period"
     assert bars["kind"] == "bar" and bars["labels"] == ["11/19", "11/20", "11/21", "11/24", "오늘*"]  # 오래된 날부터, 오늘은 잠정
@@ -71,7 +71,7 @@ def test_item_line_colors_follow_the_period_and_renderer(svc, toss, page):
 def test_period_chip_redraws_and_is_kept(svc, toss, page, tap):
     p = rendered(tap("stock/item", "period", {"symbol": "000001"}, {"period": "1y"}))
     line = nodes(p, "chart")[0]
-    assert nodes(p, "chips")[0]["value"] == "1y" and len(line["labels"]) == 60 and "최근 200거래일" in shown(p) and "어제 종가 77,300" not in shown(p)
+    assert nodes(p, "chips")[0]["value"] == "1y" and len(line["labels"]) == 60 and "최근 200거래일" in shown(p) and "전 거래일 종가 77,300" not in shown(p)
     assert [r.url.params["count"] for r in toss.gets("/api/v1/candles") if r.url.params["interval"] == "1d"][-1] == "200"
     assert nodes(page("stock/item", symbol="000001"), "chips")[0]["value"] == "1y"  # 다시 그려도(갱신 알림) 남는다
     month = rendered(tap("stock/item", "period", {"symbol": "000001"}, {"period": "1mo"}))
@@ -101,9 +101,9 @@ def test_period_caption_shows_change_over_the_period(svc, toss, page, tap):
             [change, note] = r["children"]
             assert r["wrap"] is True and change["style"] == note["style"] == "body_small" and note["color"] == "text_muted"
             assert change["text"] == t.with_percent(diff, diff / first, "KRW") and change["color"] == t.tint(diff)
-            assert change["text"].startswith("▲" if diff > 0 else "▼") and "어제 종가 1" not in shown(p) and "어제 종가 7" not in shown(p)
+            assert change["text"].startswith("▲" if diff > 0 else "▼") and "전 거래일 종가 " not in shown(p)
     day = rendered(tap("stock/item", "period", {"symbol": "000001"}, {"period": "1d"}))
-    assert "어제 종가 77,300" in shown(day) and "동안" not in shown(day)  # 1일은 그대로
+    assert "전 거래일 종가 77,300" in shown(day) and "동안" not in shown(day)  # 1일은 그대로
 
 
 def test_period_caption_up_down_and_edges(svc, toss, page):
@@ -213,9 +213,9 @@ def test_sector_name_after_the_background_map(svc, toss, page, me, monkeypatch):
 def test_market_screen(svc, toss, page, tap):
     p = page("stock/market", version=41)
     text_ = shown(p)
-    assert section_titles(p) == ["순위", "오늘 강한 섹터", "외국인·기관이 많이 산 종목"]
+    assert section_titles(p) == ["순위", "강한 섹터", "외국인·기관이 많이 산 종목"]
     assert [c["value"] for c in nodes(p, "chips")] == ["KOSPI", "KR", "MARKET_TRADING_AMOUNT"]
-    for x in ("2,612.34", "▲ +11.76 (+0.45%)", "개인 −1,240억", "외국인 +980억", "기관 +260억", "전기·전자", "▲ 3.12%", "외국인 순매수 +980억"):
+    for x in ("2,612.34", "▲ +11.76 (+0.45%)", "오늘 오후 2:31 기준", "개인 −1,240억", "외국인 +980억", "기관 +260억", "전기·전자", "▲ 3.12%", "외국인 순매수 +980억"):
         assert x in text_, x
     line = nodes(p, "chart")[0]
     assert line["series"][0]["color"] == "danger" and line["series"][0]["name"] == "코스피"
@@ -231,6 +231,29 @@ def test_market_screen(svc, toss, page, tap):
     assert [c["value"] for c in nodes(page("stock/market"), "chips")] == ["KOSDAQ", "US", "TOP_LOSERS"]  # 고른 것이 남는다
 
 
+def test_closed_day_shows_the_real_date(svc, toss, page, clock):  # noqa: F811
+    """쉬는 날: 지난 거래일(11-25) 값 옆에 '오늘'이 아니라 그 날짜를 적는다. 해가 다르면 연도까지(issue #1233)."""
+    for now, want in ((datetime(2026, 11, 28, 1, 0, tzinfo=UTC), "11월 25일 오후 2:31 기준"),
+                      (datetime(2027, 1, 2, 1, 0, tzinfo=UTC), "2026. 11. 25 오후 2:31 기준")):
+        clock[0] = int(now.timestamp() * 1000)
+        for route, change in (("stock/market", "▲ +11.76 (+0.45%)"), ("stock/item", "▲ +1,200 (+1.6%)")):
+            p = page(route, symbol="000001")
+            [r] = [n for n in walk(p["body"]) if n.get("type") == "row" and [c.get("text") for c in n["children"]] == [change, want]]
+            assert r["wrap"] is True  # 좁으면 날짜 글이 통째로 다음 줄로
+            assert not any(x.startswith(("오늘 오전", "오늘 오후", "오늘 · ", "오늘 기준", "오늘 강한")) for x in shown(p).splitlines())
+
+
+def test_index_without_chart_has_no_date(svc, toss, page):
+    """차트를 못 받았거나 비면 지수 등락 줄은 날짜 없이 그대로다(issue #1233)."""
+    path = "/api/v1/market-indicators/KOSPI/candles"
+    real = toss.override[path]
+    for minute in (lambda r: httpx.Response(500, json={}), lambda r: httpx.Response(200, json={"result": {"candles": [], "nextBefore": None}})):
+        toss.override[path] = lambda r, minute=minute: minute(r) if r.url.params["interval"] == "1m" else real(r)
+        svc._memo.clear()
+        text_ = shown(page("stock/market"))
+        assert "▲ +11.76 (+0.45%)" in text_ and "2:31 기준" not in text_
+
+
 def test_market_quotes_are_shared_briefly(svc, toss, page):
     """시세성 조회는 짧게 든다 — 홈을 두 번 열어도 지수 현재가는 한 번(토스 한도)."""
     page("stock")
@@ -244,6 +267,7 @@ def test_sector_screen_sorted_by_change(svc, toss, page):
     rows = [n for n in walk(p["body"]) if n.get("type") == "list_item"]
     assert [r["headline"] for r in rows] == ["카타소프트", "가나전자", "다다통신"]  # +5.2% · +1.6% · +0.8%
     assert rows[0]["action"] == {"type": "navigate", "route": "stock/item", "params": {"symbol": "000007"}}
+    assert "시가총액 상위 3종목 · 등락률 큰 순" in shown(p)
     page("stock/sector", id="../x", code=400)
 
 

@@ -1,8 +1,8 @@
 """주식 시장·섹터·거래내역 화면(집주인 지시 LEADER-1142, 화면 UX-335 3절, 결정 UP-345 A·UP-348 (가)). 전부 SDUI.
 
-  stock/market    시장 — 지수(코스피·코스닥 칩, 오늘 1분봉, 투자자별 매매대금) · 순위 · 오늘 강한 섹터 · 외국인·기관이 많이 산 종목
+  stock/market    시장 — 지수(코스피·코스닥 칩, 마지막 거래일 1분봉과 그 시각, 투자자별 매매대금) · 순위 · 강한 섹터 · 외국인·기관이 많이 산 종목
                   들어오는 길: 홈 지수 칸 · 홈 ⋮ "시장"(홈에 칩 줄은 두지 않는다)
-  stock/sector    섹터(id, country, name) — 시가총액 상위 종목을 오늘 등락률 큰 순으로
+  stock/sector    섹터(id, country, name) — 시가총액 상위 종목을 등락률 큰 순으로
   stock/history   거래내역 — 날짜마다 카드, 매매·입출금·배당 등. "더 보기"로 다음 쪽
 - 조회는 모두 stock/service.py 함수(노바와 같은 함수). 칸 하나가 실패해도 그 칸만 "못 받음"이다.
 - 칩을 누르면 고른 것을 사람마다 메모리에 들고 같은 화면을 다시 그린다(본문과 함께 스크롤).
@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -55,15 +56,23 @@ def _net(record: dict[str, Any], who: str) -> Decimal | None:
     return buy - sell if buy is not None and sell is not None else None
 
 
+def _index_chart(stock, me: int, symbol: str) -> tuple[list[tuple[str, float]], datetime | None]:
+    """(마지막 거래일 1분봉 차트 점, 그 마지막 봉의 한국 시각). 쉬는 날에는 지난 거래일 것이다(issue #1233)."""
+    points = s._chart_points(stock, me, symbol, "1d", "KRW", indicator=True)
+    rows = stock.day_minutes(me, symbol, indicator=True)  # 최신이 먼저. 봉은 짧게 들고 있어 다시 묻지 않는다
+    return points, next((at for c in rows if dec(c.get("closePrice")) is not None and (at := t.at_text(c.get("timestamp")))), None)
+
+
 def _index_card(ctx: UiContext, got: dict[str, Any], symbol: str) -> Node:
-    """지수 카드(UX-335 3절 2): 값 · 등락 · 오늘 1분봉 · 개인·외국인·기관 순매수 대금."""
+    """지수 카드(UX-335 3절 2): 값 · 등락과 그 날짜·시각(issue #1233) · 1분봉 · 개인·외국인·기관 순매수 대금."""
     one = next((x for x in s._ok(got["idx"], []) if x.get("symbol") == symbol), {})
     last, before = one.get("last"), one.get("previous")
     diff = last - before if last is not None and before else None
-    lines: list[Node | None] = [
-        text(t.plain(last), style="headline_small", font_weight="bold"),
-        text(f"{_signed_point(diff)} ({t.percent(diff / before, 2) or '0%'})" if diff is not None else t.NOT_GOT, style="body_medium", color=t.tint(diff))]
-    points = got["chart"]
+    points, at = (got["chart"], None) if isinstance(got["chart"], StockError) else got["chart"]
+    change = text(f"{_signed_point(diff)} ({t.percent(diff / before, 2) or '0%'})" if diff is not None else t.NOT_GOT, style="body_medium", color=t.tint(diff))
+    if diff is not None and at:
+        change = row(change, s._muted(f"{t.when(at, s._now(ctx))} 기준", "body_small"), spacing="sm", wrap=True)
+    lines: list[Node | None] = [text(t.plain(last), style="headline_small", font_weight="bold"), change]
     if isinstance(points, StockError) or not points:
         lines.append(s._muted(t.NOT_GOT if isinstance(points, StockError) else "차트에 보일 값이 아직 없어요"))
     else:
@@ -87,7 +96,7 @@ def market_screen(ctx: UiContext) -> dict:
     stock, me = s._stock(ctx), ctx.user.id
     pick = _pick(ctx)
     idx, country, kind = pick["index"], pick["country"], pick["rank"]
-    got = s._grab(idx=lambda: stock.indices(me), chart=lambda: s._chart_points(stock, me, idx, "1d", "KRW", indicator=True),
+    got = s._grab(idx=lambda: stock.indices(me), chart=lambda: _index_chart(stock, me, idx),
                   money=lambda: stock.indicator_investors(me, idx, "1d", 1), ranks=lambda: stock.rankings(me, kind, country, "1d", RANK_ROWS),
                   sectors=lambda: stock.sector_rankings(me, "TOP_GAINERS", country, "1d"),
                   buyers=lambda: stock.investor_rankings(me, BUYERS) if country == "KR" else None)
@@ -109,7 +118,7 @@ def market_screen(ctx: UiContext) -> dict:
                            for x in ranks[:RANK_ROWS] if isinstance(x.get("symbol"), str)], padding="none", spacing="none"))
     else:
         body.append(s._muted(t.NOT_GOT if isinstance(got["ranks"], StockError) else "순위가 아직 없어요"))
-    body.append(section("오늘 강한 섹터"))
+    body.append(section("강한 섹터"))
     if sectors := [x for x in s._ok(got["sectors"], []) if isinstance(x.get("sectorId"), str)][:SECTOR_ROWS]:
         body.append(card(*[list_item(str(x.get("name") or ""), trailing=text(t.arrow_percent(x.get("changeRate")), style="body_large", font_weight="semibold",
                                                                              color=t.tint(x.get("changeRate")), align="end"),
@@ -123,7 +132,7 @@ def market_screen(ctx: UiContext) -> dict:
                           trailing=s._chevron(), action=navigate(s.ITEM, symbol=x["symbol"]))
                 for who, word in WHO[1:] for x in buyers.get(who, {}).get("buy", [])[:BUYERS] if isinstance(x.get("symbol"), str)]
         body.append(card(*rows, padding="none", spacing="none") if rows else s._muted(t.NOT_GOT if isinstance(got["buyers"], StockError) else "아직 기록이 없어요"))
-    body.append(s._muted("오늘 기준 · 미국 지수는 토스가 주지 않아요.", "body_small"))
+    body.append(s._muted("미국 지수는 토스가 주지 않아요.", "body_small"))
     return screen("시장", *body, bg=s.BG)
 
 
@@ -136,7 +145,7 @@ def market_pick(ctx: UiContext) -> dict:
 @ui_screen(s.SECTOR)
 @s._with_key("섹터")
 def sector_screen(ctx: UiContext) -> dict:
-    """섹터(UX-335 3절): 시가총액 상위 종목을 오늘 등락률 큰 순으로. 토스 섹터 목록에 등락이 없어 종목마다 일봉으로 센다(20종목까지)."""
+    """섹터(UX-335 3절): 시가총액 상위 종목을 등락률 큰 순으로. 토스 섹터 목록에 등락이 없어 종목마다 일봉으로 센다(20종목까지)."""
     stock, me = s._stock(ctx), ctx.user.id
     sector_id, country = ctx.params.get("id", ""), ctx.params.get("country", "KR")
     if country not in dict(COUNTRIES):
@@ -161,7 +170,7 @@ def sector_screen(ctx: UiContext) -> dict:
     ordered = sorted(top, key=lambda x: (rate(x) is None, -(rate(x) or 0)))
     body = [card(*[_stock_row(i + 1, x["symbol"], str(x.get("name") or x["symbol"]), moves.get(x["symbol"], (None, None))[0], rate(x), cur)
                    for i, x in enumerate(ordered)], padding="none", spacing="none"),
-            s._muted(f"시가총액 상위 {len(top)}종목 · 오늘 등락률 큰 순", "body_small")]
+            s._muted(f"시가총액 상위 {len(top)}종목 · 등락률 큰 순", "body_small")]
     return screen(title, *body, bg=s.BG)
 
 

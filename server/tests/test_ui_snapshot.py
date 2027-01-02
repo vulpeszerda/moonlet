@@ -8,7 +8,7 @@ import contextlib
 import json
 import os
 import time
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -128,6 +128,8 @@ def morning_scene(settings, on: bool):
     store.path.unlink()
 
 
+STOCK_CLOSED = ("stock-market-closed", "stock-item-closed")  # 이 장면만 지금이 2027-01-02(쉬는 날) — 값은 2026-11-25 것이라 날짜 글이 가장 길다(#1233)
+STOCK_CLOSED_NOW = int(datetime(2027, 1, 2, 1, 0, tzinfo=UTC).timestamp() * 1000)
 FALLING = {"stock-item-down-1y": "000002"}  # 이 장면만 일봉이 내린다 — 기간 캡션 ▼ 파랑(issue #1130). 다른 장면 그림은 그대로
 
 
@@ -408,6 +410,8 @@ SNAPSHOTS = [
     ("stock-home-pc", "stock", {}),
     ("stock-market", "stock/market", {}),
     ("stock-market-pc", "stock/market", {}),
+    ("stock-market-closed", "stock/market", {}),  # 쉬는 날 — 지난 거래일 날짜(#1233)
+    ("stock-item-closed", "stock/item", {"symbol": "000001"}),
     ("stock-sector", "stock/sector", {"id": "10", "country": "KR", "name": "전기·전자"}),
     ("stock-history", "stock/history", {}),
     ("stock-pnl", "stock/pnl", {}),  # 올해 손익(LEADER-1354 5번) — 매도 있음(PNL_TRADES)
@@ -1076,6 +1080,7 @@ def render_snapshots(env, ui=UI, natives: dict | None = None):
                 morning_scene(client.app.state.settings, name in ("home.morning", "home.birthday")), \
                 home_people_scene(name), \
                 mock.patch.object(client.app.state.stock.phones, "phones", lambda *a: []) if name == "stock-order-nophone-pc" else contextlib.nullcontext(), \
+                mock.patch.object(client.app.state.stock, "now_ms", lambda: STOCK_CLOSED_NOW) if name in STOCK_CLOSED else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "registered_at", lambda u: None) if name == "stock-nokey" else contextlib.nullcontext(), \
                 mock.patch.dict(broker.override, {"/api/v1/prices": lambda r: httpx.Response(500, json={})}) if name == "stock-alerts-noprice" else contextlib.nullcontext(), \
                 mock.patch.object(client.app.state.stock, "trade_history", lambda u: (broker.trades + PNL_TRADES_BY_SCENE[name], True)) if name in PNL_TRADES_BY_SCENE else contextlib.nullcontext():
