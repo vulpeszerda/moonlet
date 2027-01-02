@@ -889,7 +889,7 @@ def item_screen(ctx: UiContext) -> dict:
     if last is not None:
         diff = last - was if was else None
         body.append(row(text(t.with_percent(diff, diff / was if was else None, cur), style="body_medium", color=t.tint(diff)),
-                        _muted(f"오늘 · {t.clock(at or now)} 기준"), spacing="sm", wrap=True))
+                        _muted(f"{t.when(at or now, now)} 기준"), spacing="sm", wrap=True))
     body.append(_warn(*dict.fromkeys(t.warning(w.get("warningType")) for w in _ok(got["warn"], []))))
     body.append(_chart_card(ctx, more["chart"], period, was, cur, last))
     mine = next((x for x in _ok(got["h"], {"items": []})["items"] if x.get("symbol") == symbol), None)
@@ -970,12 +970,12 @@ PERIOD_NOTE = {"1mo": "1개월 동안", "3mo": "3개월 동안", "1y": "최근 2
 
 def _chart_card(ctx: UiContext, points: Any, period: str, was: Decimal | None, currency: str, last: Decimal | None = None) -> Node:
     """가격 차트 카드(UX-335 2-5): 선 · 기간 칩 1일·1개월·3개월·1년 · 캡션.
-    캡션: 1일은 어제 종가. 1개월·3개월·1년은 그 기간 등락(차트 첫 점 → 지금 가격)을 맨 위 '오늘' 줄과 같은 꼴·색으로(issue #1130)."""
+    캡션: 1일은 전 거래일 종가. 1개월·3개월·1년은 그 기간 등락(차트 첫 점 → 지금 가격)을 맨 위 등락 줄과 같은 꼴·색으로(issue #1130)."""
     chip = chips("period", list(PERIODS), period, action=call("period"), style="segmented")
     if isinstance(points, StockError) or not points:
         return card(_muted(t.NOT_GOT if isinstance(points, StockError) else "차트에 보일 값이 아직 없어요"), chip, spacing="sm")
     if period == "1d":
-        note = _muted(f"어제 종가 {t.number(was, currency)}", "body_small") if was else None
+        note = _muted(f"전 거래일 종가 {t.number(was, currency)}", "body_small") if was else None
         return card(_line(ctx, points), chip, note, spacing="sm")
     label = PERIOD_NOTE.get(period)
     first = Decimal(str(points[0][1]))
@@ -1074,7 +1074,7 @@ def _earnings_lines(e) -> list[Node]:
 
 def _info_sections(symbol: str, cur: str, sector: tuple[str, str] | None, limits: dict, extra: dict, now: datetime,
                    was: Decimal | None) -> list[Node | None]:
-    """종목 정보(UX-335 2-11): 섹터 · 하한가·상한가 · 분기 실적 · 뉴스 3건 · 공시 3건 · 어제 종가 안내. 없는 줄은 숨긴다."""
+    """종목 정보(UX-335 2-11): 섹터 · 하한가·상한가 · 분기 실적 · 뉴스 3건 · 공시 3건 · 전 거래일 종가 안내. 없는 줄은 숨긴다."""
     rows: list[Node | None] = []
     if sector:
         rows.append(list_item("섹터", trailing=row(text(sector[1], style="body_large", color="text"), _chevron(), spacing="xs", align="center"),
@@ -1094,7 +1094,7 @@ def _info_sections(symbol: str, cur: str, sector: tuple[str, str] | None, limits
         out += [section("공시"), card(*[list_item(f.title, supporting=f"{f.day.month}월 {f.day.day}일", trailing=icon("open_in_new", color="text_muted"),
                                                   action=open_url(f.url)) for f in filings], padding="none", spacing="none")]
     if was:
-        out.append(_muted("오늘 변동은 어제 종가로 계산해 토스 앱과 조금 다를 수 있어요.", "body_small"))
+        out.append(_muted("등락은 전 거래일 종가로 계산해 토스 앱과 조금 다를 수 있어요.", "body_small"))
     return out
 
 
