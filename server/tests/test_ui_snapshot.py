@@ -128,7 +128,7 @@ def morning_scene(settings, on: bool):
     store.path.unlink()
 
 
-STOCK_CLOSED = ("stock-market-closed", "stock-item-closed")  # 이 장면만 지금이 2027-01-02(쉬는 날) — 값은 2026-11-25 것이라 날짜 글이 가장 길다(#1233)
+STOCK_CLOSED = ("stock-market-closed", "stock-item-closed", "stock-alerts-closed")  # 이 장면만 지금이 2027-01-02(쉬는 날) — 값은 2026-11-25 것이라 날짜 글이 가장 길다(#1233·#1235)
 STOCK_CLOSED_NOW = int(datetime(2027, 1, 2, 1, 0, tzinfo=UTC).timestamp() * 1000)
 FALLING = {"stock-item-down-1y": "000002"}  # 이 장면만 일봉이 내린다 — 기간 캡션 ▼ 파랑(issue #1130). 다른 장면 그림은 그대로
 
@@ -432,6 +432,7 @@ SNAPSHOTS = [
     ("stock-order-modify", "stock/order", {"symbol": "000001", "side": "buy", "modify": "TOSS-OPEN"}),
     ("stock-alerts", "stock/alerts", {}),
     ("stock-alerts-noprice", "stock/alerts", {}),  # 시세를 못 받은 목록(#1205)
+    ("stock-alerts-closed", "stock/alerts", {}),  # 쉬는 날 — 하루 등락에 지난 거래일 날짜(#1235)
     ("stock-alerts-new", "stock/alerts/edit", {"symbol": "000001"}),
     ("stock-alerts-edit", "stock/alerts/edit", {"id": "{stock-alert}"}),
     # 일정 타임라인(LEADER-1432, UX-460): 오늘부터 · 알림이 연 날부터 · ⋮ "달력으로 보기"가 여는 달력

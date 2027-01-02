@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -37,10 +38,14 @@ def _today_rate(last: Decimal | None, was: Decimal | None) -> Decimal | None:
     return (last - was) / was if last is not None and was else None
 
 
-def _supporting(a: Alert, last: Decimal | None, was: Decimal | None) -> str:
+def _supporting(a: Alert, last: Decimal | None, was: Decimal | None, at: datetime | None, now: datetime) -> str:
+    """목록 둘째 줄. at은 시세 시각(못 받았으면 None) — 쉬는 날에는 지난 거래일이라 그 날짜를 적는다(issue #1235)."""
     fired = " · 울려서 꺼졌어요" if not a.enabled and a.fired_ms else ""
     if a.kind == "day_move":
-        return f"오늘 {t.percent(_today_rate(last, was)) or t.NOT_GOT}{fired}"
+        rate = t.percent(_today_rate(last, was))
+        if not rate:
+            return f"오늘 {t.NOT_GOT}{fired}"
+        return f"{t.date_word(at, now)} {rate}{fired}" if at else f"{rate}{fired}"
     below = a.kind == "below"
     line = f"{'손절가 · ' if below else ''}지금 {t.number(last, a.currency)}"
     if last is None or (below and fired):  # 값을 모르면 넘었는지도 모른다 · 꺼진 손절가 줄은 두 줄을 넘지 않게 더 붙이지 않는다(#1205)
@@ -68,9 +73,9 @@ def alerts_screen(ctx: UiContext) -> dict:
     for a in alerts:
         p = prices.get(a.symbol) or {}
         last = dec(p.get("lastPrice"))
-        at = t.at_text(p.get("timestamp")) or now
-        was = previous_close(s._ok(got.get(f"c_{a.symbol}"), []), s._trade_date(at, a.currency)) if a.kind == "day_move" else None
-        rows.append(list_item(_title(a), supporting=_supporting(a, last, was), action=navigate(EDIT, id=a.id),
+        at = t.at_text(p.get("timestamp"))
+        was = previous_close(s._ok(got.get(f"c_{a.symbol}"), []), s._trade_date(at or now, a.currency)) if a.kind == "day_move" else None
+        rows.append(list_item(_title(a), supporting=_supporting(a, last, was, at, now), action=navigate(EDIT, id=a.id),
                               trailing=switch(f"on_{a.id}", a.enabled, action=call("toggle", id=a.id))))
     body: list[Node | None] = [card(*rows, padding="none", spacing="none"),
                                s._muted("알림만 와요. 손절가 알림도 자동으로 팔지 않아요.", "body_small")]

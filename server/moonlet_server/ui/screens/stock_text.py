@@ -150,12 +150,15 @@ def day(at: datetime) -> str:
     return f"{at.year}. {at.month}. {at.day}"
 
 
-def when(at: datetime | None, now: datetime) -> str:
-    if at is None:
-        return "시각 모름"
+def date_word(at: datetime, now: datetime) -> str:
+    """"오늘" · "12월 30일" · 해가 다르면 "2026. 12. 30"."""
     if at.date() == now.date():
-        return f"오늘 {clock(at)}"
-    return f"{at.month}월 {at.day}일 {clock(at)}" if at.year == now.year else f"{day(at)} {clock(at)}"
+        return "오늘"
+    return f"{at.month}월 {at.day}일" if at.year == now.year else day(at)
+
+
+def when(at: datetime | None, now: datetime) -> str:
+    return "시각 모름" if at is None else f"{date_word(at, now)} {clock(at)}"
 
 
 # ---- 장 ----
